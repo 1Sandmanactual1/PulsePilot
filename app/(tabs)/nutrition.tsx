@@ -6,6 +6,7 @@ import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
 import { getFatLossGoalDetails, getGoalLabel, getNutritionTargetsForGoal } from "@/lib/coaching";
 import { useAppState } from "@/providers/AppStateProvider";
+import { useAuth } from "@/providers/AuthProvider";
 import { colors, radius, spacing } from "@/theme/theme";
 import { ActivityLevel, FitnessGoal, GoalTimeUnit, NutritionFoodEntry } from "@/types/domain";
 
@@ -46,10 +47,17 @@ const emptyForm: FoodForm = {
 };
 
 export default function NutritionScreen() {
+  const { session } = useAuth();
+  return session?.user.id ? <NutritionWorkspace key={session.user.id} /> : null;
+}
+
+function NutritionWorkspace() {
   const {
     nutrition,
     profile,
     foodLog,
+    foodLedgerReady,
+    foodLedgerNotice,
     dailyMealPlan,
     nutritionTargets,
     goalSettings,
@@ -149,7 +157,7 @@ export default function NutritionScreen() {
       return;
     }
 
-    await addFoodLogEntry({
+    const saved = await addFoodLogEntry({
       name: form.name.trim(),
       meal: form.meal,
       calories: Number(form.calories) || 0,
@@ -157,7 +165,7 @@ export default function NutritionScreen() {
       carbsGrams: Number(form.carbsGrams) || 0,
       fatGrams: Number(form.fatGrams) || 0
     });
-    setForm(emptyForm);
+    if (saved) setForm(emptyForm);
   }
 
   async function handleSaveTargets() {
@@ -185,10 +193,10 @@ export default function NutritionScreen() {
     const result = await scanBarcode(barcodeDraft);
     setBarcodeMessage(
       result.matched
-        ? `Barcode matched and added "${result.foodName}" to your diary.`
+        ? result.saved ? `Barcode matched and added "${result.foodName}" to your diary.` : "Barcode matched, but the food was not saved."
         : "Barcode not found in PulsePilot yet. Add the food manually now, then save it for faster logging next time."
     );
-    if (result.matched) {
+    if (result.saved) {
       setBarcodeDraft("");
     }
   }
@@ -197,8 +205,8 @@ export default function NutritionScreen() {
     if (!recipeName.trim()) {
       return;
     }
-    await saveRecipeFromFoods(recipeName, Number(recipeServings) || 1, selectedRecipeIds);
-    setRecipeName("");
+    const saved = await saveRecipeFromFoods(recipeName, Number(recipeServings) || 1, selectedRecipeIds);
+    if (saved) setRecipeName("");
   }
 
   return (
@@ -462,6 +470,8 @@ export default function NutritionScreen() {
 
       <Card>
         <Text style={styles.cardTitle}>Log food in PulsePilot</Text>
+        <Text style={styles.helper}>Food entries, favorites, saved meals, and recipes stay on this device for this signed-in account.</Text>
+        {foodLedgerNotice ? <Text style={styles.helper} accessibilityLiveRegion="polite">{foodLedgerNotice}</Text> : null}
         <TextInput
           onChangeText={(value) => setForm((current) => ({ ...current, name: value }))}
           placeholder="Food name"
@@ -516,7 +526,7 @@ export default function NutritionScreen() {
             value={form.fatGrams}
           />
         </View>
-        <Pressable onPress={handleAddFood} style={styles.addButton}>
+        <Pressable disabled={!foodLedgerReady} onPress={handleAddFood} style={styles.addButton}>
           <Text style={styles.addButtonText}>Add food entry</Text>
         </Pressable>
       </Card>
@@ -620,7 +630,8 @@ export default function NutritionScreen() {
       </Card>
 
       <Card>
-        <Text style={styles.cardTitle}>Today's logged foods</Text>
+        <Text style={styles.cardTitle}>Logged foods on this device</Text>
+        {!foodLog.length && foodLedgerReady ? <Text style={styles.helper}>No food entries saved for this account yet.</Text> : null}
         {foodLog.map((entry) => (
           <View key={entry.id} style={styles.foodRow}>
             <View style={{ flex: 1 }}>

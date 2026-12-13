@@ -7,18 +7,13 @@ import {
   mockCheckIns,
   mockDailyMealPlan,
   defaultNutritionTargets,
-  defaultRecipes,
-  defaultSavedFoods,
-  defaultSavedMeals,
   defaultWeightHistory,
   barcodeLibrary,
-  mockFoodLog,
-  mockNutrition,
   mockProfile,
   mockSuggestions,
   mockWeeklyPlan
 } from "@/data/mock-data";
-import { blendSuggestions, buildDailyMealPlan, buildNutritionFromFoodLog, getNutritionTargetsForGoal } from "@/lib/coaching";
+import { blendSuggestions, buildDailyMealPlan, getNutritionTargetsForGoal } from "@/lib/coaching";
 import {
   ensureUserProfile,
   FitNotesImportRecord,
@@ -32,7 +27,9 @@ import {
   saveWeeklyCheckIn
 } from "@/lib/database";
 import { fitNotesStorageKey, summarizeFitNotesCsv } from "@/lib/fitnotes";
-import { getJson, setJson } from "@/lib/storage";
+import { appStorage, getJson, setJson } from "@/lib/storage";
+import { decodeFoodLedger, emptyFoodLedger, foodLedgerKey, summarizeFoodLog, updateFoodLedger } from "@/lib/food-ledger";
+import type { FoodLedger } from "@/lib/food-ledger";
 import { useAuth } from "@/providers/AuthProvider";
 import {
   AppPreferences,
@@ -72,6 +69,8 @@ type AppStateContextValue = {
   fitNotesImports: FitNotesImportRecord[];
   fitNotesSummary: FitNotesImportSummary | null;
   foodLog: NutritionFoodEntry[];
+  foodLedgerReady: boolean;
+  foodLedgerNotice: string | null;
   savedFoods: SavedFood[];
   savedMeals: SavedMealTemplate[];
   recipes: SavedRecipe[];
@@ -93,7 +92,7 @@ type AppStateContextValue = {
   updateWorkoutExercise: (dayId: string, exerciseId: string, next: Partial<WorkoutDay["exercises"][number]>) => Promise<void>;
   removeWorkoutExercise: (dayId: string, exerciseId: string) => Promise<void>;
   reorderWorkoutExercise: (dayId: string, exerciseId: string, direction: "up" | "down") => Promise<void>;
-  addFoodLogEntry: (entry: Omit<NutritionFoodEntry, "id">) => Promise<void>;
+  addFoodLogEntry: (entry: Omit<NutritionFoodEntry, "id">) => Promise<boolean>;
   removeFoodLogEntry: (entryId: string) => Promise<void>;
   saveCurrentFoodAsFavorite: (entryId: string) => Promise<void>;
   quickAddSavedFood: (foodId: string) => Promise<void>;
@@ -102,8 +101,8 @@ type AppStateContextValue = {
   updateSavedMeal: (mealId: string, name: string) => Promise<void>;
   removeSavedMeal: (mealId: string) => Promise<void>;
   quickAddRecipe: (recipeId: string, meal?: NutritionFoodEntry["meal"]) => Promise<void>;
-  saveRecipeFromFoods: (name: string, servings: number, itemIds: string[]) => Promise<void>;
-  scanBarcode: (barcode: string) => Promise<{ matched: boolean; foodName?: string }>;
+  saveRecipeFromFoods: (name: string, servings: number, itemIds: string[]) => Promise<boolean>;
+  scanBarcode: (barcode: string) => Promise<{ matched: boolean; foodName?: string; saved?: boolean }>;
   updateNutritionTargets: (next: NutritionTargets) => Promise<void>;
   logWeight: (weightLb: number, note?: string) => Promise<void>;
   addMealPlanItem: (dayLabel: string, meal: string) => Promise<void>;
@@ -118,11 +117,7 @@ const CHECK_INS_KEY = "pulsepilot.check-ins";
 const PROFILE_KEY = "pulsepilot.profile";
 const GOAL_SETTINGS_KEY = "pulsepilot.goal-settings";
 const WEEKLY_PLAN_KEY = "pulsepilot.weekly-plan";
-const FOOD_LOG_KEY = "pulsepilot.food-log";
 const NUTRITION_TARGETS_KEY = "pulsepilot.nutrition-targets";
-const SAVED_FOODS_KEY = "pulsepilot.saved-foods";
-const SAVED_MEALS_KEY = "pulsepilot.saved-meals";
-const RECIPES_KEY = "pulsepilot.recipes";
 const WEIGHT_HISTORY_KEY = "pulsepilot.weight-history";
 const DAILY_MEAL_PLAN_KEY = "pulsepilot.daily-meal-plan";
 const COACH_MEMORY_KEY = "pulsepilot.coach-memory";
@@ -136,24 +131,6 @@ const workoutDayLookup = [
   { id: "fri", dayLabel: "Friday" },
   { id: "sat", dayLabel: "Saturday" }
 ] as const;
-
-function isLegacyDemoFoodLog(entries: NutritionFoodEntry[]) {
-  const demoIds = ["food-1", "food-2", "food-3", "food-4"];
-  return entries.length === demoIds.length && entries.every((entry, index) => entry.id === demoIds[index]);
-}
-
-function isLegacyDemoSavedFoods(entries: SavedFood[]) {
-  const demoIds = ["saved-food-eggs", "saved-food-bowl"];
-  return entries.length === demoIds.length && entries.every((entry, index) => entry.id === demoIds[index]);
-}
-
-function isLegacyDemoSavedMeals(entries: SavedMealTemplate[]) {
-  return entries.length === 1 && entries[0]?.id === "saved-meal-breakfast";
-}
-
-function isLegacyDemoRecipes(entries: SavedRecipe[]) {
-  return entries.length === 1 && entries[0]?.id === "recipe-1";
-}
 
 function isLegacyDemoWeightHistory(entries: WeightLogEntry[]) {
   const demoIds = ["weight-1", "weight-2", "weight-3"];
@@ -185,14 +162,9 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const { session } = useAuth();
   const [profile, setProfile] = useState<UserProfile>(mockProfile);
   const [goalSettings, setGoalSettings] = useState<GoalSettingsMap>(defaultGoalSettings);
-  const [nutrition, setNutrition] = useState<NutritionSnapshot>(mockNutrition);
-  const [foodLog, setFoodLog] = useState<NutritionFoodEntry[]>(mockFoodLog);
   const [weeklyPlan, setWeeklyPlan] = useState<WorkoutDay[]>(mockWeeklyPlan);
   const [dailyMealPlan, setDailyMealPlan] = useState<NutritionDayPlan[]>(mockDailyMealPlan);
   const [nutritionTargets, setNutritionTargets] = useState<NutritionTargets>(defaultNutritionTargets);
-  const [savedFoods, setSavedFoods] = useState<SavedFood[]>(defaultSavedFoods);
-  const [savedMeals, setSavedMeals] = useState<SavedMealTemplate[]>(defaultSavedMeals);
-  const [recipes, setRecipes] = useState<SavedRecipe[]>(defaultRecipes);
   const [weightHistory, setWeightHistory] = useState<WeightLogEntry[]>(defaultWeightHistory);
   const [coachMemory, setCoachMemory] = useState<CoachMemory>({
     acceptedActionCount: 0,
@@ -202,6 +174,33 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const [preferences, setPreferences] = useState<AppPreferences>(defaultPreferences);
   const [checkIns, setCheckIns] = useState<WeeklyCheckIn[]>(mockCheckIns);
   const accountId = session?.user?.id;
+  const [foodRecord, setFoodRecord] = useState<{ ownerId: string; ledger: FoodLedger; ready: boolean; notice: string | null } | null>(null);
+  const [waterRecord, setWaterRecord] = useState<{ ownerId: string; waterOz: number } | null>(null);
+  const ownFoodRecord = foodRecord?.ownerId === accountId ? foodRecord : null;
+  const { foodLog, savedFoods, savedMeals, recipes } = ownFoodRecord?.ledger ?? emptyFoodLedger;
+  const foodLedgerReady = ownFoodRecord?.ready ?? false;
+  const foodLedgerNotice = ownFoodRecord ? ownFoodRecord.notice : "Loading food history for this account…";
+  const nutrition: NutritionSnapshot = {
+    ...summarizeFoodLog(foodLog),
+    caloriesTarget: nutritionTargets.calories,
+    waterOz: waterRecord && waterRecord.ownerId === accountId ? waterRecord.waterOz : 0,
+  };
+
+  useEffect(() => {
+    if (!accountId) return;
+    let active = true;
+    // Legacy unscoped diary and library entries have no owner ID. They are
+    // left untouched and are not loaded or migrated on account sign-in.
+    appStorage.getItem(foodLedgerKey(accountId))
+      .then(decodeFoodLedger)
+      .then((ledger) => {
+        if (active) setFoodRecord({ ownerId: accountId, ledger, ready: true, notice: null });
+      })
+      .catch(() => {
+        if (active) setFoodRecord({ ownerId: accountId, ledger: emptyFoodLedger, ready: false, notice: "Could not open your saved food history. No data was changed; reload to try again." });
+      });
+    return () => { active = false; };
+  }, [accountId]);
   const [vitalRecord, setVitalRecord] = useState<{ ownerId: string; history: VitalHistoryPoint[] } | null>(null);
   const vitalHistory = vitalRecord && vitalRecord.ownerId === accountId ? vitalRecord.history : [];
   const vitals = vitalHistory[0] ?? unavailableVitals;
@@ -228,11 +227,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         ? await getJson<FitNotesImportSummary | null>(fitNotesStorageKey(accountId), null)
         : null;
       const storedWeeklyPlan = await getJson(WEEKLY_PLAN_KEY, mockWeeklyPlan);
-      const storedFoodLog = await getJson(FOOD_LOG_KEY, mockFoodLog);
       const storedNutritionTargets = await getJson(NUTRITION_TARGETS_KEY, defaultNutritionTargets);
-      const storedSavedFoods = await getJson(SAVED_FOODS_KEY, defaultSavedFoods);
-      const storedSavedMeals = await getJson(SAVED_MEALS_KEY, defaultSavedMeals);
-      const storedRecipes = await getJson(RECIPES_KEY, defaultRecipes);
       const storedWeightHistory = await getJson(WEIGHT_HISTORY_KEY, defaultWeightHistory);
       const storedDailyMealPlan = await getJson(DAILY_MEAL_PLAN_KEY, mockDailyMealPlan);
       const storedCoachMemory = await getJson<CoachMemory>(COACH_MEMORY_KEY, {
@@ -242,39 +237,15 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       });
       let nextProfile = storedProfile;
       let nextGoalSettings = storedGoalSettings;
-      let nextNutrition = mockNutrition;
-      let nextFoodLog = storedFoodLog;
+      let nextWaterOz = 0;
       let nextWeeklyPlan = storedWeeklyPlan;
       let nextDailyMealPlan = storedDailyMealPlan;
       let nextNutritionTargets = storedNutritionTargets;
-      let nextSavedFoods = storedSavedFoods;
-      let nextSavedMeals = storedSavedMeals;
-      let nextRecipes = storedRecipes;
       let nextWeightHistory = storedWeightHistory;
       let nextVitalHistory: VitalHistoryPoint[] = [];
       let nextPreferences = storedPrefs;
       let nextCheckIns = storedCheckIns;
       let nextFitNotesImports: FitNotesImportRecord[] = [];
-
-      if (isLegacyDemoFoodLog(storedFoodLog)) {
-        nextFoodLog = [];
-        await setJson(FOOD_LOG_KEY, []);
-      }
-
-      if (isLegacyDemoSavedFoods(storedSavedFoods)) {
-        nextSavedFoods = [];
-        await setJson(SAVED_FOODS_KEY, []);
-      }
-
-      if (isLegacyDemoSavedMeals(storedSavedMeals)) {
-        nextSavedMeals = [];
-        await setJson(SAVED_MEALS_KEY, []);
-      }
-
-      if (isLegacyDemoRecipes(storedRecipes)) {
-        nextRecipes = [];
-        await setJson(RECIPES_KEY, []);
-      }
 
       if (isLegacyDemoWeightHistory(storedWeightHistory)) {
         nextWeightHistory = [];
@@ -288,7 +259,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         });
         // A provider failure must not turn missing health values into demo numbers.
         nextVitalHistory = await loadVitalHistory(session.user.id).catch(() => []);
-        nextNutrition = await loadNutrition(session.user.id);
+        nextWaterOz = (await loadNutrition(session.user.id)).waterOz;
         nextPreferences = {
           ...(await loadPreferences(session.user.id)),
           integrations: storedPrefs.integrations
@@ -315,30 +286,15 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         carbsGrams: nextNutritionTargets.carbsGrams || autoTargets.carbsGrams,
         fatGrams: nextNutritionTargets.fatGrams || autoTargets.fatGrams
       };
-      const nutritionWithTargets = {
-        ...nextNutrition,
-        caloriesTarget: macroTargets.calories,
-        proteinGrams: nextNutrition.proteinGrams,
-        carbsGrams: nextNutrition.carbsGrams,
-        fatGrams: nextNutrition.fatGrams
-      };
-      const derivedNutrition = buildNutritionFromFoodLog(nextFoodLog, nutritionWithTargets);
       nextDailyMealPlan = buildDailyMealPlan(nextProfile.goal);
 
       if (cancelled) return;
       setProfile(nextProfile);
       setGoalSettings(nextGoalSettings);
-      setNutrition({
-        ...derivedNutrition,
-        caloriesTarget: macroTargets.calories
-      });
-      setFoodLog(nextFoodLog);
+      setWaterRecord(accountId ? { ownerId: accountId, waterOz: nextWaterOz } : null);
       setWeeklyPlan(nextWeeklyPlan);
       setDailyMealPlan(nextDailyMealPlan);
       setNutritionTargets(macroTargets);
-      setSavedFoods(nextSavedFoods);
-      setSavedMeals(nextSavedMeals);
-      setRecipes(nextRecipes);
       setWeightHistory(nextWeightHistory);
       setCoachMemory(storedCoachMemory);
       setVitalRecord(accountId ? { ownerId: accountId, history: nextVitalHistory } : null);
@@ -379,10 +335,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     const nextDailyPlan = buildDailyMealPlan(next.goal);
     setNutritionTargets(macroTargets);
     await setJson(NUTRITION_TARGETS_KEY, macroTargets);
-    setNutrition((current) => ({
-      ...current,
-      caloriesTarget: macroTargets.calories
-    }));
     setDailyMealPlan(nextDailyPlan);
     await setJson(DAILY_MEAL_PLAN_KEY, nextDailyPlan);
     if (session?.user) {
@@ -434,10 +386,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         profile.heightInches,
         profile.biologicalSex
       );
-      setNutrition((current) => ({
-        ...current,
-        caloriesTarget: macroTargets.calories
-      }));
       setNutritionTargets(macroTargets);
       const nextDailyPlan = buildDailyMealPlan(goal);
       setDailyMealPlan(nextDailyPlan);
@@ -585,197 +533,117 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     await persistWeeklyPlan(next);
   }
 
+  async function saveFoodChange(transform: (ledger: FoodLedger) => FoodLedger) {
+    if (!accountId || !foodLedgerReady) return false;
+    try {
+      const ledger = await updateFoodLedger(appStorage, accountId, transform);
+      setFoodRecord((previous) => previous?.ownerId === accountId
+        ? { ...previous, ledger, ready: true, notice: "Saved to this account on this device." }
+        : previous);
+      return true;
+    } catch {
+      setFoodRecord((previous) => previous?.ownerId === accountId
+        ? { ...previous, notice: "This change was not saved. Your saved food history was left unchanged." }
+        : previous);
+      return false;
+    }
+  }
+
+  function newFoodId(prefix: string) {
+    return `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+  }
+
+  function addFoodEntries(entries: Array<Omit<NutritionFoodEntry, "id">>) {
+    const added = entries.map((entry) => ({ ...entry, id: newFoodId("food") }));
+    return saveFoodChange((ledger) => ({ ...ledger, foodLog: [...added, ...ledger.foodLog] }));
+  }
+
   async function addFoodLogEntry(entry: Omit<NutritionFoodEntry, "id">) {
-    const next = [
-      {
-        ...entry,
-        id: `food-${Date.now()}`
-      },
-      ...foodLog
-    ];
-    setFoodLog(next);
-    await setJson(FOOD_LOG_KEY, next);
-    const macroTargets = nutritionTargets.calories
-      ? nutritionTargets
-      : getNutritionTargetsForGoal(
-          profile.goal,
-          profile.currentWeightLb,
-          profile.age,
-          goalSettings[profile.goal],
-          profile.heightInches,
-          profile.biologicalSex
-        );
-    setNutrition(
-      buildNutritionFromFoodLog(next, {
-        ...nutrition,
-        caloriesTarget: macroTargets.calories
-      })
-    );
+    return addFoodEntries([entry]);
   }
 
   async function removeFoodLogEntry(entryId: string) {
-    const next = foodLog.filter((entry) => entry.id !== entryId);
-    setFoodLog(next);
-    await setJson(FOOD_LOG_KEY, next);
-    const macroTargets = nutritionTargets.calories
-      ? nutritionTargets
-      : getNutritionTargetsForGoal(
-          profile.goal,
-          profile.currentWeightLb,
-          profile.age,
-          goalSettings[profile.goal],
-          profile.heightInches,
-          profile.biologicalSex
-        );
-    setNutrition(
-      buildNutritionFromFoodLog(next, {
-        ...nutrition,
-        caloriesTarget: macroTargets.calories
-      })
-    );
+    await saveFoodChange((ledger) => ({ ...ledger, foodLog: ledger.foodLog.filter((entry) => entry.id !== entryId) }));
   }
 
   async function saveCurrentFoodAsFavorite(entryId: string) {
-    const entry = foodLog.find((item) => item.id === entryId);
-    if (!entry) {
-      return;
-    }
-
-    const next = [
-      {
-        id: `saved-food-${Date.now()}`,
-        name: entry.name,
-        defaultMeal: entry.meal,
-        calories: entry.calories,
-        proteinGrams: entry.proteinGrams,
-        carbsGrams: entry.carbsGrams,
-        fatGrams: entry.fatGrams
-      },
-      ...savedFoods
-    ];
-    setSavedFoods(next);
-    await setJson(SAVED_FOODS_KEY, next);
+    await saveFoodChange((ledger) => {
+      const entry = ledger.foodLog.find((item) => item.id === entryId);
+      if (!entry) return ledger;
+      const { id, meal, ...amounts } = entry;
+      return { ...ledger, savedFoods: [{ ...amounts, id: newFoodId("saved-food"), defaultMeal: meal }, ...ledger.savedFoods] };
+    });
   }
 
   async function quickAddSavedFood(foodId: string) {
     const food = savedFoods.find((item) => item.id === foodId);
-    if (!food) {
-      return;
-    }
-
-    await addFoodLogEntry({
-      name: food.name,
-      meal: food.defaultMeal,
-      calories: food.calories,
-      proteinGrams: food.proteinGrams,
-      carbsGrams: food.carbsGrams,
-      fatGrams: food.fatGrams
-    });
+    if (!food) return;
+    const { id, defaultMeal, ...amounts } = food;
+    await addFoodLogEntry({ ...amounts, meal: defaultMeal });
   }
 
   async function quickAddSavedMeal(mealId: string) {
     const meal = savedMeals.find((item) => item.id === mealId);
-    if (!meal) {
-      return;
-    }
-
-    for (const item of meal.items) {
-      await addFoodLogEntry({
-        name: item.name,
-        meal: meal.meal,
-        calories: item.calories,
-        proteinGrams: item.proteinGrams,
-        carbsGrams: item.carbsGrams,
-        fatGrams: item.fatGrams
-      });
-    }
+    if (!meal) return;
+    await addFoodEntries(meal.items.map(({ id, ...item }) => ({ ...item, meal: meal.meal })));
   }
 
   async function saveMealFromCurrentFoods(name: string, meal: NutritionFoodEntry["meal"]) {
-    const items = foodLog.filter((entry) => entry.meal === meal);
-    if (!items.length || !name.trim()) {
-      return;
-    }
-
-    const next = [
-      {
-        id: `saved-meal-${Date.now()}`,
-        name: name.trim(),
-        meal,
-        items: items.map((item) => ({ ...item, id: `${item.id}-template` }))
-      },
-      ...savedMeals
-    ];
-    setSavedMeals(next);
-    await setJson(SAVED_MEALS_KEY, next);
+    if (!name.trim()) return;
+    await saveFoodChange((ledger) => {
+      const items = ledger.foodLog.filter((entry) => entry.meal === meal);
+      return items.length ? {
+        ...ledger,
+        savedMeals: [{ id: newFoodId("saved-meal"), name: name.trim(), meal, items }, ...ledger.savedMeals]
+      } : ledger;
+    });
   }
 
   async function updateSavedMeal(mealId: string, name: string) {
-    const next = savedMeals.map((meal) => (meal.id === mealId ? { ...meal, name: name.trim() || meal.name } : meal));
-    setSavedMeals(next);
-    await setJson(SAVED_MEALS_KEY, next);
+    await saveFoodChange((ledger) => ({
+      ...ledger,
+      savedMeals: ledger.savedMeals.map((meal) => (meal.id === mealId ? { ...meal, name: name.trim() || meal.name } : meal))
+    }));
   }
 
   async function removeSavedMeal(mealId: string) {
-    const next = savedMeals.filter((meal) => meal.id !== mealId);
-    setSavedMeals(next);
-    await setJson(SAVED_MEALS_KEY, next);
+    await saveFoodChange((ledger) => ({ ...ledger, savedMeals: ledger.savedMeals.filter((meal) => meal.id !== mealId) }));
   }
 
   async function quickAddRecipe(recipeId: string, meal?: NutritionFoodEntry["meal"]) {
     const recipe = recipes.find((item) => item.id === recipeId);
-    if (!recipe) {
-      return;
-    }
-
-    for (const item of recipe.items) {
-      await addFoodLogEntry({
-        name: item.name,
-        meal: meal ?? item.meal,
-        calories: Math.round(item.calories / Math.max(recipe.servings, 1)),
-        proteinGrams: Math.round(item.proteinGrams / Math.max(recipe.servings, 1)),
-        carbsGrams: Math.round(item.carbsGrams / Math.max(recipe.servings, 1)),
-        fatGrams: Math.round(item.fatGrams / Math.max(recipe.servings, 1))
-      });
-    }
+    if (!recipe) return;
+    await addFoodEntries(recipe.items.map((item) => ({
+      name: item.name,
+      meal: meal ?? item.meal,
+      calories: Math.round(item.calories / recipe.servings),
+      proteinGrams: Math.round(item.proteinGrams / recipe.servings),
+      carbsGrams: Math.round(item.carbsGrams / recipe.servings),
+      fatGrams: Math.round(item.fatGrams / recipe.servings)
+    })));
   }
 
   async function saveRecipeFromFoods(name: string, servings: number, itemIds: string[]) {
-    const items = foodLog.filter((entry) => itemIds.includes(entry.id));
-    if (!items.length || !name.trim()) {
-      return;
-    }
-
-    const next = [
-      {
-        id: `recipe-${Date.now()}`,
-        name: name.trim(),
-        servings: Math.max(servings, 1),
-        items: items.map((item) => ({ ...item, id: `${item.id}-recipe` }))
-      },
-      ...recipes
-    ];
-    setRecipes(next);
-    await setJson(RECIPES_KEY, next);
+    if (!name.trim() || !itemIds.length) return false;
+    return saveFoodChange((ledger) => {
+      const items = ledger.foodLog.filter((entry) => itemIds.includes(entry.id));
+      return items.length ? {
+        ...ledger,
+        recipes: [{ id: newFoodId("recipe"), name: name.trim(), servings: Math.max(servings, 1), items }, ...ledger.recipes]
+      } : ledger;
+    });
   }
 
   async function scanBarcode(barcode: string) {
     const found = barcodeLibrary.find((entry) => entry.barcode === barcode.trim());
-    if (!found) {
-      return { matched: false };
-    }
-
-    await addFoodLogEntry(found.food);
-    return { matched: true, foodName: found.food.name };
+    if (!found) return { matched: false };
+    const saved = await addFoodLogEntry(found.food);
+    return { matched: true, foodName: found.food.name, saved };
   }
 
   async function updateNutritionTargets(next: NutritionTargets) {
     setNutritionTargets(next);
     await setJson(NUTRITION_TARGETS_KEY, next);
-    setNutrition((current) => ({
-      ...current,
-      caloriesTarget: next.calories
-    }));
   }
 
   async function logWeight(weightLb: number, note?: string) {
@@ -836,6 +704,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         fitNotesImports,
         fitNotesSummary,
         foodLog,
+        foodLedgerReady,
+        foodLedgerNotice,
         savedFoods,
         savedMeals,
         recipes,
