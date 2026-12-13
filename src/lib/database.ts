@@ -1,6 +1,7 @@
-import { defaultPreferences, mockCheckIns, mockNutrition, mockProfile, mockVitals } from "@/data/mock-data";
+import { readGarminRow } from "@/lib/garmin";
+import { defaultPreferences, mockCheckIns, mockNutrition, mockProfile } from "@/data/mock-data";
 import { hasSupabaseEnv, supabase } from "@/lib/supabase";
-import { AppPreferences, DailyVitals, NutritionSnapshot, UserProfile, VitalHistoryPoint, WeeklyCheckIn } from "@/types/domain";
+import { AppPreferences, NutritionSnapshot, UserProfile, VitalHistoryPoint, WeeklyCheckIn } from "@/types/domain";
 
 export type FitNotesImportRecord = {
   id: string;
@@ -207,39 +208,6 @@ export async function saveWeeklyCheckIn(userId: string, entry: WeeklyCheckIn) {
   }
 }
 
-export async function loadDailyVitals(userId: string) {
-  const client = getClient();
-  if (!client) {
-    return mockVitals;
-  }
-
-  const { data, error } = await client
-    .from("garmin_daily_metrics")
-    .select("*")
-    .eq("user_id", userId)
-    .order("metric_date", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (error) {
-    throw error;
-  }
-
-  if (!data) {
-    return mockVitals;
-  }
-
-  return {
-    sleepHours: Number(data.sleep_hours ?? mockVitals.sleepHours),
-    restingHeartRate: data.resting_heart_rate ?? mockVitals.restingHeartRate,
-    bodyBattery: data.body_battery ?? mockVitals.bodyBattery,
-    stressLevel: data.stress_level ?? mockVitals.stressLevel,
-    pulseOx: data.pulse_ox ?? mockVitals.pulseOx,
-    caloriesBurned: data.calories_burned ?? mockVitals.caloriesBurned,
-    steps: data.steps ?? mockVitals.steps
-  } satisfies DailyVitals;
-}
-
 export async function loadVitalHistory(userId: string) {
   const client = getClient();
   if (!client) {
@@ -257,20 +225,7 @@ export async function loadVitalHistory(userId: string) {
     throw error;
   }
 
-  return (data ?? []).map(
-    (row) =>
-      ({
-        date: row.metric_date,
-        sleepHours: Number(row.sleep_hours ?? mockVitals.sleepHours),
-        restingHeartRate: row.resting_heart_rate ?? mockVitals.restingHeartRate,
-        bodyBattery: row.body_battery ?? mockVitals.bodyBattery,
-        stressLevel: row.stress_level ?? mockVitals.stressLevel,
-        pulseOx: row.pulse_ox ?? mockVitals.pulseOx,
-        caloriesBurned: row.calories_burned ?? mockVitals.caloriesBurned,
-        steps: row.steps ?? mockVitals.steps,
-        source: "live"
-      }) satisfies VitalHistoryPoint
-  );
+  return (data ?? []).map(readGarminRow).filter((row): row is VitalHistoryPoint => row !== null);
 }
 
 export async function loadNutrition(userId: string) {

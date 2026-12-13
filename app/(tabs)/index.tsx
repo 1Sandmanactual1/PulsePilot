@@ -1,3 +1,4 @@
+import { formatGarminReading, getVitalAverages, isRecentGarminReading } from "@/lib/garmin";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
@@ -8,7 +9,7 @@ import { SectionHeader } from "@/components/SectionHeader";
 import { buildCoachConfirmationMessage, buildCoachReply } from "@/lib/coach";
 import { StatRow } from "@/components/StatRow";
 import { useAppState } from "@/providers/AppStateProvider";
-import { getGoalLabel, getGoalSummary, getHydrationGuidance, getVitalAverages } from "@/lib/coaching";
+import { getGoalLabel, getGoalSummary, getHydrationGuidance } from "@/lib/coaching";
 import { CoachAction, CoachMessage, FitnessGoal } from "@/types/domain";
 import { colors, radius, spacing } from "@/theme/theme";
 
@@ -57,7 +58,7 @@ export default function TodayScreen() {
     preferences.hydration.reminderTime
   );
   const averages = getVitalAverages(vitalHistory);
-  const liveGarmin = vitalsStatus === "live";
+  const latestGarmin = vitalHistory[0];
 
   async function handleCoachSend() {
     if (!coachInput.trim()) {
@@ -164,25 +165,25 @@ export default function TodayScreen() {
       <Card>
         <Text style={styles.cardTitle}>Garmin sync status</Text>
         <Text style={styles.body}>
-          {liveGarmin
-            ? "Live Garmin daily metrics are connected. PulsePilot is reading your latest saved Garmin snapshot."
-            : "Garmin live sync is not connected yet, so PulsePilot is showing a planning baseline instead of your watch's real-time numbers."}
+          {vitalsStatus === "recorded" && latestGarmin
+            ? `Latest stored Garmin record: ${latestGarmin.date}${isRecentGarminReading(latestGarmin.date) ? "" : " (historical)"}. This does not confirm live sync.`
+            : "No recorded Garmin metrics are available. PulsePilot is not showing estimates in their place."}
         </Text>
         <View style={styles.pillRow}>
-          <Pill label={liveGarmin ? "Live Garmin data" : "Demo baseline until Garmin sync"} tone={liveGarmin ? "success" : "accent"} />
+          <Pill label={latestGarmin ? "Stored Garmin record" : "No recorded Garmin data"} tone="accent" />
           <Pill label={`Goal: ${getGoalLabel(profile.goal)}`} />
         </View>
       </Card>
 
       <Card>
-        <Text style={styles.scoreLabel}>Readiness</Text>
-        <Text style={styles.scoreValue}>{liveGarmin ? vitals.bodyBattery : "--"}</Text>
+        <Text style={styles.scoreLabel}>Garmin Body Battery</Text>
+        <Text style={styles.scoreValue}>{vitals.bodyBattery ?? "—"}</Text>
         <View style={styles.pillRow}>
-          <Pill label={`${vitals.sleepHours}h sleep`} tone="success" />
+          {vitals.sleepHours != null ? <Pill label={`${formatGarminReading(vitals.sleepHours, " h")} sleep`} /> : null}
           <Pill label={`${nutrition.waterOz} / ${preferences.hydration.targetOz} oz water`} tone="accent" />
-          <Pill label={`${vitals.steps.toLocaleString()} steps`} />
+          {vitals.steps != null ? <Pill label={formatGarminReading(vitals.steps, " steps")} /> : null}
         </View>
-        {!liveGarmin ? <Text style={styles.helper}>Connect Garmin to replace the planning baseline with real wearable readings.</Text> : null}
+        {!latestGarmin ? <Text style={styles.helper}>Waiting for recorded wearable readings.</Text> : null}
       </Card>
 
       <Card>
@@ -210,20 +211,20 @@ export default function TodayScreen() {
 
       <Card>
         <Text style={styles.cardTitle}>Latest recovery read</Text>
-        <StatRow label="Heart rate" value={liveGarmin ? `${vitals.restingHeartRate} bpm` : "Waiting for Garmin sync"} />
-        <StatRow label="Stress" value={liveGarmin ? vitals.stressLevel : "Waiting for Garmin sync"} />
-        <StatRow label="Pulse ox" value={liveGarmin ? `${vitals.pulseOx}%` : "Waiting for Garmin sync"} />
-        <StatRow label="Calories burned" value={liveGarmin ? `${vitals.caloriesBurned}` : "Waiting for Garmin sync"} />
+        <StatRow label="Heart rate" value={formatGarminReading(vitals.restingHeartRate, " bpm")} />
+        <StatRow label="Stress" value={vitals.stressLevel ?? "No reading"} />
+        <StatRow label="Pulse ox" value={formatGarminReading(vitals.pulseOx, "%")} />
+        <StatRow label="Calories burned" value={formatGarminReading(vitals.caloriesBurned)} />
       </Card>
 
       <Card>
         <Text style={styles.cardTitle}>Daily + weekly averages</Text>
         {averages ? (
           <>
-            <StatRow label="Daily average heart rate" value={`${averages.daily.restingHeartRate} bpm`} />
-            <StatRow label="Weekly average heart rate" value={`${averages.weekly.restingHeartRate} bpm`} />
-            <StatRow label="Weekly average sleep" value={`${averages.weekly.sleepHours} h`} />
-            <StatRow label="Weekly average steps" value={averages.weekly.steps.toLocaleString()} />
+            <StatRow label="Daily average heart rate" value={formatGarminReading(averages.daily?.restingHeartRate, " bpm")} />
+            <StatRow label="Weekly average heart rate" value={formatGarminReading(averages.weekly.restingHeartRate, " bpm")} />
+            <StatRow label="Weekly average sleep" value={formatGarminReading(averages.weekly.sleepHours, " h")} />
+            <StatRow label="Weekly average steps" value={formatGarminReading(averages.weekly.steps)} />
           </>
         ) : (
           <Text style={styles.body}>PulsePilot will show averages here once Garmin history is flowing in.</Text>

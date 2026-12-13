@@ -1,3 +1,4 @@
+import { unavailableVitals } from "@/lib/garmin";
 import { PropsWithChildren, createContext, useContext, useEffect, useState } from "react";
 
 import {
@@ -15,8 +16,6 @@ import {
   mockNutrition,
   mockProfile,
   mockSuggestions,
-  mockVitalHistory,
-  mockVitals,
   mockWeeklyPlan
 } from "@/data/mock-data";
 import { blendSuggestions, buildDailyMealPlan, buildNutritionFromFoodLog, getNutritionTargetsForGoal } from "@/lib/coaching";
@@ -24,7 +23,6 @@ import {
   ensureUserProfile,
   FitNotesImportRecord,
   loadFitNotesImports,
-  loadDailyVitals,
   loadVitalHistory,
   loadNutrition,
   loadPreferences,
@@ -187,7 +185,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const { session } = useAuth();
   const [profile, setProfile] = useState<UserProfile>(mockProfile);
   const [goalSettings, setGoalSettings] = useState<GoalSettingsMap>(defaultGoalSettings);
-  const [vitals, setVitals] = useState<DailyVitals>(mockVitals);
   const [nutrition, setNutrition] = useState<NutritionSnapshot>(mockNutrition);
   const [foodLog, setFoodLog] = useState<NutritionFoodEntry[]>(mockFoodLog);
   const [weeklyPlan, setWeeklyPlan] = useState<WorkoutDay[]>(mockWeeklyPlan);
@@ -202,11 +199,13 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     declinedActionCount: 0,
     recentTopics: []
   });
-  const [vitalHistory, setVitalHistory] = useState<VitalHistoryPoint[]>(mockVitalHistory);
-  const [vitalsStatus, setVitalsStatus] = useState<VitalSyncStatus>("demo");
   const [preferences, setPreferences] = useState<AppPreferences>(defaultPreferences);
   const [checkIns, setCheckIns] = useState<WeeklyCheckIn[]>(mockCheckIns);
   const accountId = session?.user?.id;
+  const [vitalRecord, setVitalRecord] = useState<{ ownerId: string; history: VitalHistoryPoint[] } | null>(null);
+  const vitalHistory = vitalRecord && vitalRecord.ownerId === accountId ? vitalRecord.history : [];
+  const vitals = vitalHistory[0] ?? unavailableVitals;
+  const vitalsStatus: VitalSyncStatus = vitalHistory.length ? "recorded" : "unavailable";
   const [fitNotesRecord, setFitNotesRecord] = useState<{
     ownerId: string;
     summary: FitNotesImportSummary | null;
@@ -243,7 +242,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       });
       let nextProfile = storedProfile;
       let nextGoalSettings = storedGoalSettings;
-      let nextVitals = mockVitals;
       let nextNutrition = mockNutrition;
       let nextFoodLog = storedFoodLog;
       let nextWeeklyPlan = storedWeeklyPlan;
@@ -253,8 +251,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       let nextSavedMeals = storedSavedMeals;
       let nextRecipes = storedRecipes;
       let nextWeightHistory = storedWeightHistory;
-      let nextVitalHistory = mockVitalHistory;
-      let nextVitalsStatus: VitalSyncStatus = "demo";
+      let nextVitalHistory: VitalHistoryPoint[] = [];
       let nextPreferences = storedPrefs;
       let nextCheckIns = storedCheckIns;
       let nextFitNotesImports: FitNotesImportRecord[] = [];
@@ -289,20 +286,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
           id: session.user.id,
           email: session.user.email
         });
-        const liveVitalHistory = await loadVitalHistory(session.user.id);
-        nextVitalHistory = liveVitalHistory.length ? liveVitalHistory : mockVitalHistory;
-        nextVitalsStatus = liveVitalHistory.length ? "live" : "demo";
-        nextVitals = liveVitalHistory[0]
-          ? {
-              sleepHours: liveVitalHistory[0].sleepHours,
-              restingHeartRate: liveVitalHistory[0].restingHeartRate,
-              bodyBattery: liveVitalHistory[0].bodyBattery,
-              stressLevel: liveVitalHistory[0].stressLevel,
-              pulseOx: liveVitalHistory[0].pulseOx,
-              caloriesBurned: liveVitalHistory[0].caloriesBurned,
-              steps: liveVitalHistory[0].steps
-            }
-          : await loadDailyVitals(session.user.id);
+        // A provider failure must not turn missing health values into demo numbers.
+        nextVitalHistory = await loadVitalHistory(session.user.id).catch(() => []);
         nextNutrition = await loadNutrition(session.user.id);
         nextPreferences = {
           ...(await loadPreferences(session.user.id)),
@@ -343,7 +328,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       if (cancelled) return;
       setProfile(nextProfile);
       setGoalSettings(nextGoalSettings);
-      setVitals(nextVitals);
       setNutrition({
         ...derivedNutrition,
         caloriesTarget: macroTargets.calories
@@ -357,8 +341,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       setRecipes(nextRecipes);
       setWeightHistory(nextWeightHistory);
       setCoachMemory(storedCoachMemory);
-      setVitalHistory(nextVitalHistory);
-      setVitalsStatus(nextVitalsStatus);
+      setVitalRecord(accountId ? { ownerId: accountId, history: nextVitalHistory } : null);
       setPreferences(nextPreferences);
       setCheckIns(nextCheckIns);
       setFitNotesRecord(accountId ? { ownerId: accountId, summary: storedFitNotesSummary, imports: nextFitNotesImports } : null);

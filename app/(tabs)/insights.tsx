@@ -1,3 +1,4 @@
+import { formatGarminReading, getVitalAverages, isRecentGarminReading } from "@/lib/garmin";
 import { StyleSheet, Text } from "react-native";
 
 import { Card } from "@/components/Card";
@@ -6,11 +7,12 @@ import { SectionHeader } from "@/components/SectionHeader";
 import { StatRow } from "@/components/StatRow";
 import { useAppState } from "@/providers/AppStateProvider";
 import { colors } from "@/theme/theme";
-import { getGoalLabel, getVitalAverages } from "@/lib/coaching";
+import { getGoalLabel } from "@/lib/coaching";
 
 export default function InsightsScreen() {
   const { vitals, nutrition, currentFeeling, preferences, fitNotesSummary, vitalHistory, vitalsStatus, profile } = useAppState();
   const averages = getVitalAverages(vitalHistory);
+  const latestGarmin = vitalHistory[0];
 
   return (
     <ScreenContainer>
@@ -24,24 +26,24 @@ export default function InsightsScreen() {
         <Text style={styles.cardTitle}>Vital averages</Text>
         {averages ? (
           <>
-            <StatRow label="Daily avg resting heart rate" value={`${averages.daily.restingHeartRate} bpm`} />
-            <StatRow label="Weekly avg resting heart rate" value={`${averages.weekly.restingHeartRate} bpm`} />
-            <StatRow label="Weekly avg body battery" value={`${averages.weekly.bodyBattery}`} />
-            <StatRow label="Weekly avg steps" value={averages.weekly.steps.toLocaleString()} />
-            <StatRow label="Weekly avg sleep" value={`${averages.weekly.sleepHours} h`} />
+            <StatRow label="Daily avg resting heart rate" value={formatGarminReading(averages.daily?.restingHeartRate, " bpm")} />
+            <StatRow label="Weekly avg resting heart rate" value={formatGarminReading(averages.weekly.restingHeartRate, " bpm")} />
+            <StatRow label="Weekly avg body battery" value={formatGarminReading(averages.weekly.bodyBattery)} />
+            <StatRow label="Weekly avg steps" value={formatGarminReading(averages.weekly.steps)} />
+            <StatRow label="Weekly avg sleep" value={formatGarminReading(averages.weekly.sleepHours, " h")} />
           </>
         ) : (
           <Text style={styles.body}>No Garmin history is available yet.</Text>
         )}
         <Text style={styles.helper}>
-          Source status: {vitalsStatus === "live" ? "live Garmin snapshot" : "demo planning baseline until Garmin is connected"}.
+          Source status: {vitalsStatus === "recorded" && latestGarmin ? `stored Garmin record, ${latestGarmin.date}${isRecentGarminReading(latestGarmin.date) ? "" : " (historical)"}; live sync is not confirmed` : "no recorded Garmin readings"}.
         </Text>
       </Card>
 
       <Card>
         <Text style={styles.cardTitle}>Recovery + nutrition summary</Text>
         <Text style={styles.body}>
-          Goal: {getGoalLabel(profile.goal)}. Latest readiness inputs: sleep {vitals.sleepHours}h, body battery {vitals.bodyBattery}, calories {nutrition.caloriesConsumed} of {nutrition.caloriesTarget}.
+          Goal: {getGoalLabel(profile.goal)}. Latest recorded inputs: sleep {formatGarminReading(vitals.sleepHours, " h")}, Body Battery {formatGarminReading(vitals.bodyBattery)}, logged calories {nutrition.caloriesConsumed} of {nutrition.caloriesTarget}.
         </Text>
         <Text style={styles.body}>Current weekly strength feeling: {currentFeeling ?? "not answered yet"}.</Text>
       </Card>

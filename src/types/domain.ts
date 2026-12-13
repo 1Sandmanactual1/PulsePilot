@@ -132,27 +132,20 @@ export type GoalSettingsMap = Record<
 >;
 
 export type DailyVitals = {
-  sleepHours: number;
-  restingHeartRate: number;
-  bodyBattery: number;
-  stressLevel: "low" | "moderate" | "high";
-  pulseOx: number;
-  caloriesBurned: number;
-  steps: number;
+  sleepHours: number | null;
+  restingHeartRate: number | null;
+  bodyBattery: number | null;
+  stressLevel: "low" | "moderate" | "high" | null;
+  pulseOx: number | null;
+  caloriesBurned: number | null;
+  steps: number | null;
 };
 
-export type VitalSyncStatus = "live" | "demo";
+export type VitalSyncStatus = "recorded" | "unavailable";
 
-export type VitalHistoryPoint = {
+export type VitalHistoryPoint = DailyVitals & {
   date: string;
-  restingHeartRate: number;
-  bodyBattery: number;
-  steps: number;
-  sleepHours: number;
-  pulseOx: number;
-  caloriesBurned: number;
-  stressLevel: DailyVitals["stressLevel"];
-  source: VitalSyncStatus;
+  source: "recorded" | "demo";
 };
 
 export type NutritionSnapshot = {

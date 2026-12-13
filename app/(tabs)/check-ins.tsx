@@ -5,17 +5,18 @@ import { Card } from "@/components/Card";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
 import { useAppState } from "@/providers/AppStateProvider";
+import { isRecentGarminReading } from "@/lib/garmin";
 import { getWeeklyCheckInGuidance } from "@/lib/coaching";
 import { WeeklyStrengthFeeling } from "@/types/domain";
 import { colors, radius, spacing } from "@/theme/theme";
 
 export default function CheckInsScreen() {
-  const { checkIns, currentFeeling, submitWeeklyCheckIn, nutrition, preferences, vitals } = useAppState();
+  const { checkIns, currentFeeling, submitWeeklyCheckIn, nutrition, preferences, vitals, vitalHistory } = useAppState();
   const [phase, setPhase] = useState<"start" | "end">("start");
   const [selected, setSelected] = useState<WeeklyStrengthFeeling>("same");
   const [note, setNote] = useState("");
 
-  const guidance = getWeeklyCheckInGuidance(currentFeeling ?? "same", vitals, nutrition);
+  const guidance = getWeeklyCheckInGuidance(currentFeeling ?? "same", vitalHistory[0] && isRecentGarminReading(vitalHistory[0].date) ? vitals : null, nutrition);
 
   async function handleSubmit() {
     await submitWeeklyCheckIn(selected, phase, note.trim() || undefined);

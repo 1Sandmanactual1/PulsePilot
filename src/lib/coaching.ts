@@ -9,7 +9,6 @@ import {
   NutritionDayPlan,
   NutritionFoodEntry,
   NutritionSnapshot,
-  VitalHistoryPoint,
   WeeklyStrengthFeeling
 } from "@/types/domain";
 
@@ -119,7 +118,7 @@ export function getHydrationGuidance(currentOz: number, targetOz: number, remind
 
 export function getWeeklyCheckInGuidance(
   feeling: WeeklyStrengthFeeling,
-  vitals: DailyVitals,
+  vitals: DailyVitals | null,
   nutrition: NutritionSnapshot
 ) {
   if (feeling === "stronger") {
@@ -130,14 +129,17 @@ export function getWeeklyCheckInGuidance(
     return "You feel about the same. Review weekly volume, exercise order, and progression targets before making one moderate tweak.";
   }
 
-  const calorieGap = nutrition.caloriesTarget - nutrition.caloriesConsumed;
-  const recoveryFlag = vitals.bodyBattery < 60 || vitals.sleepHours < 7;
+  const recoveryFlag =
+    (vitals?.bodyBattery != null && vitals.bodyBattery < 60) ||
+    (vitals?.sleepHours != null && vitals.sleepHours < 7);
 
-  if (recoveryFlag || calorieGap > 350) {
-    return "You feel weaker and your recovery inputs look stressed. Reduce fatigue first, tighten food intake, and consider a deload or exercise reshuffle.";
+  if (recoveryFlag) {
+    return "You reported feeling weaker and a recent wearable reading may help explain it. Review the recorded date and your training load.";
   }
-
-  return "You feel weaker even though recovery is not deeply compromised. Inspect exercise redundancy, stalled lifts, and weekly split overlap before adding more work.";
+  if (nutrition.caloriesConsumed > 0 && nutrition.caloriesTarget - nutrition.caloriesConsumed > 350) {
+    return "You reported feeling weaker. Your logged calories are below your target, but today's log may not be complete.";
+  }
+  return "You reported feeling weaker. Review your recent workouts. PulsePilot doesn't have enough recovery information to say why.";
 }
 
 export function blendSuggestions(
@@ -391,27 +393,4 @@ export function buildDailyMealPlan(goal: FitnessGoal): NutritionDayPlan[] {
   };
 
   return templates[goal];
-}
-
-export function getVitalAverages(history: VitalHistoryPoint[]) {
-  const relevant = history.length ? history : [];
-  if (!relevant.length) {
-    return null;
-  }
-
-  const sum = <K extends keyof VitalHistoryPoint>(key: K) =>
-    relevant.reduce((total, point) => total + Number(point[key]), 0);
-
-  const latest = relevant[0];
-  return {
-    daily: latest,
-    weekly: {
-      restingHeartRate: Math.round(sum("restingHeartRate") / relevant.length),
-      bodyBattery: Math.round(sum("bodyBattery") / relevant.length),
-      steps: Math.round(sum("steps") / relevant.length),
-      sleepHours: Number((sum("sleepHours") / relevant.length).toFixed(1)),
-      pulseOx: Math.round(sum("pulseOx") / relevant.length),
-      caloriesBurned: Math.round(sum("caloriesBurned") / relevant.length)
-    }
-  };
 }
