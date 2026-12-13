@@ -39,7 +39,7 @@ const providerContent = {
 } as const;
 
 export default function SettingsScreen() {
-  const { preferences, updatePreferences, markIntegrationConnected, recordFitNotesImport, profile, updateProfile, fitNotesImports } = useAppState();
+  const { preferences, updatePreferences, markIntegrationConnected, recordFitNotesImport, profile, updateProfile, fitNotesImports, fitNotesSummary } = useAppState();
   const { signOut } = useAuth();
   const [hydrationTime, setHydrationTime] = useState(preferences.hydration.reminderTime);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -116,10 +116,9 @@ export default function SettingsScreen() {
 
     try {
       const text = await file.text();
-      const rowCount = text.split(/\r?\n/).filter((line) => line.trim().length > 0).length - 1;
-      await recordFitNotesImport(file.name, text);
+      const imported = await recordFitNotesImport(file.name, text);
       setStatusTone("success");
-      setStatusMessage(`Updates saved successfully. Imported FitNotes file "${file.name}" with ${Math.max(rowCount, 0)} data rows.`);
+      setStatusMessage(`Saved on this device: ${imported.totalRows} FitNotes rows across ${imported.totalSessions} workout dates.`);
       if (fitNotesInputRef.current) {
         fitNotesInputRef.current.value = "";
       }
@@ -237,22 +236,28 @@ export default function SettingsScreen() {
 
       <Card>
         <Text style={styles.cardTitle}>Connections</Text>
-        <Text style={styles.helper}>This is where PulsePilot links Garmin Connect and FitNotes, while owning nutrition directly inside the app. Garmin still needs approved partner/API access for full live sync. FitNotes is designed to start with export/import.</Text>
+        <Text style={styles.helper}>This is where PulsePilot links Garmin Connect and FitNotes, while owning nutrition directly inside the app. Garmin still needs approved partner/API access for full live sync. FitNotes uses CSV imports stored for this account on this device. Re-import any CSV saved before account-specific storage was added.</Text>
         {Object.values(preferences.integrations).map((integration) => (
           <View key={integration.key} style={styles.integrationCard}>
             <Text style={styles.integrationTitle}>{integration.label}</Text>
             <Pill
               label={
-                integration.status === "partner-required"
+                integration.key === "fitnotes"
+                  ? fitNotesSummary ? "Imported on this device" : "Import-based setup"
+                  : integration.status === "partner-required"
                   ? "Partner/API setup needed"
                   : integration.status === "needs-import"
                     ? "Import-based setup"
                     : integration.status
               }
-              tone={integration.status === "connected" ? "success" : "accent"}
+              tone={(integration.key === "fitnotes" ? Boolean(fitNotesSummary) : integration.status === "connected") ? "success" : "accent"}
             />
             <Text style={styles.helper}>{integration.description}</Text>
-            <Text style={styles.integrationDetail}>{integration.detail}</Text>
+            <Text style={styles.integrationDetail}>
+              {integration.key === "fitnotes"
+                ? fitNotesSummary ? `${fitNotesSummary.totalSessions} imported workout dates on this device.` : "No account-scoped CSV is saved on this device."
+                : integration.detail}
+            </Text>
             {integration.key === "garmin" ? (
               <Pressable onPress={() => setProviderModal("garmin")} style={styles.integrationAction}>
                 <Text style={styles.integrationActionText}>Sync Garmin account</Text>
@@ -320,10 +325,15 @@ export default function SettingsScreen() {
       </Card>
 
       <Card>
-        <Text style={styles.cardTitle}>Recent FitNotes imports</Text>
-        <Text style={styles.helper}>PulsePilot keeps the last imported files so you can confirm they were stored on your account.</Text>
+        <Text style={styles.cardTitle}>FitNotes import history</Text>
+        {fitNotesSummary ? (
+          <Text style={styles.helper}>
+            Current on this device: {fitNotesSummary.importedFileName} · {fitNotesSummary.totalRows} rows
+          </Text>
+        ) : null}
+        <Text style={styles.helper}>Older account receipts are listed below when available. New imports only replace this device’s copy for the signed-in account.</Text>
         {fitNotesImports.length === 0 ? (
-          <Text style={styles.helper}>No FitNotes imports saved yet.</Text>
+          <Text style={styles.helper}>No older account receipts.</Text>
         ) : (
           fitNotesImports.map((item) => (
             <View key={item.id} style={styles.importRow}>

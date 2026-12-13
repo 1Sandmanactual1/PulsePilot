@@ -275,6 +275,8 @@ export type FitNotesWorkoutExerciseSummary = {
   setCount: number;
   totalReps: number;
   topWeightLb: number;
+  // Older imports did not retain set-level values.
+  sets?: Array<{ weightLb: number; reps: number }>;
 };
 
 export type FitNotesWorkoutSession = {

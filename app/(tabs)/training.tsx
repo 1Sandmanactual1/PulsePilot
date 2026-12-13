@@ -42,6 +42,7 @@ type HistoryRow = {
   dateLabel: string;
   sets: Array<{ weightLb: number; reps: number }>;
   source: "local" | "imported";
+  aggregate?: { setCount: number; totalReps: number; topWeightLb: number };
 };
 
 type CalendarWorkout = {
@@ -100,7 +101,7 @@ function addDays(date: Date, amount: number) {
 }
 
 function toIsoDate(date: Date) {
-  return startOfDay(date).toISOString().slice(0, 10);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part, index) => String(part).padStart(index ? 2 : 4, "0")).join("-");
 }
 
 function getWeekdayId(date: Date) {
@@ -133,7 +134,7 @@ function getMonthMatrix(monthDate: Date) {
 
 function groupByMonth(workouts: CalendarWorkout[]) {
   return workouts.reduce<Record<string, CalendarWorkout[]>>((accumulator, workout) => {
-    const key = getMonthTitle(new Date(workout.date));
+    const key = getMonthTitle(new Date(`${workout.date.slice(0, 10)}T12:00:00`));
     accumulator[key] = accumulator[key] ? [...accumulator[key], workout] : [workout];
     return accumulator;
   }, {});
@@ -168,15 +169,14 @@ function buildImportedHistoryRows(exerciseName: string, fitNotesSummary: ReturnT
     .flatMap((session) => {
       const match = session.exercises.find((exercise) => exercise.exerciseName === exerciseName);
       if (!match) return [];
+      const sets = match.sets ?? [];
       return [
         {
           dateIso: session.date.slice(0, 10),
           dateLabel: formatHistoryLabel(session.date.slice(0, 10)),
           source: "imported" as const,
-          sets: Array.from({ length: match.setCount }, () => ({
-            weightLb: match.topWeightLb,
-            reps: Math.max(1, Math.round(match.totalReps / Math.max(match.setCount, 1)))
-          }))
+          sets,
+          aggregate: sets.length ? undefined : { setCount: match.setCount, totalReps: match.totalReps, topWeightLb: match.topWeightLb }
         }
       ];
     })
@@ -270,7 +270,7 @@ export default function TrainingScreen() {
   }, [fitNotesSummary, selectedExercise, trackSets]);
 
   const previousHistoryRows = useMemo(
-    () => allHistoryRows.filter((row) => row.dateIso !== selectedDateIso),
+    () => allHistoryRows.filter((row) => row.dateIso !== selectedDateIso && row.sets.length > 0),
     [allHistoryRows, selectedDateIso]
   );
 
@@ -314,6 +314,7 @@ export default function TrainingScreen() {
   }, {});
 
   const graphPoints = allHistoryRows
+    .filter((row) => row.sets.length > 0)
     .slice(0, defaultGraphPointCount[graphRange])
     .map((row) => row.sets.reduce((best, set) => Math.max(best, estimateOneRm(set.weightLb, set.reps)), 0))
     .reverse();
@@ -323,7 +324,7 @@ export default function TrainingScreen() {
     const sessionKey = makeSessionKey(selectedDateIso, exercise.exerciseName);
     const existingSets = trackSets[sessionKey] ?? [];
     const previousRow = [...buildLocalHistoryRows(exercise.exerciseName, trackSets), ...buildImportedHistoryRows(exercise.exerciseName, fitNotesSummary)]
-      .filter((row) => row.dateIso !== selectedDateIso)
+      .filter((row) => row.dateIso !== selectedDateIso && row.sets.length > 0)
       .sort((left, right) => right.dateIso.localeCompare(left.dateIso))[0];
 
     const defaultWeight = existingSets.length
@@ -893,6 +894,12 @@ export default function TrainingScreen() {
               allHistoryRows.map((row) => (
                 <View key={`${row.source}-${row.dateIso}`} style={styles.historyBlock}>
                   <Text style={styles.historyDateLabel}>{row.dateLabel}</Text>
+                  {row.aggregate ? (
+                    <>
+                      <Text style={styles.placeholderText}>{row.aggregate.setCount} sets · {row.aggregate.totalReps} total reps</Text>
+                      <Text style={styles.placeholderText}>Original set details and weight units aren’t available. Re-import the CSV to restore them.</Text>
+                    </>
+                  ) : null}
                   {row.sets.map((set, index) => (
                     <View key={`${row.dateIso}-${index}`} style={styles.readonlySetRow}>
                       <Text style={styles.readonlySetText}>{`Set ${index + 1}`}</Text>
@@ -903,7 +910,7 @@ export default function TrainingScreen() {
                 </View>
               ))
             ) : (
-              <Text style={styles.placeholderText}>No history available yet.</Text>
+              <Text style={styles.placeholderText}>No set history available yet. If you imported a CSV with an older version, re-import it to recover the original sets.</Text>
             )}
           </View>
         </Card>
@@ -1229,7 +1236,7 @@ export default function TrainingScreen() {
                   >
                     <View style={styles.exerciseListContent}>
                       <Text style={styles.exerciseTitle}>
-                        {new Date(workout.date).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
+                        {new Date(`${workout.date.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
                       </Text>
                       <Text style={styles.aliasText}>{workout.summary}</Text>
                     </View>
@@ -1249,7 +1256,7 @@ export default function TrainingScreen() {
           <Card>
             <Text style={styles.cardTitle}>Workout</Text>
             <Text style={styles.exerciseHeaderSubtitle}>
-              {new Date(selectedCalendarWorkout.date).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
+              {new Date(`${selectedCalendarWorkout.date.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
             </Text>
             {selectedCalendarWorkout.names.map((name, index) => (
               <Text key={`${selectedCalendarWorkout.id}-${index}`} style={styles.supersetExercise}>

@@ -1,6 +1,11 @@
-import { FitNotesImportSummary, FitNotesWorkoutExerciseSummary, FitNotesWorkoutSession } from "@/types/domain";
+import type { FitNotesImportSummary, FitNotesWorkoutExerciseSummary, FitNotesWorkoutSession } from "@/types/domain";
 
 type CsvRow = Record<string, string>;
+
+// Prior unscoped imports have no recorded owner; only trust a per-account copy.
+export function fitNotesStorageKey(accountId: string) {
+  return `pulsepilot.fitnotes-summary.v2.${encodeURIComponent(accountId)}`;
+}
 
 function parseCsv(text: string) {
   const rows: string[][] = [];
@@ -90,31 +95,30 @@ function parseNumber(raw: string) {
 }
 
 function normalizeDate(raw: string) {
-  const parsed = new Date(raw);
-  if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toISOString().slice(0, 10);
-  }
-
-  const parts = raw.split(/[/-]/).map((part) => part.trim());
-  if (parts.length === 3) {
-    const [first, second, third] = parts;
-    if (third.length === 4) {
-      const month = first.padStart(2, "0");
-      const day = second.padStart(2, "0");
-      return `${third}-${month}-${day}`;
-    }
-  }
-
-  return raw;
+  const ymd = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T].*)?$/.exec(raw);
+  const mdy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[ T].*)?$/.exec(raw);
+  const parts = ymd ? [ymd[1], ymd[2], ymd[3]] : mdy ? [mdy[3], mdy[1], mdy[2]] : null;
+  if (!parts) return null;
+  const date = [parts[0], parts[1].padStart(2, "0"), parts[2].padStart(2, "0")].join("-");
+  const parsed = new Date(`${date}T12:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : null;
 }
 
 function weekdayFromDate(date: string) {
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) {
-    return "Unknown";
-  }
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+}
 
-  return parsed.toLocaleDateString("en-US", { weekday: "long" });
+function weightInPounds(row: CsvRow) {
+  const kg = getValue(row, ["Weight (kg)", "Load (kg)"]);
+  if (kg) return Math.round(parseNumber(kg) * 2.2046226218 * 100) / 100;
+  const lb = getValue(row, ["Weight (lb)", "Weight (lbs)", "Load (lb)", "Load (lbs)"]);
+  if (lb) return parseNumber(lb);
+  const generic = getValue(row, ["Weight", "Load"]);
+  const unit = getValue(row, ["Weight Unit", "Weight Units", "Unit", "Units"]);
+  if (/^(kg|kgs|kilogram|kilograms)$/i.test(unit) || /\b(?:kg|kgs|kilograms?)$/i.test(generic)) {
+    return Math.round(parseNumber(generic) * 2.2046226218 * 100) / 100;
+  }
+  return parseNumber(generic);
 }
 
 function topCategoryForSession(exercises: FitNotesWorkoutExerciseSummary[]) {
@@ -133,14 +137,18 @@ export function summarizeFitNotesCsv(fileName: string, text: string): FitNotesIm
   const categoryCounts = new Map<string, number>();
   const weekdayCounts = new Map<string, number>();
 
+  let importedRows = 0;
   rows.forEach((row) => {
     const rawDate = getValue(row, ["Date", "Workout Date", "Timestamp", "Day"]);
     const date = normalizeDate(rawDate);
-    const exerciseName = getValue(row, ["Exercise", "Exercise Name", "Name"]) || "Unknown exercise";
+    const exerciseName = getValue(row, ["Exercise", "Exercise Name", "Name"]);
+    if (!date || !exerciseName) return;
+    importedRows += 1;
     const category =
       getValue(row, ["Category", "Exercise Category", "Body Part", "Muscle Group"]) || "Uncategorized";
     const reps = parseNumber(getValue(row, ["Reps", "Rep Count"]));
-    const weight = parseNumber(getValue(row, ["Weight", "Weight (kg)", "Weight (lb)", "Load"]));
+    const weight = weightInPounds(row);
+    const set = { weightLb: weight, reps };
 
     if (!sessions.has(date)) {
       sessions.set(date, new Map());
@@ -152,13 +160,15 @@ export function summarizeFitNotesCsv(fileName: string, text: string): FitNotesIm
       existing.setCount += 1;
       existing.totalReps += reps;
       existing.topWeightLb = Math.max(existing.topWeightLb, weight);
+      existing.sets?.push(set);
     } else {
       workoutMap.set(exerciseName, {
         exerciseName,
         category,
         setCount: 1,
         totalReps: reps,
-        topWeightLb: weight
+        topWeightLb: weight,
+        sets: [set]
       });
     }
 
@@ -167,9 +177,10 @@ export function summarizeFitNotesCsv(fileName: string, text: string): FitNotesIm
     weekdayCounts.set(weekday, (weekdayCounts.get(weekday) ?? 0) + 1);
   });
 
+  if (!importedRows) throw new Error("No dated exercise rows were found in this CSV.");
+
   const recentSessions: FitNotesWorkoutSession[] = [...sessions.entries()]
     .sort((left, right) => right[0].localeCompare(left[0]))
-    .slice(0, 8)
     .map(([date, exerciseMap]) => {
       const exercises = [...exerciseMap.values()].sort((left, right) => right.setCount - left.setCount);
       return {
@@ -185,7 +196,7 @@ export function summarizeFitNotesCsv(fileName: string, text: string): FitNotesIm
   return {
     importedFileName: fileName,
     importedAt: new Date().toISOString(),
-    totalRows: rows.length,
+    totalRows: importedRows,
     totalSessions: sessions.size,
     topCategories: [...categoryCounts.entries()]
       .sort((left, right) => right[1] - left[1])
