@@ -1,0 +1,285 @@
+import { useEffect, useRef, useState } from "react";
+import { AppState, Pressable, StyleSheet, TextInput, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { useLocalSearchParams } from "expo-router";
+
+import { GuestFrame, GuestCard as Card, GuestText as Text } from "@/components/GuestFrame";
+import {
+  EMPTY_FOOD_FIELDS, foodForDay, GUEST_FOOD_KEY, nutrientFields, parseFoodFields, parseTargetFields, readGuestFood,
+  type FoodEntry, type FoodStrings, type GuestFood
+} from "@/lib/guest-food";
+import { labelGuestDay, localDay, stepGuestDay } from "@/lib/guest-workout";
+import { guestDayParameter } from "@/lib/guest-overview";
+import { appStorage } from "@/lib/storage";
+import { radius, type GuestColors } from "@/theme/guest-theme";
+import { GuestAppearance, useGuestAppearance } from "@/components/GuestAppearance";
+
+const prettyNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
+const numberText = (value: number) => prettyNumber.format(value);
+
+export default function GuestFoodLogRoute() {
+  return <GuestAppearance><GuestFoodLog /></GuestAppearance>;
+}
+
+function GuestFoodLog() {
+  const { colors } = useGuestAppearance();
+  const styles = makeStyles(colors);
+  const { entry, day: requestedDay } = useLocalSearchParams<{ entry?: string; day?: string }>();
+  const [showFoodForm, setShowFoodForm] = useState(() => entry === "food");
+  const [today, setToday] = useState(() => localDay());
+  const [selectedDay, setSelectedDay] = useState<string | null>(() => guestDayParameter(requestedDay));
+  const [draftDay, setDraftDay] = useState<string | null>(null);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [removeId, setRemoveId] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [fields, setFields] = useState<FoodStrings>(EMPTY_FOOD_FIELDS);
+  const [targetFields, setTargetFields] = useState<FoodStrings>(EMPTY_FOOD_FIELDS);
+  const [editingTargets, setEditingTargets] = useState(false);
+  const [diary, setDiary] = useState<GuestFood | null>(null);
+  const [failedRead, setFailedRead] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const savingRef = useRef(false);
+  const date = draftDay ?? selectedDay ?? today;
+  const locked = saving || draftDay !== null || editingTargets;
+  const day = diary ? foodForDay(diary.entries, date) : null;
+
+  useEffect(() => {
+    let active = true;
+    const refreshDay = () => setToday(localDay());
+    void appStorage.getItem(GUEST_FOOD_KEY).then(readGuestFood)
+      .then((value) => { if (active) setDiary(value); })
+      .catch(() => { if (active) setFailedRead(true); });
+    const timer = setInterval(refreshDay, 15_000);
+    const listener = AppState.addEventListener("change", (state) => { if (state === "active") refreshDay(); });
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", refreshDay);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      listener.remove();
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", refreshDay);
+    };
+  }, []);
+
+  function navigate(offset: -1 | 0 | 1) {
+    if (locked) return;
+    const current = localDay();
+    const next = offset === 0 ? current : stepGuestDay(selectedDay ?? current, offset);
+    if (next > current) return;
+    setToday(current);
+    setSelectedDay(next === current ? null : next);
+    setRemoveId(null);
+    setNotice("");
+  }
+
+  function changeFood(nextName: string, nextFields: FoodStrings) {
+    setName(nextName);
+    setFields(nextFields);
+    if (!editId) {
+      const actual = localDay();
+      setToday(actual);
+      if (!nextName && !Object.values(nextFields).some(Boolean)) setDraftDay(null);
+      else if (!draftDay) setDraftDay(selectedDay ?? actual);
+    }
+  }
+
+  function clearFood() {
+    setEditId(null);
+    setDraftDay(null);
+    setName("");
+    setFields(EMPTY_FOOD_FIELDS);
+  }
+
+  async function save(update: (current: GuestFood) => GuestFood | null, done: () => void) {
+    if (!diary || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      // Preserve other already-saved, unrelated rows if a second tab wrote first.
+      const current = readGuestFood(await appStorage.getItem(GUEST_FOOD_KEY));
+      const next = update(current);
+      if (!next) { setNotice("That entry changed elsewhere. Reload before editing it again."); return; }
+      await appStorage.setItem(GUEST_FOOD_KEY, JSON.stringify(next));
+      done();
+      setDiary(next);
+    } catch {
+      setNotice("Couldn’t save on this device. Your saved log and current inputs are unchanged.");
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }
+
+  function saveFood() {
+    const values = parseFoodFields(fields);
+    const label = name.trim();
+    if (!label || !values) {
+      setNotice("Enter a food name and all four amounts. Enter 0 only for an actual zero; blank is not zero. Use up to three decimal places.");
+      return;
+    }
+    const actual = localDay();
+    const old = editId ? diary?.entries.find((entry) => entry.id === editId) : undefined;
+    const entryDate = old?.date ?? draftDay ?? selectedDay ?? actual;
+    if (!old && entryDate > actual) { setNotice("Choose today or a past date to log a food."); return; }
+    const entry: FoodEntry = {
+      id: old?.id ?? (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`),
+      name: label, date: entryDate, ...values
+    };
+    void save((current) => old ? current.entries.some((item) => item.id === old.id && JSON.stringify(item) === JSON.stringify(old))
+      ? { ...current, entries: current.entries.map((item) => item.id === old.id ? entry : item) } : null
+      : { ...current, entries: [entry, ...current.entries] }, () => {
+        setToday(actual);
+        setSelectedDay(entryDate === actual ? null : entryDate);
+        clearFood();
+        setShowFoodForm(false);
+        setNotice(old ? "Food entry updated." : "Food logged for this date.");
+      });
+  }
+
+  function editFood(entry: FoodEntry) {
+    setRemoveId(null);
+    setEditId(entry.id);
+    setDraftDay(entry.date);
+    setName(entry.name);
+    setShowFoodForm(true);
+    setFields({
+      calories: String(entry.calories), protein: String(entry.protein),
+      carbohydrates: String(entry.carbohydrates), fat: String(entry.fat)
+    });
+    setNotice("Edit this entry in the form above.");
+  }
+
+  function editTargets() {
+    if (!diary || locked) return;
+    setRemoveId(null);
+    const targets = diary.targets;
+    setTargetFields({
+      calories: targets.calories === null ? "" : String(targets.calories),
+      protein: targets.protein === null ? "" : String(targets.protein),
+      carbohydrates: targets.carbohydrates === null ? "" : String(targets.carbohydrates),
+      fat: targets.fat === null ? "" : String(targets.fat)
+    });
+    setEditingTargets(true);
+    setNotice("");
+  }
+
+  function saveTargets() {
+    const targets = parseTargetFields(targetFields);
+    if (!targets) { setNotice("Targets must be nonnegative amounts with up to three decimal places, or blank to leave them unset."); return; }
+    void save((current) => ({ ...current, targets }), () => {
+      setEditingTargets(false);
+      setNotice("Daily targets saved on this device.");
+    });
+  }
+
+  return <GuestFrame tab="diary" title="Diary" subtitle="Food log · only the amounts you enter are counted" locked={locked} entryDate={date}>
+
+    <Card>
+      <Text accessibilityRole="header" style={styles.heading}>Diary date</Text>
+      <Text accessibilityLiveRegion="polite" style={styles.date}>{date === today ? "Today · " : ""}{labelGuestDay(date)}</Text>
+      <View style={styles.row}>
+        <Action label="Previous day" disabled={locked} onPress={() => navigate(-1)} />
+        <Action label="Today" disabled={locked || date === today} onPress={() => navigate(0)} />
+        <Action label="Next day" disabled={locked || date >= today} onPress={() => navigate(1)} />
+      </View>
+      {locked && !saving ? <Text style={styles.muted}>Save or cancel your changes before leaving this date.</Text> : null}
+    </Card>
+
+    {failedRead ? <Text accessibilityRole="alert">Food log could not be read. Nothing was changed. Reload to try again.</Text> : null}
+    {!diary && !failedRead ? <Text>Loading the food log…</Text> : null}
+    {diary && day ? <>
+      <Card>
+        <View style={styles.sectionBar}>
+          <Ionicons name="restaurant-outline" size={22} color={colors.accentDark} />
+          <Text accessibilityRole="header" style={styles.heading}>Logged intake vs daily targets</Text>
+        </View>
+        {day.rows.length === 0 ? <Text>No food logged for this date. Unlogged intake is unknown.</Text> : null}
+        {nutrientFields.map(({ key, label, unit }) => <View key={key} style={styles.row}>
+          <Text style={styles.label}>{label}</Text>
+          <Text>{numberText(day.total[key])} {unit} logged</Text>
+          <Text style={styles.muted}>{diary.targets[key] === null ? "No target set" : `Target: ${numberText(diary.targets[key])} ${unit}`}</Text>
+        </View>)}
+        {editingTargets ? <>
+          <Text>Enter only the daily targets you want displayed. Leave any target blank to remove it. Targets are your own and apply to the comparison on all dates.</Text>
+          <Nutrients prefix="Daily target" values={targetFields} onChange={(key, value) => setTargetFields((current) => ({ ...current, [key]: value }))} saving={saving} />
+          <Action label="Save daily targets" primary disabled={saving} onPress={saveTargets} />
+          <Action label="Cancel target changes" disabled={saving} onPress={() => { setEditingTargets(false); setNotice(""); }} />
+        </> : <Action label="Set or edit daily targets" disabled={locked} onPress={editTargets} />}
+      </Card>
+      {notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
+      {!editingTargets && !showFoodForm ? <Action label="Log a food" primary onPress={() => { setShowFoodForm(true); setNotice(""); }} /> : null}
+      {!editingTargets && showFoodForm ? <Card>
+        <Text accessibilityRole="header" style={styles.heading}>{editId ? "Edit food entry" : "Log a food"}</Text>
+        <Text style={styles.muted}>Enter the totals for the portion eaten, not per serving unless you ate one serving. Enter 0 only if the listed amount is zero.</Text>
+        <Text style={styles.label}>Food name</Text>
+        <TextInput accessibilityLabel="Food name" value={name} onChangeText={(value) => changeFood(value, fields)}
+          editable={!saving} maxLength={120} placeholderTextColor={colors.muted} placeholder="Name on label or your own description" style={styles.input} />
+        <Nutrients values={fields} onChange={(key, value) => changeFood(name, { ...fields, [key]: value })} saving={saving} />
+        <Action label={editId ? "Update food entry" : "Save food entry"} primary disabled={saving} onPress={saveFood} />
+        <Action label={editId ? "Cancel food edit" : draftDay ? "Clear food inputs" : "Cancel food entry"} disabled={saving}
+          onPress={() => { clearFood(); setShowFoodForm(false); setNotice(""); }} />
+      </Card> : null}
+      {day.rows.length ? <Card>
+        <Text accessibilityRole="header" style={styles.heading}>Foods logged for this date</Text>
+        {day.rows.map((entry) => <View style={styles.entry} key={entry.id}>
+          <Text style={styles.label}>{entry.name}</Text>
+          <Text>{numberText(entry.calories)} kcal · {numberText(entry.protein)} g protein · {numberText(entry.carbohydrates)} g carbohydrates · {numberText(entry.fat)} g fat</Text>
+          <View style={styles.row}>
+            <Action label={`Edit ${entry.name}`} disabled={locked} onPress={() => editFood(entry)} />
+            <Action label={`Remove ${entry.name}`} disabled={locked} onPress={() => setRemoveId(entry.id)} />
+          </View>
+          {removeId === entry.id ? <View style={styles.row}>
+            <Action label="Cancel removal" disabled={locked} onPress={() => setRemoveId(null)} />
+            <Action label="Confirm removal" disabled={locked} onPress={() => { void save((current) =>
+              current.entries.some((item) => item.id === entry.id && JSON.stringify(item) === JSON.stringify(entry))
+                ? { ...current, entries: current.entries.filter((item) => item.id !== entry.id) } : null,
+              () => { setRemoveId(null); setNotice("Food entry removed."); }); }} />
+          </View> : null}
+        </View>)}
+      </Card> : null}
+    </> : null}
+  </GuestFrame>;
+}
+
+function Nutrients({ prefix, values, onChange, saving }: {
+  prefix?: string; values: FoodStrings; onChange: (key: keyof FoodStrings, value: string) => void; saving: boolean;
+}) {
+  const { colors } = useGuestAppearance();
+  const styles = makeStyles(colors);
+  return <>{nutrientFields.map(({ key, label, unit }) => {
+    const title = `${prefix ? `${prefix}: ` : ""}${label} (${unit})`;
+    return <View key={key} style={styles.field}>
+      <Text style={styles.label}>{title}</Text>
+      <TextInput accessibilityLabel={title} value={values[key]} onChangeText={(value) => onChange(key, value)}
+        editable={!saving} maxLength={12} keyboardType="decimal-pad" style={styles.input} />
+    </View>;
+  })}</>;
+}
+
+function Action({ label, onPress, disabled = false, primary = false }: {
+  label: string; onPress: () => void; disabled?: boolean; primary?: boolean;
+}) {
+  const { colors } = useGuestAppearance();
+  const styles = makeStyles(colors);
+  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} onPress={onPress} disabled={disabled}
+    style={[styles.button, primary && styles.primary, disabled && styles.disabled]}>
+    <Text style={[styles.label, primary && styles.inverse]}>{label}</Text>
+  </Pressable>;
+}
+
+const makeStyles = (colors: GuestColors) => StyleSheet.create({
+  heading: { color: colors.text, fontSize: 18, fontWeight: "900", flexShrink: 1 },
+  sectionBar: { flexDirection: "row", alignItems: "center", gap: 8 },
+  date: { color: colors.text, fontSize: 16 },
+  label: { color: colors.text, fontWeight: "700" },
+  muted: { color: colors.muted },
+  notice: { color: colors.text, padding: 10, backgroundColor: colors.accentSoft, borderRadius: radius.sm },
+  row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+  field: { gap: 4 },
+  input: { color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, minHeight: 44, padding: 10 },
+  button: { minHeight: 44, paddingHorizontal: 12, paddingVertical: 8, justifyContent: "center", borderRadius: radius.sm, backgroundColor: colors.surfaceMuted },
+  primary: { backgroundColor: colors.accent },
+  inverse: { color: "#fff" },
+  disabled: { opacity: 0.45 },
+  entry: { borderTopColor: colors.border, borderTopWidth: 1, paddingVertical: 12, gap: 8 }
+});

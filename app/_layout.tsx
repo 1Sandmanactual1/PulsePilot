@@ -8,6 +8,8 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="guest" />
+        <Stack.Screen name="food-log" />
+        <Stack.Screen name="progress" />
         <Stack.Screen name="(account)" />
       </Stack>
     </>

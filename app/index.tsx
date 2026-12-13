@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { ActivityIndicator } from "react-native";
 
-import GuestScreen from "./guest";
+import { GuestAppearance } from "@/components/GuestAppearance";
+import { GuestToday } from "@/components/GuestToday";
 import { getAccountClient } from "@/lib/supabase";
 
 let accountReturnPending = false;
@@ -35,5 +36,5 @@ export default function Index() {
     }
     setGuestReady(true);
   }, []);
-  return guestReady ? <GuestScreen /> : <ActivityIndicator accessibilityLabel="Opening PulsePilot" />;
+  return guestReady ? <GuestAppearance><GuestToday /></GuestAppearance> : <ActivityIndicator accessibilityLabel="Opening PulsePilot" />;
 }

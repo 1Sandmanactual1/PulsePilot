@@ -1,19 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppState, Pressable, StyleSheet, Text, TextInput, View, type DimensionValue } from "react-native";
-import { useRouter } from "expo-router";
+import { AppState, Pressable, StyleSheet, TextInput, View, type DimensionValue } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { useLocalSearchParams } from "expo-router";
 
-import { Card } from "@/components/Card";
+import { GuestFrame, GuestCard as Card, GuestText as Text } from "@/components/GuestFrame";
 import { MuscleMap } from "@/components/MuscleMap";
-import { ScreenContainer } from "@/components/ScreenContainer";
-import { SectionHeader } from "@/components/SectionHeader";
 import { exerciseCategoryOrder, exerciseLibrary } from "@/data/exercise-library";
 import {
   addGuestSuperset, addToGuestDay, emptyGuestTraining, guestCalendar, guestExerciseHistory, guestExerciseOrder,
   guestTopLoad, GUEST_TRAINING_KEY, readGuestTraining, removeGuestSuperset, stepGuestMonth, type GuestTraining
 } from "@/lib/guest-training";
 import { GUEST_WORKOUT_KEY, guestRowsForDay, guestSetValues, labelGuestDay, localDay, readGuestSets, stepGuestDay, type GuestSet } from "@/lib/guest-workout";
+import { guestDayParameter } from "@/lib/guest-overview";
 import { appStorage } from "@/lib/storage";
-import { colors, radius } from "@/theme/theme";
+import { radius, type GuestColors } from "@/theme/guest-theme";
+import { GuestAppearance, useGuestAppearance } from "@/components/GuestAppearance";
 
 const catalog = exerciseLibrary.filter((exercise) => exercise.category !== "Cardio");
 const byId = new Map(catalog.map((item) => [item.id, item]));
@@ -26,9 +27,15 @@ const setText = (row: GuestSet) => `${row.weight} ${row.unit} × ${row.reps} rep
 const monthLabel = (month: string) => new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", timeZone: "UTC" })
   .format(new Date(`${month}-01T12:00:00Z`));
 
-export default function GuestScreen() {
-  const router = useRouter();
-  const [mode, setMode] = useState<Mode>("log");
+export default function GuestScreenRoute() {
+  return <GuestAppearance><GuestScreen /></GuestAppearance>;
+}
+
+function GuestScreen() {
+  const { colors } = useGuestAppearance();
+  const styles = makeStyles(colors);
+  const { start, day } = useLocalSearchParams<{ start?: string; day?: string }>();
+  const [mode, setMode] = useState<Mode>(() => start === "exercise" ? "library" : "log");
   const [exerciseTab, setExerciseTab] = useState<ExerciseTab>("Track");
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
@@ -38,7 +45,7 @@ export default function GuestScreen() {
   const [unit, setUnit] = useState<GuestSet["unit"]>("lb");
   const [side, setSide] = useState<"front" | "back">("front");
   const [today, setToday] = useState(() => localDay());
-  const [chosenDay, setChosenDay] = useState<string | null>(null);
+  const [chosenDay, setChosenDay] = useState<string | null>(() => guestDayParameter(day));
   const [draftDay, setDraftDay] = useState<string | null>(null);
   const [month, setMonth] = useState(today.slice(0, 7));
   const [rows, setRows] = useState<GuestSet[]>([]);
@@ -250,16 +257,15 @@ export default function GuestScreen() {
   const layoutDisabled = saveDisabled || layoutUnavailable;
 
   return (
-    <ScreenContainer>
-      <SectionHeader eyebrow="PulsePilot • Training" title="Workout log" description="No account needed. The workout log and routines stay in this browser or app; anyone using this guest log can see them." />
+    <GuestFrame tab="training" title="Training" subtitle="Workout log and calendar" locked={dateLocked} entryDate={date}>
 
       <Card>
         <Text accessibilityRole="header" style={styles.heading}>Workout date</Text>
         <Text accessibilityLiveRegion="polite" style={styles.dayLabel}>{date === today ? "Today · " : ""}{labelGuestDay(date)}</Text>
         <View style={styles.row}>
-          <Action label="Previous" accessibilityLabel="Previous day" disabled={dateLocked} onPress={() => chooseDay(stepGuestDay(chosenDay ?? localDay(), -1))} />
+          <Action label="Previous" icon="chevron-back" accessibilityLabel="Previous day" disabled={dateLocked} onPress={() => chooseDay(stepGuestDay(chosenDay ?? localDay(), -1))} />
           <Action label="Today" disabled={dateLocked || date === today} onPress={() => chooseDay(localDay())} />
-          <Action label="Next" accessibilityLabel="Next day" disabled={dateLocked || date >= today} onPress={() => chooseDay(stepGuestDay(date, 1))} />
+          <Action label="Next" icon="chevron-forward" accessibilityLabel="Next day" disabled={dateLocked || date >= today} onPress={() => chooseDay(stepGuestDay(date, 1))} />
         </View>
         {dateLocked && !saving ? <Text style={styles.muted}>Finish or clear this set before changing the date or screen.</Text> : null}
       </Card>
@@ -270,9 +276,9 @@ export default function GuestScreen() {
 
       {mode === "log" ? <>
         <View style={styles.row}>
-          <Action label="Add Exercise" primary disabled={layoutDisabled} onPress={() => go("library")} />
-          <Action label="Calendar" onPress={() => go("calendar")} />
-          <Action label="Routines" onPress={() => go("routines")} />
+          <Action label="Add Exercise" icon="add" compact primary disabled={layoutDisabled} onPress={() => go("library")} />
+          <Action label="Calendar" icon="calendar-outline" compact onPress={() => go("calendar")} />
+          <Action label="Routines" icon="layers-outline" compact onPress={() => go("routines")} />
         </View>
         <Card>
           <Text accessibilityRole="header" style={styles.heading}>Exercises</Text>
@@ -302,7 +308,7 @@ export default function GuestScreen() {
       {mode === "library" ? <Card>
         <Text accessibilityRole="header" style={styles.heading}>Add Exercise</Text>
         {backAction}
-        <TextInput accessibilityLabel="Search exercises" placeholder="Search exercises or aliases" value={query} onChangeText={setQuery} style={styles.input} />
+        <TextInput accessibilityLabel="Search exercises" placeholderTextColor={colors.muted} placeholder="Search exercises or aliases" value={query} onChangeText={setQuery} style={styles.input} />
         <View style={styles.row}>
           <Action label="All muscles" selected={!category} onPress={() => setCategory(null)} />
           {exerciseCategoryOrder.filter((value) => value !== "Cardio").map((value) =>
@@ -339,7 +345,7 @@ export default function GuestScreen() {
         <Text accessibilityRole="header" style={styles.heading}>Routines</Text>
         {backAction}
         <Text>Save this date’s exercise list as a routine. Applying one adds exercises to the selected date only. It does not copy supersets, weights, or sets.</Text>
-        <TextInput accessibilityLabel="Routine name" placeholder="Routine name" value={routineName} onChangeText={setRoutineName} style={styles.input} maxLength={60} />
+        <TextInput accessibilityLabel="Routine name" placeholderTextColor={colors.muted} placeholder="Routine name" value={routineName} onChangeText={setRoutineName} style={styles.input} maxLength={60} />
         <Action label="Save as routine" disabled={layoutDisabled || !exerciseOrder.length || !routineName.trim()} onPress={createRoutine} />
         {training.routines.length === 0 ? <Text style={styles.muted}>No saved routines yet.</Text> : null}
         {training.routines.map((routine) => <View key={routine.id} style={styles.setRow}>
@@ -370,8 +376,8 @@ export default function GuestScreen() {
         {exerciseTab === "Track" ? <>
           {selected ? <>
             <View style={styles.row}>
-              <TextInput accessibilityLabel="Weight" editable={!saving} placeholder="Weight" value={weight} onChangeText={(v) => changeField("weight", v)} keyboardType="decimal-pad" style={[styles.input, styles.flex]} />
-              <TextInput accessibilityLabel="Reps" editable={!saving} placeholder="Reps" value={reps} onChangeText={(v) => changeField("reps", v)} keyboardType="number-pad" style={[styles.input, styles.flex]} />
+              <TextInput accessibilityLabel="Weight" editable={!saving} placeholderTextColor={colors.muted} placeholder="Weight" value={weight} onChangeText={(v) => changeField("weight", v)} keyboardType="decimal-pad" style={[styles.input, styles.flex]} />
+              <TextInput accessibilityLabel="Reps" editable={!saving} placeholderTextColor={colors.muted} placeholder="Reps" value={reps} onChangeText={(v) => changeField("reps", v)} keyboardType="number-pad" style={[styles.input, styles.flex]} />
             </View>
             <View style={styles.row}>
               <Action label="lb" disabled={saving} onPress={() => setUnit("lb")} selected={unit === "lb"} />
@@ -415,8 +421,7 @@ export default function GuestScreen() {
         {noticeView}
       </Card> : null}
 
-      {mode === "log" ? <Action label="Account sign-in (optional)" disabled={saving} onPress={() => router.replace("/sign-in")} /> : null}
-    </ScreenContainer>
+    </GuestFrame>
   );
 }
 
@@ -429,28 +434,32 @@ function Anatomy({ entry, side, compact = false }: { entry: typeof catalog[numbe
   </View>;
 }
 
-function Action({ label, accessibilityLabel, onPress, disabled = false, primary = false, selected, tight = false }: {
-  label: string; accessibilityLabel?: string; onPress: () => void; disabled?: boolean; primary?: boolean; selected?: boolean; tight?: boolean;
+function Action({ label, accessibilityLabel, onPress, icon, disabled = false, primary = false, selected, tight = false, compact = false }: {
+  label: string; accessibilityLabel?: string; icon?: React.ComponentProps<typeof Ionicons>["name"]; onPress: () => void; disabled?: boolean; primary?: boolean; selected?: boolean; tight?: boolean; compact?: boolean;
 }) {
+  const { colors } = useGuestAppearance();
+  const styles = makeStyles(colors);
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled, selected }}
-      disabled={disabled} onPress={onPress} style={[styles.button, tight && styles.tight, (primary || selected) && styles.accent, disabled && styles.disabled]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ disabled, selected }}
+      disabled={disabled} onPress={onPress} style={[styles.button, compact && styles.compact, tight && styles.tight, (primary || selected) && styles.accent, disabled && styles.disabled]}>
+      {icon ? <Ionicons name={icon} size={16} color={primary || selected ? "#fff" : colors.accentDark} /> : null}
       <Text style={[styles.buttonText, (primary || selected) && styles.inverse]}>{label}</Text>
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: GuestColors) => StyleSheet.create({
   dayLabel: { color: colors.text, fontSize: 16 },
   heading: { fontSize: 18, fontWeight: "800", color: colors.text },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   split: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
   input: { minHeight: 44, minWidth: 80, padding: 10, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, color: colors.text },
-  button: { minHeight: 44, borderRadius: radius.sm, justifyContent: "center", backgroundColor: colors.surfaceMuted, paddingVertical: 8, paddingHorizontal: 12 },
+  button: { minHeight: 44, borderRadius: radius.sm, justifyContent: "center", flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surfaceMuted, paddingVertical: 8, paddingHorizontal: 12 },
   tight: { paddingHorizontal: 0, alignItems: "center" },
+  compact: { paddingHorizontal: 7 },
   accent: { backgroundColor: colors.accent },
   inverse: { color: "white" },
-  buttonText: { color: colors.text, fontWeight: "700" },
+  buttonText: { color: colors.text, fontWeight: "800", flexShrink: 1 },
   disabled: { opacity: 0.45 },
   muted: { color: colors.muted },
   flex: { flex: 1 },
@@ -460,5 +469,5 @@ const styles = StyleSheet.create({
   calendarCell: { width: "14.285%", padding: 1 },
   weekday: { width: "14.285%", textAlign: "center", color: colors.muted, paddingVertical: 8 },
   graphTrack: { height: 10, backgroundColor: colors.surfaceMuted, borderRadius: 8 },
-  graphBar: { height: 10, backgroundColor: colors.accent, borderRadius: 8 }
+  graphBar: { height: 10, backgroundColor: colors.action, borderRadius: 8 }
 });
