@@ -56,3 +56,18 @@ export function readGuestSets(raw: string | null): GuestSet[] {
   }
   return decoded as GuestSet[];
 }
+
+export function stepGuestDraft(input: string, field: "weight" | "reps", step: -1 | 1): string | null {
+  const raw = input.trim();
+  if (raw === "") return step > 0 ? "1" : null;
+  const valid = field === "weight" ? /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(raw) : /^\d+$/.test(raw);
+  const current = Number(raw);
+  const min = field === "weight" ? 0 : 1;
+  if (!valid || !Number.isFinite(current) || current < min || current > 100_000) return null;
+  const adjusted = current + step;
+  if (adjusted < min || adjusted > 100_000) return null;
+  const precision = field === "weight" ? raw.split(".")[1]?.length ?? 0 : 0;
+  // Never silently round a draft with more precision than this input is designed for.
+  if (precision > 16) return null;
+  return adjusted.toFixed(precision);
+}

@@ -10,7 +10,7 @@ import {
   addGuestSuperset, addToGuestDay, emptyGuestTraining, guestCalendar, guestExerciseHistory, guestExerciseOrder,
   guestTopLoad, GUEST_TRAINING_KEY, readGuestTraining, removeGuestSuperset, stepGuestMonth, type GuestTraining
 } from "@/lib/guest-training";
-import { GUEST_WORKOUT_KEY, guestRowsForDay, guestSetValues, labelGuestDay, localDay, readGuestSets, stepGuestDay, type GuestSet } from "@/lib/guest-workout";
+import { GUEST_WORKOUT_KEY, guestRowsForDay, guestSetValues, labelGuestDay, localDay, readGuestSets, stepGuestDay, stepGuestDraft, type GuestSet } from "@/lib/guest-workout";
 import { guestDayParameter } from "@/lib/guest-overview";
 import { appStorage } from "@/lib/storage";
 import { radius, type GuestColors } from "@/theme/guest-theme";
@@ -43,6 +43,7 @@ function GuestScreen() {
   const [weight, setWeight] = useState("");
   const [reps, setReps] = useState("");
   const [unit, setUnit] = useState<GuestSet["unit"]>("lb");
+  const [pendingUnit, setPendingUnit] = useState<GuestSet["unit"] | null>(null);
   const [side, setSide] = useState<"front" | "back">("front");
   const [today, setToday] = useState(() => localDay());
   const [chosenDay, setChosenDay] = useState<string | null>(() => guestDayParameter(day));
@@ -158,7 +159,20 @@ function GuestScreen() {
   }
 
   function clearDraft() {
-    setDraftDay(null); setEditing(null); setWeight(""); setReps("");
+    setDraftDay(null); setEditing(null); setWeight(""); setReps(""); setPendingUnit(null);
+  }
+
+  function selectDraftUnit(next: GuestSet["unit"]) {
+    if (saving || next === unit) return;
+    if (weight.trim()) setPendingUnit(next);
+    else setUnit(next);
+  }
+
+  function confirmDraftUnit() {
+    if (!pendingUnit || saving) return;
+    setUnit(pendingUnit);
+    changeField("weight", "");
+    setPendingUnit(null);
   }
 
   function openExercise(id: string) {
@@ -181,6 +195,7 @@ function GuestScreen() {
   }
 
   function addOrEdit() {
+    if (pendingUnit) return;
     const values = guestSetValues(weight, reps);
     if (!selected || !values) {
       setNotice("Enter a nonnegative weight and a whole number of reps. Use 0 for bodyweight.");
@@ -239,7 +254,7 @@ function GuestScreen() {
       <View style={styles.split}>
         <View style={styles.flex}>
           <Text style={styles.heading}>{entry?.name ?? "Previously logged exercise"}</Text>
-          {sets.length ? sets.map((row) => <Text key={row.id}>{setText(row)}{row.completed === false ? " · not complete" : ""}</Text>) : <Text style={styles.muted}>No sets logged.</Text>}
+          {sets.length ? sets.map((row, index) => <SetLine key={row.id} row={row} number={index + 1} />) : <Text style={styles.muted}>No sets logged.</Text>}
         </View>
         {entry ? <Anatomy entry={entry} compact side={entry.category === "Back" || entry.category === "Triceps" ? "back" : "front"} /> : null}
       </View>
@@ -375,19 +390,36 @@ function GuestScreen() {
         </View>
         {exerciseTab === "Track" ? <>
           {selected ? <>
-            <View style={styles.row}>
-              <TextInput accessibilityLabel="Weight" editable={!saving} placeholderTextColor={colors.muted} placeholder="Weight" value={weight} onChangeText={(v) => changeField("weight", v)} keyboardType="decimal-pad" style={[styles.input, styles.flex]} />
-              <TextInput accessibilityLabel="Reps" editable={!saving} placeholderTextColor={colors.muted} placeholder="Reps" value={reps} onChangeText={(v) => changeField("reps", v)} keyboardType="number-pad" style={[styles.input, styles.flex]} />
+            <View style={styles.trackHeader}>
+              <Text accessibilityRole="header" style={styles.heading}>{editing ? "Edit set" : "New set"}</Text>
+              <View style={styles.row}>
+                <Action label="lb" disabled={saving} onPress={() => selectDraftUnit("lb")} selected={unit === "lb"} />
+                <Action label="kg" disabled={saving} onPress={() => selectDraftUnit("kg")} selected={unit === "kg"} />
+              </View>
             </View>
+            {pendingUnit ? <View style={styles.unitNotice}>
+              <Text style={styles.muted}>Switching to {pendingUnit} will clear the typed weight so it is not relabeled. Logged sets will not change.</Text>
+              <View style={styles.row}>
+                <Action label={`Clear weight and switch to ${pendingUnit}`} disabled={saving} onPress={confirmDraftUnit} />
+                <Action label="Keep current unit" disabled={saving} onPress={() => setPendingUnit(null)} />
+              </View>
+            </View> : null}
+            <StepField field="weight" label={`Weight (${unit})`} value={weight} unit={unit}
+              onChange={(value) => changeField("weight", value)} disabled={saving || Boolean(pendingUnit)} />
+            <StepField field="reps" label="Reps" value={reps}
+              onChange={(value) => changeField("reps", value)} disabled={saving || Boolean(pendingUnit)} />
             <View style={styles.row}>
-              <Action label="lb" disabled={saving} onPress={() => setUnit("lb")} selected={unit === "lb"} />
-              <Action label="kg" disabled={saving} onPress={() => setUnit("kg")} selected={unit === "kg"} />
+              <Action label={editing ? "Update set" : "Save set"} disabled={saveDisabled || Boolean(pendingUnit)} onPress={addOrEdit} primary />
+              <Action label={editing ? "Clear edit fields" : "Clear draft"} disabled={saving || (!weight && !reps && !pendingUnit)} onPress={() => {
+                if (editing) { setWeight(""); setReps(""); setPendingUnit(null); }
+                else clearDraft();
+                setNotice("");
+              }} />
+              {editing ? <Action label="Cancel edit" disabled={saving} onPress={() => { clearDraft(); setNotice(""); }} /> : null}
             </View>
-            <Action label={editing ? "Update set" : "Save set"} disabled={saveDisabled} onPress={addOrEdit} primary />
-            {editing || draftDay ? <Action label={editing ? "Cancel edit" : "Clear set inputs"} disabled={saving} onPress={() => { clearDraft(); setNotice(""); }} /> : null}
           </> : null}
           {dayRows.filter((row) => row.exerciseId === exerciseId).map((row, index) => <View key={row.id} style={styles.setRow}>
-            <Text>{setText(row)}{row.completed === false ? " · not complete" : " · complete"}</Text>
+            <SetLine row={row} number={index + 1} />
             <View style={styles.row}>
               {selected ? <Action label="Edit set" accessibilityLabel={`Edit set ${index + 1}`} disabled={dateLocked}
                 onPress={() => { setEditing(row.id); setWeight(String(row.weight)); setReps(String(row.reps)); setUnit(row.unit); setNotice(""); }} /> : null}
@@ -425,6 +457,46 @@ function GuestScreen() {
   );
 }
 
+function SetLine({ row, number }: { row: GuestSet; number: number }) {
+  const { colors } = useGuestAppearance();
+  const styles = makeStyles(colors);
+  const complete = row.completed !== false;
+  return <View style={styles.setLine}>
+    <Text style={styles.setNumber}>{number}</Text>
+    <View style={styles.setReading}>
+      <Text style={styles.setValue}>{setText(row)}</Text>
+      <View style={styles.setStatus}>
+        <Ionicons aria-hidden name={complete ? "checkmark-circle" : "ellipse-outline"}
+          color={complete ? colors.success : colors.muted} size={16} />
+        <Text style={styles.setStatusText}>{complete ? "Complete" : "Not complete"}</Text>
+      </View>
+    </View>
+  </View>;
+}
+
+function StepField({ field, label, value, unit, onChange, disabled }: {
+  field: "weight" | "reps"; label: string; value: string; unit?: GuestSet["unit"];
+  onChange: (value: string) => void; disabled: boolean;
+}) {
+  const { colors } = useGuestAppearance();
+  const styles = makeStyles(colors);
+  const lower = stepGuestDraft(value, field, -1);
+  const higher = stepGuestDraft(value, field, 1);
+  const unitLabel = unit ? `weight by 1 ${unit}` : "reps by 1";
+  return <View style={styles.stepField}>
+    <Text style={styles.fieldLabel}>{label}</Text>
+    <View style={styles.stepControls}>
+      <Action label={`Decrease ${unitLabel}`} icon="remove" iconOnly
+        disabled={disabled || lower === null} onPress={() => { if (lower !== null) onChange(lower); }} />
+      <TextInput accessibilityLabel={field === "weight" ? "Weight" : "Reps"} value={value} onChangeText={onChange}
+        keyboardType={field === "weight" ? "decimal-pad" : "number-pad"} maxLength={18}
+        editable={!disabled} style={[styles.input, styles.trackInput]} />
+      <Action label={`Increase ${unitLabel}`} icon="add" iconOnly
+        disabled={disabled || higher === null} onPress={() => { if (higher !== null) onChange(higher); }} />
+    </View>
+  </View>;
+}
+
 function Anatomy({ entry, side, compact = false }: { entry: typeof catalog[number]; side: "front" | "back"; compact?: boolean }) {
   const width = compact ? 50 : 80;
   // Contain the original image aspect ratio inside the specified slots.
@@ -434,16 +506,16 @@ function Anatomy({ entry, side, compact = false }: { entry: typeof catalog[numbe
   </View>;
 }
 
-function Action({ label, accessibilityLabel, onPress, icon, disabled = false, primary = false, selected, tight = false, compact = false }: {
-  label: string; accessibilityLabel?: string; icon?: React.ComponentProps<typeof Ionicons>["name"]; onPress: () => void; disabled?: boolean; primary?: boolean; selected?: boolean; tight?: boolean; compact?: boolean;
+function Action({ label, accessibilityLabel, onPress, icon, disabled = false, primary = false, selected, tight = false, compact = false, iconOnly = false }: {
+  label: string; accessibilityLabel?: string; icon?: React.ComponentProps<typeof Ionicons>["name"]; onPress: () => void; disabled?: boolean; primary?: boolean; selected?: boolean; tight?: boolean; compact?: boolean; iconOnly?: boolean;
 }) {
   const { colors } = useGuestAppearance();
   const styles = makeStyles(colors);
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label} accessibilityState={{ disabled, selected }}
-      disabled={disabled} onPress={onPress} style={[styles.button, compact && styles.compact, tight && styles.tight, (primary || selected) && styles.accent, disabled && styles.disabled]}>
+      disabled={disabled} onPress={onPress} style={[styles.button, iconOnly && styles.stepButton, compact && styles.compact, tight && styles.tight, (primary || selected) && styles.accent, disabled && styles.disabled]}>
       {icon ? <Ionicons name={icon} size={16} color={primary || selected ? "#fff" : colors.accentDark} /> : null}
-      <Text style={[styles.buttonText, (primary || selected) && styles.inverse]}>{label}</Text>
+      {!iconOnly ? <Text style={[styles.buttonText, (primary || selected) && styles.inverse]}>{label}</Text> : null}
     </Pressable>
   );
 }
@@ -457,7 +529,20 @@ const makeStyles = (colors: GuestColors) => StyleSheet.create({
   button: { minHeight: 44, borderRadius: radius.sm, justifyContent: "center", flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surfaceMuted, paddingVertical: 8, paddingHorizontal: 12 },
   tight: { paddingHorizontal: 0, alignItems: "center" },
   compact: { paddingHorizontal: 7 },
-  accent: { backgroundColor: colors.accent },
+  trackHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 },
+  unitNotice: { padding: 10, borderRadius: radius.sm, backgroundColor: colors.accentSoft, gap: 7 },
+  stepField: { gap: 4 },
+  fieldLabel: { color: colors.muted, fontSize: 13, fontWeight: "800" },
+  stepControls: { flexDirection: "row", alignItems: "center", gap: 7 },
+  stepButton: { minWidth: 44, paddingHorizontal: 8 },
+  trackInput: { flex: 1, fontWeight: "800", fontSize: 17, textAlign: "center" },
+  setLine: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: 30 },
+  setNumber: { color: colors.accentDark, backgroundColor: colors.accentSoft, borderRadius: 7, minWidth: 25, textAlign: "center", paddingVertical: 3, fontWeight: "900", fontSize: 12 },
+  setReading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 7, flex: 1 },
+  setValue: { fontWeight: "800" },
+  setStatus: { flexDirection: "row", alignItems: "center", gap: 4 },
+  setStatusText: { color: colors.muted, fontSize: 12 },
+  accent: { backgroundColor: colors.action },
   inverse: { color: "white" },
   buttonText: { color: colors.text, fontWeight: "800", flexShrink: 1 },
   disabled: { opacity: 0.45 },
