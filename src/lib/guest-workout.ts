@@ -14,6 +14,23 @@ export function localDay(date = new Date()) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+export function stepGuestDay(day: string, amount: -1 | 1) {
+  // This is calendar arithmetic on a date-only key, not elapsed hours locally.
+  const date = new Date(`${day}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + amount);
+  return date.toISOString().slice(0, 10);
+}
+
+export function labelGuestDay(day: string) {
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC"
+  }).format(new Date(`${day}T12:00:00Z`));
+}
+
+export function guestRowsForDay(rows: GuestSet[], day: string) {
+  return rows.filter((row) => row.date === day);
+}
+
 export function guestSetValues(weightText: string, repsText: string) {
   const weight = /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(weightText.trim()) ? Number(weightText) : NaN;
   const reps = /^\d+$/.test(repsText.trim()) ? Number(repsText) : NaN;
