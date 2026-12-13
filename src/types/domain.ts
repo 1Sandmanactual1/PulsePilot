@@ -159,6 +159,8 @@ export type NutritionSnapshot = {
 
 export type NutritionFoodEntry = {
   id: string;
+  // Calendar date at logging time on the user's device; legacy copies may lack it.
+  loggedOn?: string;
   name: string;
   meal: "breakfast" | "lunch" | "dinner" | "snack";
   calories: number;

@@ -48,3 +48,26 @@ test("does not overwrite unreadable account data or transform invalid entries in
   await assert.rejects(updateFoodLedger({...store,setItem: async()=>{throw new Error("storage full");}}, "a", (old) => ({...old, foodLog:[food]})), /storage full/);
   assert.equal(store.values.has(key), false);
 });
+
+test("day totals exclude every other calendar date and preserve undated entries without a guessed date", () => {
+  const { partitionFoodDiary } = require("../src/lib/food-ledger.ts");
+  const yesterday = { ...food, id:"prior", loggedOn:"2026-12-07", calories:61 };
+  const today = { ...food, id:"current", loggedOn:"2026-12-08", calories:129 };
+  const tomorrow = { ...food, id:"later", loggedOn:"2026-12-09", calories:103 };
+  const raw = JSON.stringify({foodLog:[yesterday, today, tomorrow, food],savedFoods:[],savedMeals:[],recipes:[]});
+  const fixture = decodeFoodLedger(raw);
+  const days = partitionFoodDiary(fixture.foodLog, "2026-12-08");
+  assert.equal(summarizeFoodLog(days.current).caloriesConsumed, 129);
+  assert.deepEqual(days.otherDays.map((entry)=>entry.date), ["2026-12-09","2026-12-07"]);
+  assert.deepEqual(days.undated, [food]);
+  assert.equal(Object.hasOwn(days.undated[0],"loggedOn"), false);
+  assert.equal(summarizeFoodLog(partitionFoodDiary(fixture.foodLog,"2026-12-10").current).caloriesConsumed, 0);
+  assert.throws(()=>decodeFoodLedger(raw.replace("2026-12-07","2026-02-30")));
+});
+
+test("uses the device calendar date, including opposite sides of the same UTC midnight", () => {
+  const { execFileSync } = require("node:child_process");
+  const code = "const f=require('./src/lib/food-ledger.ts');const now=new Date('2026-12-08T05:59:30Z');console.log(f.localFoodDay(now), f.foodDayRefreshDelay(now));";
+  assert.equal(execFileSync(process.execPath,["-e",code],{env:{...process.env,TZ:"America/Chicago"}, encoding:"utf8"}).trim(),"2026-12-07 30000");
+  assert.equal(execFileSync(process.execPath,["-e",code],{env:{...process.env,TZ:"Pacific/Auckland"}, encoding:"utf8"}).trim(),"2026-12-08 60000");
+});

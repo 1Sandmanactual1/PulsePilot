@@ -1,5 +1,6 @@
+import { AppState as NativeAppState } from "react-native";
 import { unavailableVitals } from "@/lib/garmin";
-import { PropsWithChildren, createContext, useContext, useEffect, useState } from "react";
+import { PropsWithChildren, createContext, useContext, useEffect, useMemo, useState } from "react";
 
 import {
   defaultPreferences,
@@ -28,7 +29,7 @@ import {
 } from "@/lib/database";
 import { fitNotesStorageKey, summarizeFitNotesCsv } from "@/lib/fitnotes";
 import { appStorage, getJson, setJson } from "@/lib/storage";
-import { decodeFoodLedger, emptyFoodLedger, foodLedgerKey, summarizeFoodLog, updateFoodLedger } from "@/lib/food-ledger";
+import { decodeFoodLedger, emptyFoodLedger, foodDayRefreshDelay, foodLedgerKey, localFoodDay, partitionFoodDiary, summarizeFoodLog, updateFoodLedger } from "@/lib/food-ledger";
 import type { FoodLedger } from "@/lib/food-ledger";
 import { useAuth } from "@/providers/AuthProvider";
 import {
@@ -70,6 +71,9 @@ type AppStateContextValue = {
   fitNotesSummary: FitNotesImportSummary | null;
   foodLog: NutritionFoodEntry[];
   foodLedgerReady: boolean;
+  foodDay: string;
+  foodOtherDays: Array<{ date: string; foods: NutritionFoodEntry[] }>;
+  foodUndated: NutritionFoodEntry[];
   foodLedgerNotice: string | null;
   savedFoods: SavedFood[];
   savedMeals: SavedMealTemplate[];
@@ -92,7 +96,7 @@ type AppStateContextValue = {
   updateWorkoutExercise: (dayId: string, exerciseId: string, next: Partial<WorkoutDay["exercises"][number]>) => Promise<void>;
   removeWorkoutExercise: (dayId: string, exerciseId: string) => Promise<void>;
   reorderWorkoutExercise: (dayId: string, exerciseId: string, direction: "up" | "down") => Promise<void>;
-  addFoodLogEntry: (entry: Omit<NutritionFoodEntry, "id">) => Promise<boolean>;
+  addFoodLogEntry: (entry: Omit<NutritionFoodEntry, "id" | "loggedOn">) => Promise<boolean>;
   removeFoodLogEntry: (entryId: string) => Promise<void>;
   saveCurrentFoodAsFavorite: (entryId: string) => Promise<void>;
   quickAddSavedFood: (foodId: string) => Promise<void>;
@@ -177,7 +181,29 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const [foodRecord, setFoodRecord] = useState<{ ownerId: string; ledger: FoodLedger; ready: boolean; notice: string | null } | null>(null);
   const [waterRecord, setWaterRecord] = useState<{ ownerId: string; waterOz: number } | null>(null);
   const ownFoodRecord = foodRecord?.ownerId === accountId ? foodRecord : null;
-  const { foodLog, savedFoods, savedMeals, recipes } = ownFoodRecord?.ledger ?? emptyFoodLedger;
+  const ledger = ownFoodRecord?.ledger ?? emptyFoodLedger;
+  const { savedFoods, savedMeals, recipes } = ledger;
+  const [foodDay, setFoodDay] = useState(() => localFoodDay());
+  const diary = useMemo(() => partitionFoodDiary(ledger.foodLog, foodDay), [ledger.foodLog, foodDay]);
+  const foodLog = diary.current;
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function refresh() {
+      clearTimeout(timer);
+      const now = new Date();
+      setFoodDay(localFoodDay(now));
+      timer = setTimeout(refresh, foodDayRefreshDelay(now));
+    }
+    refresh();
+    const subscription = NativeAppState.addEventListener("change", (visibility) => {
+      if (visibility === "active") refresh();
+    });
+    return () => {
+      clearTimeout(timer);
+      subscription.remove();
+    };
+  }, []);
   const foodLedgerReady = ownFoodRecord?.ready ?? false;
   const foodLedgerNotice = ownFoodRecord ? ownFoodRecord.notice : "Loading food history for this account…";
   const nutrition: NutritionSnapshot = {
@@ -553,12 +579,14 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     return `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
   }
 
-  function addFoodEntries(entries: Array<Omit<NutritionFoodEntry, "id">>) {
-    const added = entries.map((entry) => ({ ...entry, id: newFoodId("food") }));
+  function addFoodEntries(entries: Array<Omit<NutritionFoodEntry, "id" | "loggedOn">>) {
+    const loggedOn = localFoodDay();
+    const added = entries.map((entry) => ({ ...entry, id: newFoodId("food"), loggedOn }));
+    setFoodDay(loggedOn);
     return saveFoodChange((ledger) => ({ ...ledger, foodLog: [...added, ...ledger.foodLog] }));
   }
 
-  async function addFoodLogEntry(entry: Omit<NutritionFoodEntry, "id">) {
+  async function addFoodLogEntry(entry: Omit<NutritionFoodEntry, "id" | "loggedOn">) {
     return addFoodEntries([entry]);
   }
 
@@ -570,7 +598,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     await saveFoodChange((ledger) => {
       const entry = ledger.foodLog.find((item) => item.id === entryId);
       if (!entry) return ledger;
-      const { id, meal, ...amounts } = entry;
+      const { id, meal, loggedOn, ...amounts } = entry;
       return { ...ledger, savedFoods: [{ ...amounts, id: newFoodId("saved-food"), defaultMeal: meal }, ...ledger.savedFoods] };
     });
   }
@@ -585,13 +613,15 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   async function quickAddSavedMeal(mealId: string) {
     const meal = savedMeals.find((item) => item.id === mealId);
     if (!meal) return;
-    await addFoodEntries(meal.items.map(({ id, ...item }) => ({ ...item, meal: meal.meal })));
+    await addFoodEntries(meal.items.map(({ id, loggedOn, ...item }) => ({ ...item, meal: meal.meal })));
   }
 
   async function saveMealFromCurrentFoods(name: string, meal: NutritionFoodEntry["meal"]) {
     if (!name.trim()) return;
     await saveFoodChange((ledger) => {
-      const items = ledger.foodLog.filter((entry) => entry.meal === meal);
+      const today = localFoodDay();
+      const items = ledger.foodLog.filter((entry) => entry.loggedOn === today && entry.meal === meal)
+        .map(({ loggedOn, ...item }) => item);
       return items.length ? {
         ...ledger,
         savedMeals: [{ id: newFoodId("saved-meal"), name: name.trim(), meal, items }, ...ledger.savedMeals]
@@ -626,7 +656,9 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   async function saveRecipeFromFoods(name: string, servings: number, itemIds: string[]) {
     if (!name.trim() || !itemIds.length) return false;
     return saveFoodChange((ledger) => {
-      const items = ledger.foodLog.filter((entry) => itemIds.includes(entry.id));
+      const today = localFoodDay();
+      const items = ledger.foodLog.filter((entry) => entry.loggedOn === today && itemIds.includes(entry.id))
+        .map(({ loggedOn, ...item }) => item);
       return items.length ? {
         ...ledger,
         recipes: [{ id: newFoodId("recipe"), name: name.trim(), servings: Math.max(servings, 1), items }, ...ledger.recipes]
@@ -705,6 +737,9 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         fitNotesSummary,
         foodLog,
         foodLedgerReady,
+        foodDay,
+        foodOtherDays: diary.otherDays,
+        foodUndated: diary.undated,
         foodLedgerNotice,
         savedFoods,
         savedMeals,

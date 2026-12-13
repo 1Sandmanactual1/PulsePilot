@@ -32,7 +32,8 @@ function amounts(value: Record<string, unknown>) {
 }
 
 function isEntry(value: unknown) {
-  return foodFields(value) && meal(value.meal) && amounts(value);
+  return foodFields(value) && meal(value.meal) && amounts(value) &&
+    (value.loggedOn === undefined || (typeof value.loggedOn === "string" && isCalendarDay(value.loggedOn)));
 }
 
 function isFavorite(value: unknown) {
@@ -60,6 +61,47 @@ export function decodeFoodLedger(raw: string | null): FoodLedger {
     throw new Error("Unrecognized food history");
   }
   return value as FoodLedger;
+}
+
+function isCalendarDay(day: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const parsed = new Date(`${day}T12:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === day;
+}
+
+export function localFoodDay(date = new Date()) {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((part, index) => String(part).padStart(index ? 2 : 4, "0"))
+    .join("-");
+}
+
+export function foodDayRefreshDelay(now = new Date()) {
+  const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  // The upper bound also catches clock or time-zone changes during an open screen.
+  return Math.max(1, Math.min(60000, nextMidnight.getTime() - now.getTime()));
+}
+
+export function partitionFoodDiary(entries: NutritionFoodEntry[], today: string) {
+  const current: NutritionFoodEntry[] = [];
+  const undated: NutritionFoodEntry[] = [];
+  const otherDates = new Map<string, NutritionFoodEntry[]>();
+  for (const entry of entries) {
+    if (!entry.loggedOn) {
+      undated.push(entry);
+    } else if (entry.loggedOn === today) {
+      current.push(entry);
+    } else {
+      const group = otherDates.get(entry.loggedOn);
+      if (group) group.push(entry);
+      else otherDates.set(entry.loggedOn, [entry]);
+    }
+  }
+  return {
+    current,
+    undated,
+    otherDays: Array.from(otherDates, ([date, foods]) => ({ date, foods }))
+      .sort((a, b) => b.date.localeCompare(a.date)),
+  };
 }
 
 export function summarizeFoodLog(foodLog: NutritionFoodEntry[]) {

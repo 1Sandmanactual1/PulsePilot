@@ -147,3 +147,5 @@ References: [Supabase password reset API](https://supabase.com/docs/reference/ja
 ### Device-local food history ownership
 
 The food entries and their copied favorites, meal templates, and recipes use an account-scoped device store. Older versions wrote these four collections without an account ID. Their legacy data stays untouched under its original keys, but no login automatically displays or claims it. If recovery is requested, first confirm the correct account and that all legacy entries on that device belong to it; otherwise reconcile records explicitly. Do not delete, merge, upload, or assign ambiguous records to the first account that signs in. This change does not migrate separately stored weight, targets, planning, or profile fields.
+
+New food entries keep the device's local calendar date when logged; the daily totals and today view only use that date. Other dated entries remain reviewable. Account-owned entries saved before diary dates were introduced are shown as undated; their values are kept and do not count toward any daily total. They cannot be backfilled from the save time because the old diary stored no date for the entry.

@@ -57,6 +57,9 @@ function NutritionWorkspace() {
     profile,
     foodLog,
     foodLedgerReady,
+    foodDay,
+    foodOtherDays,
+    foodUndated,
     foodLedgerNotice,
     dailyMealPlan,
     nutritionTargets,
@@ -82,6 +85,7 @@ function NutritionWorkspace() {
     logWeight,
     updateProfile
   } = useAppState();
+  const [showFoodArchive, setShowFoodArchive] = useState(false);
   const [form, setForm] = useState<FoodForm>(emptyForm);
   const [mealName, setMealName] = useState("");
   const [mealEditDrafts, setMealEditDrafts] = useState<Record<string, string>>({});
@@ -442,11 +446,16 @@ function NutritionWorkspace() {
       </Card>
 
       <Card>
-        <Text style={styles.cardTitle}>Actual intake vs target</Text>
-        <MacroBar label="Calories" current={nutrition.caloriesConsumed} target={nutritionTargets.calories} suffix="" />
-        <MacroBar label="Protein" current={nutrition.proteinGrams} target={nutritionTargets.proteinGrams} suffix=" g" />
-        <MacroBar label="Carbs" current={nutrition.carbsGrams} target={nutritionTargets.carbsGrams} suffix=" g" />
-        <MacroBar label="Fat" current={nutrition.fatGrams} target={nutritionTargets.fatGrams} suffix=" g" />
+        <Text style={styles.cardTitle}>Today's logged intake vs target</Text>
+        <Text style={styles.helper}>Diary date: {foodDay} (local time)</Text>
+        {foodLedgerReady ? (
+          <>
+            <MacroBar label="Calories" current={nutrition.caloriesConsumed} target={nutritionTargets.calories} suffix="" />
+            <MacroBar label="Protein" current={nutrition.proteinGrams} target={nutritionTargets.proteinGrams} suffix=" g" />
+            <MacroBar label="Carbs" current={nutrition.carbsGrams} target={nutritionTargets.carbsGrams} suffix=" g" />
+            <MacroBar label="Fat" current={nutrition.fatGrams} target={nutritionTargets.fatGrams} suffix=" g" />
+          </>
+        ) : <Text style={styles.helper}>{foodLedgerNotice ?? "No diary totals are available."}</Text>}
       </Card>
 
       <Card>
@@ -630,8 +639,8 @@ function NutritionWorkspace() {
       </Card>
 
       <Card>
-        <Text style={styles.cardTitle}>Logged foods on this device</Text>
-        {!foodLog.length && foodLedgerReady ? <Text style={styles.helper}>No food entries saved for this account yet.</Text> : null}
+        <Text style={styles.cardTitle}>Today’s logged foods</Text>
+        {!foodLog.length && foodLedgerReady ? <Text style={styles.helper}>No food entries saved for today.</Text> : null}
         {foodLog.map((entry) => (
           <View key={entry.id} style={styles.foodRow}>
             <View style={{ flex: 1 }}>
@@ -651,6 +660,38 @@ function NutritionWorkspace() {
           </View>
         ))}
       </Card>
+
+      {foodOtherDays.length || foodUndated.length ? (
+        <Card>
+          <Text style={styles.cardTitle}>Other diary entries</Text>
+          <Pressable accessibilityRole="button" onPress={() => setShowFoodArchive((visible) => !visible)}>
+            <Text style={styles.smallActionText}>{showFoodArchive ? "Hide food history" : "Review food history"}</Text>
+          </Pressable>
+          {showFoodArchive ? (
+            <>
+              {foodOtherDays.map(({ date, foods }) => (
+                <View key={date} style={styles.foodRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.foodName}>{date}</Text>
+                    {foods.map((entry) => (
+                      <Text key={entry.id} style={styles.foodMeta}>{entry.name} · {entry.meal} · {entry.calories} cal</Text>
+                    ))}
+                  </View>
+                </View>
+              ))}
+              {foodUndated.length ? (
+                <View>
+                  <Text style={styles.foodName}>Undated entries</Text>
+                  <Text style={styles.helper}>These entries came from an older version with no diary date. They are kept for review and not included in any daily total.</Text>
+                  {foodUndated.map((entry) => (
+                    <Text key={entry.id} style={styles.foodMeta}>{entry.name} · {entry.meal} · {entry.calories} cal</Text>
+                  ))}
+                </View>
+              ) : null}
+            </>
+          ) : null}
+        </Card>
+      ) : null}
 
       <Card>
         <Text style={styles.cardTitle}>Weight logging and trend</Text>
