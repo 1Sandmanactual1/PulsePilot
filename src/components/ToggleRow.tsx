@@ -17,6 +17,7 @@ export function ToggleRow({ label, description, value, onValueChange }: Props) {
         {description ? <Text style={styles.description}>{description}</Text> : null}
       </View>
       <Switch
+        accessibilityLabel={label}
         value={value}
         onValueChange={onValueChange}
         trackColor={{ false: colors.border, true: colors.accent }}

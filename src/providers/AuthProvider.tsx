@@ -3,6 +3,8 @@ import { PropsWithChildren, createContext, useContext, useEffect, useState } fro
 
 import { hasSupabaseEnv, supabase } from "@/lib/supabase";
 import { appStorage } from "@/lib/storage";
+import { authErrorMessage, signupOutcome } from "@/lib/auth-feedback";
+import type { SignupOutcome } from "@/lib/auth-feedback";
 
 type AuthContextValue = {
   session: Session | null;
@@ -10,7 +12,7 @@ type AuthContextValue = {
   rememberEmail: boolean;
   savedEmail: string;
   signInWithEmail: (email: string, password: string, rememberEmail: boolean) => Promise<string | null>;
-  signUpWithEmail: (email: string, password: string) => Promise<string | null>;
+  signUpWithEmail: (email: string, password: string) => Promise<SignupOutcome>;
   signOut: () => Promise<void>;
 };
 
@@ -30,7 +32,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       const rememberValue = await appStorage.getItem(REMEMBER_EMAIL_KEY);
       const emailValue = await appStorage.getItem(SAVED_EMAIL_KEY);
       setRememberEmail(rememberValue !== "false");
-      setSavedEmail(emailValue ?? "");
+      setSavedEmail(rememberValue === "false" ? "" : emailValue ?? "");
 
       if (!hasSupabaseEnv()) {
         setLoading(false);
@@ -42,7 +44,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       setLoading(false);
     }
 
-    bootstrap();
+    void bootstrap().catch(() => setLoading(false));
 
     if (!hasSupabaseEnv()) {
       return;
@@ -58,43 +60,30 @@ export function AuthProvider({ children }: PropsWithChildren) {
   }, []);
 
   async function signInWithEmail(email: string, password: string, shouldRememberEmail: boolean) {
-    if (!hasSupabaseEnv()) {
-      return "Add your Supabase URL and publishable key in .env before using email sign-in.";
-    }
+    if (!supabase) return authErrorMessage("sign-in", null);
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) return authErrorMessage("sign-in", error);
 
-    setLoading(true);
     setRememberEmail(shouldRememberEmail);
     setSavedEmail(shouldRememberEmail ? email : "");
-    await appStorage.setItem(REMEMBER_EMAIL_KEY, shouldRememberEmail ? "true" : "false");
-
-    if (shouldRememberEmail) {
-      await appStorage.setItem(SAVED_EMAIL_KEY, email);
-    } else {
-      await appStorage.removeItem(SAVED_EMAIL_KEY);
+    // An optional remembered email must not turn a successful login into an error.
+    try {
+      await appStorage.setItem(REMEMBER_EMAIL_KEY, shouldRememberEmail ? "true" : "false");
+      if (shouldRememberEmail) {
+        await appStorage.setItem(SAVED_EMAIL_KEY, email);
+      } else {
+        await appStorage.removeItem(SAVED_EMAIL_KEY);
+      }
+    } catch {
+      // Storage failures don't affect authentication.
     }
-
-    const { error } = await supabase!.auth.signInWithPassword({
-      email,
-      password
-    });
-
-    setLoading(false);
-    return error?.message ?? null;
+    return null;
   }
 
-  async function signUpWithEmail(email: string, password: string) {
-    if (!hasSupabaseEnv()) {
-      return "Add your Supabase URL and publishable key in .env before using email sign-up.";
-    }
-
-    setLoading(true);
-    const { error } = await supabase!.auth.signUp({
-      email,
-      password
-    });
-    setLoading(false);
-
-    return error?.message ?? null;
+  async function signUpWithEmail(email: string, password: string): Promise<SignupOutcome> {
+    if (!supabase) return { status: "error", message: authErrorMessage("sign-up", null) };
+    const { data, error } = await supabase.auth.signUp({ email, password });
+    return signupOutcome(Boolean(data.session), error);
   }
 
   async function signOut() {
