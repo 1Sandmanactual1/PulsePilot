@@ -1,12 +1,13 @@
 /**
- * MuscleMap — anatomy base image + SVG color overlay.
- * Images: anatomy-front.png / anatomy-back.png (247×597 each).
- * Overlay coordinates calibrated from hand-painted muscle reference.
+ * MuscleMap — anatomy base image + traced SVG region overlay.
+ *
+ * The overlay regions are intentionally traced to the anatomy assets instead of
+ * broad ovals/boxes, so exercise targets land on the actual visible muscles.
  */
 
 import React, { useMemo } from 'react';
 import { View, Image } from 'react-native';
-import Svg, { Rect, Path, Ellipse, G } from 'react-native-svg';
+import Svg, { G, Path, Rect } from 'react-native-svg';
 
 const FRONT_W = 247;
 const BACK_W = 233;
@@ -92,19 +93,19 @@ function normalizeMuscleName(name: string): string[] {
     'trapezius':            ['upper-traps','mid-traps-l','mid-traps-r'],
     'upper back':           ['upper-traps','rhomboids'],
     'rhomboids':            ['rhomboids'],
-    'external rotators':    ['infra-l','infra-r','teres-l','teres-r'],
+    'external rotators':    ['infra-l','infra-r','teres-minor-l','teres-minor-r'],
     'infraspinatus':        ['infra-l','infra-r'],
-    'teres minor':          ['teres-l','teres-r'],
-    'teres major':          ['teres-l','teres-r'],
+    'teres minor':          ['teres-minor-l','teres-minor-r'],
+    'teres major':          ['teres-major-l','teres-major-r'],
     'lats':                 ['lats-l','lats-r'],
     'latissimus dorsi':     ['lats-l','lats-r'],
     'mid back':             ['lats-l','lats-r','rhomboids'],
     'spinal erectors':      ['erectors-l','erectors-r'],
     'erector spinae':       ['erectors-l','erectors-r'],
     'lower back':           ['erectors-l','erectors-r'],
-    'glutes':               ['glutes-l','glutes-r'],
-    'glute max':            ['glutes-l','glutes-r'],
-    'gluteus maximus':      ['glutes-l','glutes-r'],
+    'glutes':               ['glute-max-l','glute-max-r'],
+    'glute max':            ['glute-max-l','glute-max-r'],
+    'gluteus maximus':      ['glute-max-l','glute-max-r'],
     'glute medius':         ['glute-med-l','glute-med-r'],
     'gluteus medius':       ['glute-med-l','glute-med-r'],
     'quads':                ['vl-l','rf-l','vm-l','vl-r','rf-r','vm-r'],
@@ -118,9 +119,9 @@ function normalizeMuscleName(name: string): string[] {
     'hamstrings':           ['bf-l','bf-r','semi-l','semi-r'],
     'biceps femoris':       ['bf-l','bf-r'],
     'semitendinosus':       ['semi-l','semi-r'],
-    'calves':               ['gastroc-l','gastroc-r'],
+    'calves':               ['gastroc-l','gastroc-r','soleus-l','soleus-r'],
     'gastrocnemius':        ['gastroc-l','gastroc-r'],
-    'soleus':               ['gastroc-l','gastroc-r'],
+    'soleus':               ['soleus-l','soleus-r'],
     'tibialis anterior':    ['tib-l','tib-r'],
   };
   return map[n] || [];
@@ -221,78 +222,107 @@ function FrontOverlay({ p, s }: { p: Set<string>; s: Set<string> }) {
 function BackOverlay({ p, s }: { p: Set<string>; s: Set<string> }) {
   return (
     <G>
-      {/* UPPER TRAPS — diamond cowl */}
-      <Path d="M123,108 C139,111 155,117 169,126 C178,135 183,146 183,157 C177,168 165,176 150,182 C141,184 132,186 123,186 C114,186 105,184 96,182 C81,176 69,168 63,157 C63,146 68,135 77,126 C91,117 107,111 123,108 Z"
+      {/* UPPER TRAPS */}
+      <Path d="M116,100 C128,103 165,114 196,132 C204,142 200,154 190,162 C172,172 146,178 116,180 C86,178 60,172 42,162 C32,154 28,142 36,132 C67,114 104,103 116,100 Z"
         {...hl('upper-traps', p, s, C.yellow)} />
 
-      {/* REAR DELTS — shoulder caps */}
-      <Path d="M58,114 C48,120 43,130 42,142 C45,153 52,161 62,164 C70,163 77,157 81,148 C82,136 79,126 72,117 C67,113 62,112 58,114 Z" {...hl('rear-delts-l', p, s, C.orange)} />
-      <Path d="M188,114 C198,120 203,130 204,142 C201,153 194,161 184,164 C176,163 169,157 165,148 C164,136 167,126 174,117 C179,113 184,112 188,114 Z" {...hl('rear-delts-r', p, s, C.orange)} />
-
-      {/* MID TRAPS */}
-      <Path d="M76,160 C69,168 66,180 67,192 C73,200 81,203 91,200 C96,192 97,181 94,170 C89,162 83,158 76,160 Z" {...hl('mid-traps-l', p, s, C.blue)} />
-      <Path d="M170,160 C177,168 180,180 179,192 C173,200 165,203 155,200 C150,192 149,181 152,170 C157,162 163,158 170,160 Z" {...hl('mid-traps-r', p, s, C.blue)} />
+      {/* MID TRAPS — serrated traced shape */}
+      <Path d="M79,118 C88,113 105,116 116,126 L116,157 C104,164 88,163 75,155 C70,143 71,126 79,118 Z"
+        {...hl('mid-traps-l', p, s, C.blue)} />
+      <Path d="M154,118 C145,113 128,116 117,126 L117,157 C129,164 145,163 158,155 C163,143 162,126 154,118 Z"
+        {...hl('mid-traps-r', p, s, C.blue)} />
 
       {/* LOWER TRAPS */}
-      <Path d="M78,204 C70,216 68,231 72,245 C84,245 97,240 109,234 C111,223 108,212 101,205 C93,202 85,202 78,204 Z"
+      <Path d="M82,176 C95,181 109,193 116,209 C108,228 95,240 82,247 C76,232 77,204 82,176 Z"
         {...hl('lower-traps-l', p, s, C.cyan)} />
-      <Path d="M168,204 C176,216 178,231 174,245 C162,245 149,240 137,234 C135,223 138,212 145,205 C153,202 161,202 168,204 Z"
+      <Path d="M151,176 C138,181 124,193 117,209 C125,228 138,240 151,247 C157,232 156,204 151,176 Z"
         {...hl('lower-traps-r', p, s, C.cyan)} />
 
-      {/* RHOMBOIDS */}
-      <Path d="M92,148 C86,158 86,172 89,186 C98,196 111,201 123,201 C135,201 148,196 157,186 C160,172 160,158 154,148 C145,143 134,142 123,142 C112,142 101,143 92,148 Z" {...hl('rhomboids', p, s, C.purple)} />
+      {/* REAR DELTS */}
+      <Path d="M57,110 C44,110 34,118 33,130 C31,142 38,152 51,156 C65,160 80,152 84,140 C88,128 80,112 57,110 Z"
+        {...hl('rear-delts-l', p, s, C.orange)} />
+      <Path d="M176,110 C189,110 199,118 200,130 C202,142 195,152 182,156 C168,160 153,152 149,140 C145,128 153,112 176,110 Z"
+        {...hl('rear-delts-r', p, s, C.orange)} />
 
       {/* INFRASPINATUS */}
-      <Path d="M72,176 C65,183 62,193 64,203 C71,209 79,211 88,208 C93,200 93,190 90,180 C84,175 78,173 72,176 Z" {...hl('infra-l', p, s, C.pink)} />
-      <Path d="M174,176 C181,183 184,193 182,203 C175,209 167,211 158,208 C153,200 153,190 156,180 C162,175 168,173 174,176 Z" {...hl('infra-r', p, s, C.pink)} />
+      <Path d="M57,166 C66,160 92,160 105,170 C112,180 108,197 98,206 C86,211 66,208 56,199 C47,191 46,174 57,166 Z"
+        {...hl('infra-l', p, s, C.pink)} />
+      <Path d="M176,166 C167,160 141,160 128,170 C121,180 125,197 135,206 C147,211 167,208 177,199 C186,191 187,174 176,166 Z"
+        {...hl('infra-r', p, s, C.pink)} />
 
       {/* TERES MAJOR / MINOR */}
-      <Path d="M61,212 C56,217 54,224 56,231 C62,236 70,236 78,232 C81,225 79,218 73,213 C69,211 65,211 61,212 Z" {...hl('teres-l', p, s, C.cyan)} />
-      <Path d="M186,212 C191,217 193,224 191,231 C185,236 177,236 169,232 C166,225 168,218 174,213 C178,211 182,211 186,212 Z" {...hl('teres-r', p, s, C.cyan)} />
+      <Path d="M84,207 C76,209 72,215 74,221 C76,227 84,231 94,229 C103,227 108,220 105,213 C101,207 91,205 84,207 Z"
+        {...hl('teres-minor-l', p, s, C.cyan)} />
+      <Path d="M149,207 C157,209 161,215 159,221 C157,227 149,231 139,229 C130,227 125,220 128,213 C132,207 142,205 149,207 Z"
+        {...hl('teres-minor-r', p, s, C.cyan)} />
+      <Path d="M72,227 C64,230 60,237 63,245 C66,252 76,256 88,253 C99,250 104,242 100,234 C96,226 82,223 72,227 Z"
+        {...hl('teres-major-l', p, s, C.teal)} />
+      <Path d="M161,227 C169,230 173,237 170,245 C167,252 157,256 145,253 C134,250 129,242 133,234 C137,226 151,223 161,227 Z"
+        {...hl('teres-major-r', p, s, C.teal)} />
+
+      {/* RHOMBOIDS */}
+      <Path d="M91,134 C98,136 104,140 111,143 C111,151 110,159 110,167 C103,165 97,162 94,157 C91,150 89,142 91,134 Z"
+        {...hl('rhomboids', p, s, C.purple)} />
+      <Path d="M142,134 C135,136 129,140 122,143 C122,151 123,159 123,167 C130,165 136,162 139,157 C142,150 144,142 142,134 Z"
+        {...hl('rhomboids', p, s, C.purple)} />
 
       {/* LATS — large wings */}
-      <Path d="M51,194 C43,206 39,223 38,242 C39,271 42,298 49,323 C56,334 65,340 76,341 C85,334 92,324 96,311 C96,285 93,258 87,230 C81,209 68,195 51,194 Z"
+      <Path d="M63,170 C51,187 45,214 47,244 C49,270 58,292 74,302 C91,291 99,263 100,230 C96,201 84,178 68,170 Z"
         {...hl('lats-l', p, s, C.green)} />
-      <Path d="M195,194 C203,206 207,223 208,242 C207,271 204,298 197,323 C190,334 181,340 170,341 C161,334 154,324 150,311 C150,285 153,258 159,230 C165,209 178,195 195,194 Z"
+      <Path d="M170,170 C182,187 188,214 186,244 C184,270 175,292 159,302 C142,291 134,263 133,230 C137,201 149,178 165,170 Z"
         {...hl('lats-r', p, s, C.green)} />
 
-      {/* ERECTOR SPINAE */}
-      <Path d="M111,195 C107,208 105,227 105,249 C106,279 109,308 113,336 C116,341 119,341 122,336 C123,307 123,278 121,248 C119,226 117,208 114,196 C113,194 112,194 111,195 Z" {...hl('erectors-l', p, s, C.orange)} />
-      <Path d="M135,195 C139,208 141,227 141,249 C140,279 137,308 133,336 C130,341 127,341 124,336 C123,307 123,278 125,248 C127,226 129,208 132,196 C133,194 134,194 135,195 Z" {...hl('erectors-r', p, s, C.orange)} />
+      {/* ERECTOR SPINAE — narrow pillars beside spine */}
+      <Rect x="98" y="200" width="12" height="124" rx="6" {...hl('erectors-l', p, s, C.orange)} />
+      <Rect x="123" y="200" width="12" height="124" rx="6" {...hl('erectors-r', p, s, C.orange)} />
 
       {/* TRICEPS */}
-      <Path d="M47,150 C40,162 36,179 35,199 C36,221 40,245 46,267 C50,278 56,282 62,277 C65,261 65,239 63,215 C60,189 55,166 50,152 C49,150 48,149 47,150 Z" {...hl('triceps-l', p, s, C.blue)} />
-      <Path d="M200,150 C207,162 211,179 212,199 C211,221 207,245 201,267 C197,278 191,282 185,277 C182,261 182,239 184,215 C187,189 192,166 197,152 C198,150 199,149 200,150 Z" {...hl('triceps-r', p, s, C.blue)} />
+      <Path d="M46,153 C40,159 36,170 34,184 C32,195 31,205 33,211 C36,216 41,215 44,209 C47,200 49,188 52,177 C55,166 54,155 51,151 C49,151 47,152 46,153 Z"
+        {...hl('triceps-l', p, s, C.blue)} />
+      <Path d="M187,153 C193,159 197,170 199,184 C201,195 202,205 200,211 C197,216 192,215 189,209 C186,200 184,188 181,177 C178,166 179,155 182,151 C184,151 186,152 187,153 Z"
+        {...hl('triceps-r', p, s, C.blue)} />
 
       {/* FOREARMS */}
-      <Path d="M41,266 C35,278 33,294 34,311 C36,327 40,343 45,357 C49,363 54,365 58,360 C60,344 59,326 57,308 C54,289 49,273 44,266 C43,265 42,265 41,266 Z" {...hl('forearms-l', p, s, C.cyan)} />
-      <Path d="M206,266 C212,278 214,294 213,311 C211,327 207,343 202,357 C198,363 193,365 189,360 C187,344 188,326 190,308 C193,289 198,273 203,266 C204,265 205,265 206,266 Z" {...hl('forearms-r', p, s, C.cyan)} />
+      <Path d="M50,248 C44,246 34,252 28,264 C24,275 27,286 35,292 C42,297 52,295 57,287 C63,276 59,258 50,248 Z"
+        {...hl('forearms-l', p, s, C.cyan)} />
+      <Path d="M183,248 C189,246 199,252 205,264 C209,275 206,286 198,292 C191,297 181,295 176,287 C170,276 174,258 183,248 Z"
+        {...hl('forearms-r', p, s, C.cyan)} />
 
       {/* GLUTE MEDIUS */}
-      <Path d="M83,318 C75,323 71,331 72,340 C79,346 88,348 98,345 C103,338 102,329 97,321 C92,318 87,317 83,318 Z" {...hl('glute-med-l', p, s, C.lime)} />
-      <Path d="M164,318 C172,323 176,331 175,340 C168,346 159,348 149,345 C144,338 145,329 150,321 C155,318 160,317 164,318 Z" {...hl('glute-med-r', p, s, C.lime)} />
+      <Path d="M56,286 C66,279 82,283 91,297 C87,312 76,322 61,319 C53,310 50,295 56,286 Z"
+        {...hl('glute-med-l', p, s, C.lime)} />
+      <Path d="M177,286 C167,279 151,283 142,297 C146,312 157,322 172,319 C180,310 183,295 177,286 Z"
+        {...hl('glute-med-r', p, s, C.lime)} />
 
       {/* GLUTEUS MAXIMUS */}
-      <Path d="M66,336 C58,345 53,359 52,374 C53,392 58,409 67,422 C77,429 90,429 102,420 C110,411 115,398 116,383 C113,365 107,350 98,339 C88,334 76,333 66,336 Z"
-        {...hl('glutes-l', p, s, C.yellow)} />
-      <Path d="M180,336 C188,345 193,359 194,374 C193,392 188,409 179,422 C169,429 156,429 144,420 C136,411 131,398 130,383 C133,365 139,350 148,339 C158,334 170,333 180,336 Z"
-        {...hl('glutes-r', p, s, C.yellow)} />
+      <Path d="M44,304 C58,289 94,290 107,312 C105,333 91,348 70,351 C51,346 39,329 42,310 Z"
+        {...hl('glute-max-l', p, s, C.yellow)} />
+      <Path d="M189,304 C175,289 139,290 126,312 C128,333 142,348 163,351 C182,346 194,329 191,310 Z"
+        {...hl('glute-max-r', p, s, C.yellow)} />
 
       {/* BICEPS FEMORIS — outer hamstring */}
-      <Path d="M69,430 C63,439 59,453 58,470 C58,486 61,502 66,517 C70,522 75,522 79,517 C82,503 83,488 81,471 C79,452 75,438 71,431 C70,430 69,429 69,430 Z"
+      <Path d="M65,342 C59,344 54,356 52,374 C50,392 52,418 57,440 C59,456 63,462 68,460 C73,458 77,446 77,424 C77,400 75,376 72,358 C69,346 68,340 65,342 Z"
         {...hl('bf-l', p, s, C.blue)} />
-      <Path d="M177,430 C183,439 187,453 188,470 C188,486 185,502 180,517 C176,522 171,522 167,517 C164,503 163,488 165,471 C167,452 171,438 175,431 C176,430 177,429 177,430 Z"
+      <Path d="M168,342 C174,344 179,356 181,374 C183,392 181,418 176,440 C174,456 170,462 165,460 C160,458 156,446 156,424 C156,400 158,376 161,358 C164,346 165,340 168,342 Z"
         {...hl('bf-r', p, s, C.blue)} />
 
       {/* SEMITENDINOSUS — inner hamstring */}
-      <Path d="M101,430 C97,439 94,453 94,469 C94,484 96,500 100,515 C103,520 107,520 110,516 C112,502 112,487 111,470 C109,452 106,438 103,431 C102,430 101,429 101,430 Z"
+      <Path d="M89,342 C83,344 79,356 77,374 C76,392 77,418 81,440 C83,456 88,462 93,460 C98,458 102,446 101,424 C101,400 99,376 97,358 C94,346 92,340 89,342 Z"
         {...hl('semi-l', p, s, C.purple)} />
-      <Path d="M145,430 C149,439 152,453 152,469 C152,484 150,500 146,515 C143,520 139,520 136,516 C134,502 134,487 135,470 C137,452 140,438 143,431 C144,430 145,429 145,430 Z"
+      <Path d="M144,342 C150,344 154,356 156,374 C157,392 156,418 152,440 C150,456 145,462 140,460 C135,458 131,446 132,424 C132,400 134,376 136,358 C139,346 141,340 144,342 Z"
         {...hl('semi-r', p, s, C.purple)} />
 
       {/* GASTROCNEMIUS — calf */}
-      <Path d="M81,498 C74,506 71,519 71,533 C73,548 77,561 84,572 C90,575 95,573 99,566 C101,551 100,534 96,516 C92,505 87,498 81,498 Z" {...hl('gastroc-l', p, s, C.green)} />
-      <Path d="M166,498 C173,506 176,519 176,533 C174,548 170,561 163,572 C157,575 152,573 148,566 C146,551 147,534 151,516 C155,505 160,498 166,498 Z" {...hl('gastroc-r', p, s, C.green)} />
+      <Path d="M74,460 C65,463 58,476 58,493 C59,510 66,525 74,529 C81,527 88,517 87,499 C86,481 80,463 74,460 Z"
+        {...hl('gastroc-l', p, s, C.green)} />
+      <Path d="M159,460 C168,463 175,476 175,493 C174,510 167,525 159,529 C152,527 145,517 146,499 C147,481 153,463 159,460 Z"
+        {...hl('gastroc-r', p, s, C.green)} />
+
+      {/* SOLEUS */}
+      <Path d="M68,516 C62,518 57,526 58,535 C59,543 65,549 72,548 C79,547 84,540 82,531 C80,522 74,514 68,516 Z"
+        {...hl('soleus-l', p, s, C.teal)} />
+      <Path d="M165,516 C171,518 176,526 175,535 C174,543 168,549 161,548 C154,547 149,540 151,531 C153,522 159,514 165,516 Z"
+        {...hl('soleus-r', p, s, C.teal)} />
     </G>
   );
 }
