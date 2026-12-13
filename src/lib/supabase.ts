@@ -1,6 +1,6 @@
 import "react-native-url-polyfill/auto";
 
-import { SupabaseClient, createClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { appStorage } from "@/lib/storage";
 
@@ -9,18 +9,20 @@ const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? "";
 
 let client: SupabaseClient | null = null;
 
-if (supabaseUrl && supabaseAnonKey) {
+export function getAccountClient() {
+  if (client || !hasSupabaseEnv()) return client;
+  // Load the auth SDK only on explicit account routes. Its module initialization can read storage.
+  const { createClient } = require("@supabase/supabase-js") as typeof import("@supabase/supabase-js");
   client = createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
-      autoRefreshToken: true,
+      autoRefreshToken: false,
       persistSession: true,
       detectSessionInUrl: true,
       storage: appStorage
     }
   });
+  return client;
 }
-
-export const supabase = client;
 
 export function hasSupabaseEnv() {
   return Boolean(supabaseUrl && supabaseAnonKey);

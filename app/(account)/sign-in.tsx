@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { Redirect } from "expo-router";
+import { Redirect, useRouter } from "expo-router";
 
 import { Card } from "@/components/Card";
 import { ScreenContainer } from "@/components/ScreenContainer";
@@ -10,6 +10,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { colors, radius, spacing } from "@/theme/theme";
 
 export default function SignInScreen() {
+  const router = useRouter();
   const { session, signInWithEmail, signUpWithEmail, rememberEmail, savedEmail } = useAuth();
   const [email, setEmail] = useState(savedEmail);
   const [password, setPassword] = useState("");
@@ -18,7 +19,7 @@ export default function SignInScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   if (session) {
-    return <Redirect href="/(tabs)" />;
+    return <Redirect href="/today" />;
   }
 
   async function handleSubmit() {
@@ -85,12 +86,17 @@ export default function SignInScreen() {
         <Pressable onPress={handleSubmit} style={styles.submit}>
           <Text style={styles.submitText}>{mode === "sign-in" ? "Sign in to PulsePilot" : "Create PulsePilot account"}</Text>
         </Pressable>
+        <Pressable accessibilityRole="button" onPress={() => router.replace("/")} style={styles.guest}>
+          <Text style={styles.guestText}>Back to workout log</Text>
+        </Pressable>
       </Card>
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
+  guest: { minHeight: 44, alignItems: "center", justifyContent: "center" },
+  guestText: { color: colors.accent, fontWeight: "700" },
   modeRow: {
     backgroundColor: colors.surfaceMuted,
     borderRadius: radius.pill,

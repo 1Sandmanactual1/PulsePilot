@@ -1,7 +1,7 @@
-import { Session } from "@supabase/supabase-js";
+import type { Session } from "@supabase/supabase-js";
 import { PropsWithChildren, createContext, useContext, useEffect, useState } from "react";
 
-import { hasSupabaseEnv, supabase } from "@/lib/supabase";
+import { getAccountClient } from "@/lib/supabase";
 import { appStorage } from "@/lib/storage";
 
 type AuthContextValue = {
@@ -26,39 +26,47 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [savedEmail, setSavedEmail] = useState("");
 
   useEffect(() => {
+    let active = true;
+    const supabase = getAccountClient();
     async function bootstrap() {
       const rememberValue = await appStorage.getItem(REMEMBER_EMAIL_KEY);
       const emailValue = await appStorage.getItem(SAVED_EMAIL_KEY);
+      if (!active) return;
       setRememberEmail(rememberValue !== "false");
       setSavedEmail(emailValue ?? "");
 
-      if (!hasSupabaseEnv()) {
+      if (!supabase) {
         setLoading(false);
         return;
       }
 
-      const { data } = await supabase!.auth.getSession();
+      const { data } = await supabase.auth.getSession();
+      if (!active) return;
       setSession(data.session);
       setLoading(false);
     }
 
-    bootstrap();
+    void bootstrap().catch(() => { if (active) setLoading(false); });
 
-    if (!hasSupabaseEnv()) {
-      return;
+    if (!supabase) {
+      return () => { active = false; };
     }
 
-    const { data: listener } = supabase!.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
+    void supabase.auth.startAutoRefresh();
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (active) setSession(nextSession);
     });
 
     return () => {
+      active = false;
       listener.subscription.unsubscribe();
+      void supabase.auth.stopAutoRefresh();
     };
   }, []);
 
   async function signInWithEmail(email: string, password: string, shouldRememberEmail: boolean) {
-    if (!hasSupabaseEnv()) {
+    const supabase = getAccountClient();
+    if (!supabase) {
       return "Add your Supabase URL and publishable key in .env before using email sign-in.";
     }
 
@@ -73,7 +81,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
       await appStorage.removeItem(SAVED_EMAIL_KEY);
     }
 
-    const { error } = await supabase!.auth.signInWithPassword({
+    const { error } = await supabase.auth.signInWithPassword({
       email,
       password
     });
@@ -83,12 +91,13 @@ export function AuthProvider({ children }: PropsWithChildren) {
   }
 
   async function signUpWithEmail(email: string, password: string) {
-    if (!hasSupabaseEnv()) {
+    const supabase = getAccountClient();
+    if (!supabase) {
       return "Add your Supabase URL and publishable key in .env before using email sign-up.";
     }
 
     setLoading(true);
-    const { error } = await supabase!.auth.signUp({
+    const { error } = await supabase.auth.signUp({
       email,
       password
     });
@@ -98,8 +107,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
   }
 
   async function signOut() {
-    if (hasSupabaseEnv()) {
-      await supabase!.auth.signOut();
+    const supabase = getAccountClient();
+    if (supabase) {
+      await supabase.auth.signOut();
     }
     setSession(null);
   }

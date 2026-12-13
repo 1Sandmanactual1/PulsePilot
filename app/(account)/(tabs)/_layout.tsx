@@ -5,7 +5,7 @@ import { Image, StyleSheet } from "react-native";
 import { useAuth } from "@/providers/AuthProvider";
 import { colors } from "@/theme/theme";
 
-const settingsLogo = require("../../assets/pulse-pilot-emblem.png");
+const settingsLogo = require("../../../assets/pulse-pilot-emblem.png");
 
 export default function TabsLayout() {
   const { session } = useAuth();
@@ -24,7 +24,7 @@ export default function TabsLayout() {
       }}
     >
       <Tabs.Screen
-        name="index"
+        name="today"
         options={{
           title: "Today",
           tabBarIcon: ({ color, size }) => <Ionicons color={color} name="pulse" size={size} />

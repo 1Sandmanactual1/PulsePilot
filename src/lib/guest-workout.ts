@@ -1,0 +1,39 @@
+export const GUEST_WORKOUT_KEY = "pulsepilot.guest-workouts.v1";
+
+export type GuestSet = {
+  id: string;
+  exerciseId: string;
+  date: string;
+  weight: number;
+  unit: "lb" | "kg";
+  reps: number;
+};
+
+export function localDay(date = new Date()) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function guestSetValues(weightText: string, repsText: string) {
+  const weight = /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(weightText.trim()) ? Number(weightText) : NaN;
+  const reps = /^\d+$/.test(repsText.trim()) ? Number(repsText) : NaN;
+  if (!Number.isFinite(weight) || weight > 100_000 || !Number.isInteger(reps) || reps < 1 || reps > 100_000) {
+    return null;
+  }
+  return { weight, reps };
+}
+
+export function readGuestSets(raw: string | null): GuestSet[] {
+  if (raw === null) return [];
+  const decoded: unknown = JSON.parse(raw);
+  if (!Array.isArray(decoded) || !decoded.every((row) =>
+    row !== null && typeof row === "object" && typeof row.id === "string" &&
+    typeof row.exerciseId === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.date) &&
+    (row.unit === "lb" || row.unit === "kg") && typeof row.weight === "number" &&
+    Number.isFinite(row.weight) && row.weight >= 0 && row.weight <= 100_000 &&
+    Number.isInteger(row.reps) && row.reps >= 1 && row.reps <= 100_000
+  ) || new Set(decoded.map((row) => row.id)).size !== decoded.length) {
+    throw new Error("Invalid guest workout ledger");
+  }
+  return decoded as GuestSet[];
+}

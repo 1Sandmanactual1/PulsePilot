@@ -1,5 +1,5 @@
 import { defaultPreferences, mockCheckIns, mockNutrition, mockProfile, mockVitals } from "@/data/mock-data";
-import { hasSupabaseEnv, supabase } from "@/lib/supabase";
+import { getAccountClient } from "@/lib/supabase";
 import { AppPreferences, DailyVitals, NutritionSnapshot, UserProfile, VitalHistoryPoint, WeeklyCheckIn } from "@/types/domain";
 
 export type FitNotesImportRecord = {
@@ -15,7 +15,8 @@ type SessionUser = {
 };
 
 function getClient() {
-  if (!hasSupabaseEnv() || !supabase) {
+  const supabase = getAccountClient();
+  if (!supabase) {
     return null;
   }
 
