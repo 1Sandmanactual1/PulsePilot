@@ -7,6 +7,7 @@ export type GuestSet = {
   weight: number;
   unit: "lb" | "kg";
   reps: number;
+  completed?: boolean;
 };
 
 export function localDay(date = new Date()) {
@@ -48,6 +49,7 @@ export function readGuestSets(raw: string | null): GuestSet[] {
     typeof row.exerciseId === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.date) &&
     (row.unit === "lb" || row.unit === "kg") && typeof row.weight === "number" &&
     Number.isFinite(row.weight) && row.weight >= 0 && row.weight <= 100_000 &&
+    (row.completed === undefined || typeof row.completed === "boolean") &&
     Number.isInteger(row.reps) && row.reps >= 1 && row.reps <= 100_000
   ) || new Set(decoded.map((row) => row.id)).size !== decoded.length) {
     throw new Error("Invalid guest workout ledger");

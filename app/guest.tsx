@@ -1,25 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppState, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { AppState, Pressable, StyleSheet, Text, TextInput, View, type DimensionValue } from "react-native";
 import { useRouter } from "expo-router";
 
 import { Card } from "@/components/Card";
 import { MuscleMap } from "@/components/MuscleMap";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
-import { exerciseLibrary } from "@/data/exercise-library";
-import { GUEST_WORKOUT_KEY, GuestSet, guestRowsForDay, guestSetValues, labelGuestDay, localDay, readGuestSets, stepGuestDay } from "@/lib/guest-workout";
+import { exerciseCategoryOrder, exerciseLibrary } from "@/data/exercise-library";
+import {
+  addToGuestDay, emptyGuestTraining, guestCalendar, guestExerciseHistory, guestExerciseOrder,
+  guestTopLoad, GUEST_TRAINING_KEY, readGuestTraining, stepGuestMonth, type GuestTraining
+} from "@/lib/guest-training";
+import { GUEST_WORKOUT_KEY, guestRowsForDay, guestSetValues, labelGuestDay, localDay, readGuestSets, stepGuestDay, type GuestSet } from "@/lib/guest-workout";
 import { appStorage } from "@/lib/storage";
 import { colors, radius } from "@/theme/theme";
 
-const exercises = exerciseLibrary.filter((exercise) => exercise.category !== "Cardio");
-const exercisesById = new Map(exercises.map((entry) => [entry.id, entry]));
-const suggested = ["barbell-bench-press", "seated-cable-row", "rope-pushdown"]
-  .map((id) => exercisesById.get(id))
-  .filter((entry) => entry !== undefined);
+const catalog = exerciseLibrary.filter((exercise) => exercise.category !== "Cardio");
+const byId = new Map(catalog.map((item) => [item.id, item]));
+const featured = ["barbell-bench-press", "cable-row", "rope-pushdown"].map((id) => byId.get(id)).filter((item) => item !== undefined);
+const weekdayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+type Mode = "log" | "library" | "calendar" | "routines" | "exercise";
+type ExerciseTab = "Track" | "History" | "Graph";
+const newId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+const setText = (row: GuestSet) => `${row.weight} ${row.unit} × ${row.reps} reps`;
+const monthLabel = (month: string) => new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", timeZone: "UTC" })
+  .format(new Date(`${month}-01T12:00:00Z`));
 
 export default function GuestScreen() {
   const router = useRouter();
+  const [mode, setMode] = useState<Mode>("log");
+  const [exerciseTab, setExerciseTab] = useState<ExerciseTab>("Track");
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<string | null>(null);
   const [exerciseId, setExerciseId] = useState<string | null>(null);
   const [weight, setWeight] = useState("");
   const [reps, setReps] = useState("");
@@ -28,240 +40,351 @@ export default function GuestScreen() {
   const [today, setToday] = useState(() => localDay());
   const [chosenDay, setChosenDay] = useState<string | null>(null);
   const [draftDay, setDraftDay] = useState<string | null>(null);
+  const [month, setMonth] = useState(today.slice(0, 7));
   const [rows, setRows] = useState<GuestSet[]>([]);
+  const [training, setTraining] = useState<GuestTraining>(emptyGuestTraining);
+  const [routineName, setRoutineName] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [readStatus, setReadStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [layoutUnavailable, setLayoutUnavailable] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const savingRef = useRef(false);
 
   useEffect(() => {
     let active = true;
-    appStorage.getItem(GUEST_WORKOUT_KEY)
-      .then(readGuestSets)
-      .then((data) => {
-        if (!active) return;
-        setRows(data);
-        setReadStatus("ready");
-      })
-      .catch(() => { if (active) setReadStatus("error"); });
+    void Promise.allSettled([
+      appStorage.getItem(GUEST_WORKOUT_KEY).then(readGuestSets),
+      appStorage.getItem(GUEST_TRAINING_KEY).then(readGuestTraining)
+    ]).then(([setData, layoutData]) => {
+      if (!active) return;
+      if (setData.status === "fulfilled") { setRows(setData.value); setReadStatus("ready"); }
+      else setReadStatus("error");
+      if (layoutData.status === "fulfilled") setTraining(layoutData.value);
+      else setLayoutUnavailable(true);
+    });
     return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    const refreshDay = () => setToday(localDay());
-    const timer = setInterval(refreshDay, 15_000);
-    const listener = AppState.addEventListener("change", (state) => {
-      if (state === "active") refreshDay();
-    });
-    if (typeof document !== "undefined") document.addEventListener("visibilitychange", refreshDay);
+    const refresh = () => setToday(localDay());
+    const timer = setInterval(refresh, 15_000);
+    const listener = AppState.addEventListener("change", (state) => { if (state === "active") refresh(); });
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", refresh);
     return () => {
       clearInterval(timer);
       listener.remove();
-      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", refreshDay);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
 
   const editingRow = editing ? rows.find((row) => row.id === editing) : undefined;
   const date = editingRow?.date ?? draftDay ?? chosenDay ?? today;
-  const visibleRows = guestRowsForDay(rows, date);
   const dateLocked = saving || Boolean(draftDay || editing);
+  const dayRows = guestRowsForDay(rows, date);
+  const exerciseOrder = guestExerciseOrder(training, date, rows);
+  const selected = exerciseId ? byId.get(exerciseId) : undefined;
+  const history = useMemo(() => exerciseId ? guestExerciseHistory(rows, exerciseId) : [], [rows, exerciseId]);
+  const search = query.trim().toLowerCase();
+  const results = useMemo(() => !search && !category ? featured : catalog.filter((entry) => (!category || entry.category === category) &&
+    (!search || [entry.name, ...entry.aliases].some((name) => name.toLowerCase().includes(search)))).slice(0, 30), [search, category]);
+  const loadPoints = history.map(({ date: day, sets }) => ({ day, pounds: guestTopLoad(sets) }))
+    .filter((p): p is { day: string; pounds: number } => p.pounds !== null).reverse();
+  const maxPounds = Math.max(1, ...loadPoints.map((p) => p.pounds));
+  const completedToday = dayRows.filter((row) => row.completed !== false).length;
 
-  const selected = exerciseId ? exercisesById.get(exerciseId) : undefined;
-  const results = useMemo(() => {
-    const phrase = query.trim().toLowerCase();
-    if (!phrase) return suggested;
-    return exercises.filter((entry) => [entry.name, ...entry.aliases]
-      .some((name) => name.toLowerCase().includes(phrase))).slice(0, 12);
-  }, [query]);
-
-  async function save(next: GuestSet[], done: () => void) {
-    if (readStatus !== "ready" || savingRef.current) return;
+  async function persist(key: string, next: unknown, done: () => void) {
+    if (readStatus !== "ready" || savingRef.current || (key === GUEST_TRAINING_KEY && layoutUnavailable)) return;
     savingRef.current = true;
     setSaving(true);
-    try {
-      await appStorage.setItem(GUEST_WORKOUT_KEY, JSON.stringify(next));
-      setRows(next);
-      done();
-    } catch {
-      setNotice("Couldn’t save on this device. Your prior log and current inputs haven’t changed.");
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
+    try { await appStorage.setItem(key, JSON.stringify(next)); done(); }
+    catch { setNotice("Couldn’t save on this device. Your prior log and current inputs haven’t changed."); }
+    finally { savingRef.current = false; setSaving(false); }
   }
 
-  function navigateDay(direction: -1 | 0 | 1) {
+  function saveRows(next: GuestSet[], done: () => void) {
+    void persist(GUEST_WORKOUT_KEY, next, () => { setRows(next); done(); });
+  }
+
+  function saveLayout(next: GuestTraining, done: () => void) {
+    void persist(GUEST_TRAINING_KEY, next, () => { setTraining(next); done(); });
+  }
+
+  function go(next: Mode) {
     if (dateLocked) return;
+    setNotice("");
+    setPendingDelete(null);
+    if (next === "calendar") setMonth(date.slice(0, 7));
+    if (next === "library") { setQuery(""); setCategory(null); }
+    setMode(next);
+  }
+
+  function chooseDay(day: string) {
     const actualToday = localDay();
+    if (dateLocked || day > actualToday) return;
     setToday(actualToday);
-    if (direction === 0) {
-      setChosenDay(null);
-    } else {
-      const next = stepGuestDay(chosenDay ?? actualToday, direction);
-      if (next > actualToday) return;
-      setChosenDay(next === actualToday ? null : next);
-    }
+    setChosenDay(day === actualToday ? null : day);
     setPendingDelete(null);
     setNotice("");
+    setMode("log");
   }
 
   function changeField(field: "weight" | "reps", value: string) {
     if (field === "weight") setWeight(value); else setReps(value);
     if (editing) return;
-    const hasAnyInput = Boolean(value || (field === "weight" ? reps : weight));
-    if (!hasAnyInput) setDraftDay(null);
+    if (!(value || (field === "weight" ? reps : weight))) setDraftDay(null);
     else if (!draftDay) {
       const actualToday = localDay();
       setToday(actualToday);
-      // Anchor a new draft to the explicitly selected day, or the actual
-      // local day at first input even if the clock poll has not ticked yet.
       setDraftDay(chosenDay ?? actualToday);
     }
   }
 
   function clearDraft() {
-    setEditing(null);
-    setDraftDay(null);
-    setWeight("");
-    setReps("");
+    setDraftDay(null); setEditing(null); setWeight(""); setReps("");
   }
 
-  function pick(id: string) {
-    setEditing(null);
+  function openExercise(id: string) {
     setExerciseId(id);
-    setSide("front");
+    setExerciseTab("Track");
+    setSide(byId.get(id)?.category === "Back" || byId.get(id)?.category === "Triceps" ? "back" : "front");
+    setMode("exercise");
+    setPendingDelete(null);
+  }
+
+  function applyExercises(exercises: string[], done: () => void) {
+    const next = addToGuestDay(training, date, exercises, localDay());
+    if (!next) { setNotice("Choose today or an earlier date."); return; }
+    if (next.days[date].length === (training.days[date]?.length ?? 0)) { done(); return; }
+    saveLayout(next, done);
+  }
+
+  function addExercise(id: string) {
+    applyExercises([id], () => { setNotice(""); openExercise(id); });
   }
 
   function addOrEdit() {
     const values = guestSetValues(weight, reps);
     if (!selected || !values) {
-      setNotice("Choose an exercise and enter a nonnegative weight and a whole number of reps. Use 0 for bodyweight.");
+      setNotice("Enter a nonnegative weight and a whole number of reps. Use 0 for bodyweight.");
       return;
     }
-    const previous = editingRow;
     const actualToday = localDay();
-    const saveDay = previous?.date ?? date;
+    const saveDay = editingRow?.date ?? date;
     setToday(actualToday);
-    if (!previous && saveDay > actualToday) {
-      setNotice("That date is in the future on this device. Your inputs are still here; clear them to choose another date.");
+    if (!editingRow && saveDay > actualToday) {
+      setNotice("That date is in the future on this device. Clear the inputs to choose another date.");
       return;
     }
-    const row: GuestSet = {
-      ...values,
-      id: previous?.id ?? (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`),
-      date: saveDay,
-      unit,
-      exerciseId: selected.id
-    };
-    const next = previous ? rows.map((existing) => existing.id === row.id ? row : existing) : [row, ...rows];
-    void save(next, () => {
-      if (saveDay !== actualToday) setChosenDay(saveDay);
+    const row: GuestSet = editingRow ? { ...editingRow, ...values, unit } :
+      { ...values, id: newId(), date: saveDay, unit, exerciseId: selected.id, completed: true };
+    saveRows(editingRow ? rows.map((other) => other.id === row.id ? row : other) : [row, ...rows], () => {
+      setChosenDay(saveDay === actualToday ? null : saveDay);
       clearDraft();
-      setNotice(previous ? "Set updated." : "Set saved on this device.");
+      setNotice(editingRow ? "Set updated." : "Set saved on this device.");
     });
   }
 
+  function createRoutine() {
+    const name = routineName.trim();
+    if (!name || !exerciseOrder.length) { setNotice("Name the routine and add at least one exercise to this date first."); return; }
+    if (training.routines.some((routine) => routine.name.toLowerCase() === name.toLowerCase())) {
+      setNotice("A routine with that name already exists."); return;
+    }
+    saveLayout({ ...training, routines: [...training.routines, { id: newId(), name, exercises: exerciseOrder }] }, () => {
+      setRoutineName(""); setNotice("Routine saved.");
+    });
+  }
+
+  const noticeView = notice ? <Text accessibilityLiveRegion="polite" style={styles.muted}>{notice}</Text> : null;
+  const backAction = <Action label="Back to workout log" disabled={dateLocked} onPress={() => go("log")} />;
+  const saveDisabled = readStatus !== "ready" || saving;
+  const layoutDisabled = saveDisabled || layoutUnavailable;
+
   return (
     <ScreenContainer>
-      <SectionHeader eyebrow="PulsePilot • Guest mode" title="Workout log" description="Workouts stay on this device. Anyone using this browser or app can see the guest log. Nothing is shared with your account." />
+      <SectionHeader eyebrow="PulsePilot • Training" title="Workout log" description="No account needed. The workout log and routines stay in this browser or app; anyone using this guest log can see them." />
 
       <Card>
         <Text accessibilityRole="header" style={styles.heading}>Workout date</Text>
-        <Text accessibilityLiveRegion="polite" style={styles.dayLabel}>
-          {date === today ? "Today · " : ""}{labelGuestDay(date)}
-        </Text>
+        <Text accessibilityLiveRegion="polite" style={styles.dayLabel}>{date === today ? "Today · " : ""}{labelGuestDay(date)}</Text>
         <View style={styles.row}>
-          <Action label="Previous" accessibilityLabel="Previous day" disabled={dateLocked} onPress={() => navigateDay(-1)} />
-          <Action label="Today" disabled={dateLocked || date === today} onPress={() => navigateDay(0)} />
-          <Action label="Next" accessibilityLabel="Next day" disabled={dateLocked || date >= today} onPress={() => navigateDay(1)} />
+          <Action label="Previous" accessibilityLabel="Previous day" disabled={dateLocked} onPress={() => chooseDay(stepGuestDay(chosenDay ?? localDay(), -1))} />
+          <Action label="Today" disabled={dateLocked || date === today} onPress={() => chooseDay(localDay())} />
+          <Action label="Next" accessibilityLabel="Next day" disabled={dateLocked || date >= today} onPress={() => chooseDay(stepGuestDay(date, 1))} />
         </View>
-        {dateLocked && !saving ? (
-          <Text style={styles.muted}>Finish or clear this set before changing the date.</Text>
-        ) : null}
+        {dateLocked && !saving ? <Text style={styles.muted}>Finish or clear this set before changing the date or screen.</Text> : null}
       </Card>
 
-      <Card>
-        <Text style={styles.heading}>Choose a strength exercise</Text>
-        <TextInput accessibilityLabel="Search exercises" placeholder="Search exercises" value={query} onChangeText={setQuery} style={styles.input} />
-        {results.map((entry) => (
-          <Action key={entry.id} label={entry.name} disabled={saving || Boolean(editing)} onPress={() => pick(entry.id)} />
-        ))}
-        {!results.length ? <Text>No exercises match this search.</Text> : null}
-      </Card>
+      {readStatus === "loading" ? <Text>Loading guest sets…</Text> : null}
+      {readStatus === "error" ? <Text accessibilityRole="alert">Guest workout storage could not be read. No records were changed.</Text> : null}
+      {layoutUnavailable ? <Text accessibilityRole="alert">Exercise order and routines could not be loaded. Existing set history is still shown if available; routine and exercise-list changes are off.</Text> : null}
 
-      {selected ? (
+      {mode === "log" ? <>
+        <View style={styles.row}>
+          <Action label="Add Exercise" primary disabled={layoutDisabled} onPress={() => go("library")} />
+          <Action label="Calendar" onPress={() => go("calendar")} />
+          <Action label="Routines" onPress={() => go("routines")} />
+        </View>
         <Card>
-          <Text accessibilityRole="header" style={styles.heading}>{selected.name}</Text>
-          <Text>Primary: {selected.primaryMuscles.join(", ") || "Not listed"}</Text>
-          {selected.secondaryMuscles.length ? <Text>Secondary: {selected.secondaryMuscles.join(", ")}</Text> : null}
-          <View style={styles.row}>
-            <Action label="Front muscles" onPress={() => setSide("front")} selected={side === "front"} />
-            <Action label="Back muscles" onPress={() => setSide("back")} selected={side === "back"} />
-          </View>
-          <View style={{ alignItems: "center" }}>
-            <MuscleMap primaryMuscles={selected.primaryMuscles} secondaryMuscles={selected.secondaryMuscles} view={side} width={87} />
-          </View>
-          <View style={styles.row}>
-            <TextInput accessibilityLabel="Weight" editable={!saving} placeholder="Weight" value={weight} onChangeText={(value) => changeField("weight", value)} keyboardType="decimal-pad" style={[styles.input, styles.flex]} />
-            <TextInput accessibilityLabel="Reps" editable={!saving} placeholder="Reps" value={reps} onChangeText={(value) => changeField("reps", value)} keyboardType="number-pad" style={[styles.input, styles.flex]} />
-          </View>
-          <View style={styles.row}>
-            <Action label="lb" disabled={saving} onPress={() => setUnit("lb")} selected={unit === "lb"} />
-            <Action label="kg" disabled={saving} onPress={() => setUnit("kg")} selected={unit === "kg"} />
-          </View>
-          <Action label={editing ? "Update set" : "Save set"} disabled={readStatus !== "ready" || saving} onPress={addOrEdit} primary />
-          {editing || draftDay ? <Action label={editing ? "Cancel edit" : "Clear set inputs"} disabled={saving} onPress={() => { clearDraft(); setNotice(""); }} /> : null}
-          {notice ? <Text accessibilityLiveRegion="polite">{notice}</Text> : null}
-        </Card>
-      ) : null}
-
-      <Card>
-        <Text accessibilityRole="header" style={styles.heading}>Saved guest sets</Text>
-        {readStatus === "loading" ? <Text>Loading guest sets…</Text> : null}
-        {readStatus === "error" ? <Text accessibilityRole="alert">Guest storage could not be read. Nothing was changed. Reload to try again.</Text> : null}
-        {readStatus === "ready" && !visibleRows.length ? <Text>No guest sets for this day.</Text> : null}
-        {visibleRows.map((row) => {
-          const name = exercisesById.get(row.exerciseId)?.name;
-          return (
-            <View style={styles.setRow} key={row.id}>
-              <Text>{name ?? "Previously logged exercise"}: {row.weight} {row.unit} × {row.reps} reps</Text>
-              <Text style={styles.muted}>{row.date}</Text>
-              <View style={styles.row}>
-                {name ? <Action label="Edit set" disabled={saving || Boolean(draftDay || editing)} onPress={() => {
-                  pick(row.exerciseId); setQuery(name); setEditing(row.id);
-                  setWeight(String(row.weight)); setReps(String(row.reps)); setUnit(row.unit); setNotice("Edit this set in the exercise card above.");
-                }} /> : null}
-                <Action label="Remove set" disabled={saving} onPress={() => setPendingDelete(row.id)} />
-              </View>
-              {pendingDelete === row.id ? (
-                <View style={styles.row}>
-                  <Action label="Cancel removal" disabled={saving} onPress={() => setPendingDelete(null)} />
-                  <Action label="Confirm removal" disabled={saving} onPress={() => void save(rows.filter((entry) => entry.id !== row.id), () => {
-                    setPendingDelete(null);
-                    if (editing === row.id) clearDraft();
-                    setNotice("Guest set removed.");
-                  })} />
+          <Text accessibilityRole="header" style={styles.heading}>Exercises</Text>
+          {readStatus === "ready" ? <Text style={styles.muted}>{completedToday} completed {completedToday === 1 ? "set" : "sets"} for this day</Text> : null}
+          {readStatus === "ready" && !exerciseOrder.length ? <Text>No exercises for this day. Add an exercise or apply a routine.</Text> : null}
+          {exerciseOrder.map((id) => {
+            const entry = byId.get(id);
+            const sets = dayRows.filter((row) => row.exerciseId === id);
+            return <View key={id} style={styles.setRow}>
+              <View style={styles.split}>
+                <View style={styles.flex}>
+                  <Text style={styles.heading}>{entry?.name ?? "Previously logged exercise"}</Text>
+                  {sets.length ? sets.map((row) => <Text key={row.id}>{setText(row)}{row.completed === false ? " · not complete" : ""}</Text>) : <Text style={styles.muted}>No sets logged.</Text>}
                 </View>
-              ) : null}
+                {entry ? <Anatomy entry={entry} compact side={entry.category === "Back" || entry.category === "Triceps" ? "back" : "front"} /> : null}
+              </View>
+              <Action label={`Open ${entry?.name ?? "previously logged exercise"}`} onPress={() => openExercise(id)} />
+            </View>;
+          })}
+        </Card>
+      </> : null}
+
+      {mode === "library" ? <Card>
+        <Text accessibilityRole="header" style={styles.heading}>Add Exercise</Text>
+        {backAction}
+        <TextInput accessibilityLabel="Search exercises" placeholder="Search exercises or aliases" value={query} onChangeText={setQuery} style={styles.input} />
+        <View style={styles.row}>
+          <Action label="All muscles" selected={!category} onPress={() => setCategory(null)} />
+          {exerciseCategoryOrder.filter((value) => value !== "Cardio").map((value) =>
+            <Action key={value} label={value} selected={category === value} onPress={() => setCategory(category === value ? null : value)} />)}
+        </View>
+        {!query && !category ? <Text style={styles.muted}>Popular exercises. Search or choose a muscle group to find others.</Text> : null}
+        {!results.length ? <Text>No exercises match this search.</Text> : null}
+        {results.map((entry) => <Action key={entry.id} label={entry.name} disabled={layoutDisabled} onPress={() => addExercise(entry.id)} />)}
+        {noticeView}
+      </Card> : null}
+
+      {mode === "calendar" ? <Card>
+        <Text accessibilityRole="header" style={styles.heading}>Workout calendar</Text>
+        {backAction}
+        <View style={styles.row}>
+          <Action label="Previous month" onPress={() => setMonth(stepGuestMonth(month, -1))} />
+          <Action label="Next month" disabled={month >= today.slice(0, 7)} onPress={() => setMonth(stepGuestMonth(month, 1))} />
+        </View>
+        <Text accessibilityLiveRegion="polite" style={styles.dayLabel}>{monthLabel(month)}</Text>
+        <View style={styles.calendar}>
+          {weekdayLabels.map((day) => <Text key={day} style={styles.weekday}>{day}</Text>)}
+          {guestCalendar(month).map((day, index) => day ? (
+            <View key={day} style={styles.calendarCell}>
+              <Action label={`${Number(day.slice(8))}${rows.some((row) => row.date === day) ? " •" : ""}`}
+                accessibilityLabel={`Choose ${labelGuestDay(day)}`} tight selected={date === day}
+                disabled={day > today} onPress={() => chooseDay(day)} />
             </View>
-          );
-        })}
-        {notice && !selected ? <Text accessibilityLiveRegion="polite">{notice}</Text> : null}
-      </Card>
-      <Action label="Account sign-in (optional)" disabled={saving} onPress={() => router.replace("/sign-in")} />
+          ) : <View key={`empty-${index}`} style={styles.calendarCell} />)}
+        </View>
+        <Text style={styles.muted}>A dot marks a date with logged sets.</Text>
+      </Card> : null}
+
+      {mode === "routines" ? <Card>
+        <Text accessibilityRole="header" style={styles.heading}>Routines</Text>
+        {backAction}
+        <Text>Save this date’s exercise list as a routine. Applying one adds exercises to the selected date only, without copying weights or sets.</Text>
+        <TextInput accessibilityLabel="Routine name" placeholder="Routine name" value={routineName} onChangeText={setRoutineName} style={styles.input} maxLength={60} />
+        <Action label="Save as routine" disabled={layoutDisabled || !exerciseOrder.length || !routineName.trim()} onPress={createRoutine} />
+        {training.routines.length === 0 ? <Text style={styles.muted}>No saved routines yet.</Text> : null}
+        {training.routines.map((routine) => <View key={routine.id} style={styles.setRow}>
+          <Text style={styles.heading}>{routine.name}</Text>
+          <Text>{routine.exercises.map((id) => byId.get(id)?.name ?? "Previously logged exercise").join(", ")}</Text>
+          <Action label={`Apply ${routine.name} to this date`} primary disabled={layoutDisabled} onPress={() => applyExercises(routine.exercises, () => go("log"))} />
+        </View>)}
+        {noticeView}
+      </Card> : null}
+
+      {mode === "exercise" && exerciseId ? <Card>
+        {backAction}
+        <View style={styles.split}>
+          <View style={styles.flex}>
+            <Text accessibilityRole="header" style={styles.heading}>{selected?.name ?? "Previously logged exercise"}</Text>
+            {selected ? <Text style={styles.muted}>{selected.primaryMuscles.join(", ") || "No primary muscles listed"}</Text> : null}
+          </View>
+          {selected ? <Anatomy entry={selected} side={side} /> : null}
+        </View>
+        {selected ? <View style={styles.row}>
+          <Action label="Front muscles" onPress={() => setSide("front")} selected={side === "front"} />
+          <Action label="Back muscles" onPress={() => setSide("back")} selected={side === "back"} />
+        </View> : null}
+        <View style={styles.row}>
+          {(["Track", "History", "Graph"] as const).map((tab) =>
+            <Action key={tab} label={tab} selected={exerciseTab === tab} disabled={dateLocked} onPress={() => { setExerciseTab(tab); setNotice(""); }} />)}
+        </View>
+        {exerciseTab === "Track" ? <>
+          {selected ? <>
+            <View style={styles.row}>
+              <TextInput accessibilityLabel="Weight" editable={!saving} placeholder="Weight" value={weight} onChangeText={(v) => changeField("weight", v)} keyboardType="decimal-pad" style={[styles.input, styles.flex]} />
+              <TextInput accessibilityLabel="Reps" editable={!saving} placeholder="Reps" value={reps} onChangeText={(v) => changeField("reps", v)} keyboardType="number-pad" style={[styles.input, styles.flex]} />
+            </View>
+            <View style={styles.row}>
+              <Action label="lb" disabled={saving} onPress={() => setUnit("lb")} selected={unit === "lb"} />
+              <Action label="kg" disabled={saving} onPress={() => setUnit("kg")} selected={unit === "kg"} />
+            </View>
+            <Action label={editing ? "Update set" : "Save set"} disabled={saveDisabled} onPress={addOrEdit} primary />
+            {editing || draftDay ? <Action label={editing ? "Cancel edit" : "Clear set inputs"} disabled={saving} onPress={() => { clearDraft(); setNotice(""); }} /> : null}
+          </> : null}
+          {dayRows.filter((row) => row.exerciseId === exerciseId).map((row, index) => <View key={row.id} style={styles.setRow}>
+            <Text>{setText(row)}{row.completed === false ? " · not complete" : " · complete"}</Text>
+            <View style={styles.row}>
+              {selected ? <Action label="Edit set" accessibilityLabel={`Edit set ${index + 1}`} disabled={dateLocked}
+                onPress={() => { setEditing(row.id); setWeight(String(row.weight)); setReps(String(row.reps)); setUnit(row.unit); setNotice(""); }} /> : null}
+              <Action label={row.completed === false ? "Complete set" : "Mark incomplete"} disabled={dateLocked || saveDisabled}
+                onPress={() => saveRows(rows.map((r) => r.id === row.id ? { ...r, completed: row.completed === false } : r), () => setNotice("Set updated."))} />
+              <Action label="Remove set" disabled={dateLocked || saveDisabled} onPress={() => setPendingDelete(row.id)} />
+            </View>
+            {pendingDelete === row.id ? <View style={styles.row}>
+              <Action label="Cancel removal" disabled={saving} onPress={() => setPendingDelete(null)} />
+              <Action label="Confirm removal" disabled={dateLocked || saveDisabled} onPress={() => saveRows(rows.filter((r) => r.id !== row.id), () => { setPendingDelete(null); setNotice("Set removed."); })} />
+            </View> : null}
+          </View>)}
+        </> : null}
+        {exerciseTab === "History" ? <>
+          <Text accessibilityRole="header" style={styles.heading}>Set history</Text>
+          {!history.length ? <Text>No recorded sets for this exercise yet.</Text> : null}
+          {history.map(({ date: day, sets }) => <View key={day} style={styles.setRow}>
+            <Text style={styles.heading}>{labelGuestDay(day)}</Text>
+            {sets.map((row) => <Text key={row.id}>{setText(row)}{row.completed === false ? " · not complete" : ""}</Text>)}
+          </View>)}
+        </> : null}
+        {exerciseTab === "Graph" ? <>
+          <Text accessibilityRole="header" style={styles.heading}>Heaviest completed set by day</Text>
+          <Text style={styles.muted}>Actual logged weights in lb. Entries saved in kg are converted for this graph only.</Text>
+          {!loadPoints.length ? <Text>No completed sets to graph yet.</Text> : null}
+          {loadPoints.map(({ day, pounds }) => <View key={day} style={styles.setRow}>
+            <Text>{labelGuestDay(day)} · {Number(pounds.toFixed(1))} lb</Text>
+            <View style={styles.graphTrack}><View style={[styles.graphBar, { width: `${100 * pounds / maxPounds}%` as DimensionValue }]} /></View>
+          </View>)}
+        </> : null}
+        {noticeView}
+      </Card> : null}
+
+      {mode === "log" ? <Action label="Account sign-in (optional)" disabled={saving} onPress={() => router.replace("/sign-in")} /> : null}
     </ScreenContainer>
   );
 }
 
-function Action({ label, accessibilityLabel, onPress, disabled = false, primary = false, selected }: {
-  label: string; accessibilityLabel?: string; onPress: () => void; disabled?: boolean; primary?: boolean; selected?: boolean;
+function Anatomy({ entry, side, compact = false }: { entry: typeof catalog[number]; side: "front" | "back"; compact?: boolean }) {
+  const width = compact ? 50 : 80;
+  // Contain the original image aspect ratio inside the specified slots.
+  const imageWidth = width === 50 ? (side === "front" ? 100 * 247 / 597 : 100 * 233 / 597) : (side === "front" ? 160 * 247 / 597 : 160 * 233 / 597);
+  return <View style={{ width, height: compact ? 100 : 160, alignItems: "center", justifyContent: "center" }}>
+    <MuscleMap primaryMuscles={entry.primaryMuscles} secondaryMuscles={entry.secondaryMuscles} view={side} width={imageWidth} />
+  </View>;
+}
+
+function Action({ label, accessibilityLabel, onPress, disabled = false, primary = false, selected, tight = false }: {
+  label: string; accessibilityLabel?: string; onPress: () => void; disabled?: boolean; primary?: boolean; selected?: boolean; tight?: boolean;
 }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
-      style={[styles.button, (primary || selected) && styles.buttonAccent, disabled && styles.disabled]}>
-      <Text style={[styles.buttonText, (primary || selected) && styles.buttonTextAccent]}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled, selected }}
+      disabled={disabled} onPress={onPress} style={[styles.button, tight && styles.tight, (primary || selected) && styles.accent, disabled && styles.disabled]}>
+      <Text style={[styles.buttonText, (primary || selected) && styles.inverse]}>{label}</Text>
     </Pressable>
   );
 }
@@ -270,13 +393,20 @@ const styles = StyleSheet.create({
   dayLabel: { color: colors.text, fontSize: 16 },
   heading: { fontSize: 18, fontWeight: "800", color: colors.text },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  split: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
   input: { minHeight: 44, minWidth: 80, padding: 10, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, color: colors.text },
   button: { minHeight: 44, borderRadius: radius.sm, justifyContent: "center", backgroundColor: colors.surfaceMuted, paddingVertical: 8, paddingHorizontal: 12 },
-  buttonAccent: { backgroundColor: colors.accent },
+  tight: { paddingHorizontal: 0, alignItems: "center" },
+  accent: { backgroundColor: colors.accent },
+  inverse: { color: "white" },
   buttonText: { color: colors.text, fontWeight: "700" },
-  buttonTextAccent: { color: "white" },
   disabled: { opacity: 0.45 },
   muted: { color: colors.muted },
   flex: { flex: 1 },
-  setRow: { gap: 8, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border }
+  setRow: { gap: 8, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border },
+  calendar: { flexDirection: "row", flexWrap: "wrap" },
+  calendarCell: { width: "14.285%", padding: 1 },
+  weekday: { width: "14.285%", textAlign: "center", color: colors.muted, paddingVertical: 8 },
+  graphTrack: { height: 10, backgroundColor: colors.surfaceMuted, borderRadius: 8 },
+  graphBar: { height: 10, backgroundColor: colors.accent, borderRadius: 8 }
 });

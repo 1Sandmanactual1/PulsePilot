@@ -1,0 +1,66 @@
+import type { GuestSet } from "./guest-workout";
+
+export const GUEST_TRAINING_KEY = "pulsepilot.guest-training-layout.v1";
+export type GuestRoutine = { id: string; name: string; exercises: string[] };
+export type GuestTraining = { days: Record<string, string[]>; routines: GuestRoutine[] };
+export const emptyGuestTraining: GuestTraining = { days: {}, routines: [] };
+
+function dayCheck(date: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const d = new Date(`${date}T12:00:00Z`);
+  return Number.isFinite(+d) && d.toISOString().slice(0, 10) === date;
+}
+
+function ids(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((id) => typeof id === "string" && id.length > 0)
+    && new Set(value).size === value.length;
+}
+
+export function readGuestTraining(text: string | null): GuestTraining {
+  if (text === null) return emptyGuestTraining;
+  const data = JSON.parse(text) as Partial<GuestTraining> | null;
+  if (!data || !data.days || Array.isArray(data.days) || typeof data.days !== "object" ||
+    !Object.entries(data.days).every(([date, entries]) => dayCheck(date) && ids(entries)) ||
+    !Array.isArray(data.routines) || !data.routines.every((r: GuestRoutine | null) => r &&
+      typeof r.id === "string" && typeof r.name === "string" && r.name.trim() !== "" && ids(r.exercises)) ||
+    new Set(data.routines.map((r) => r.id)).size !== data.routines.length) {
+    throw new Error("Invalid guest training layout");
+  }
+  return data as GuestTraining;
+}
+
+export function guestExerciseOrder(config: GuestTraining, date: string, rows: GuestSet[]) {
+  return [...new Set([...(config.days[date] ?? []), ...rows.filter((r) => r.date === date).map((r) => r.exerciseId)])];
+}
+
+export function addToGuestDay(config: GuestTraining, date: string, exerciseIds: string[], today: string) {
+  if (!dayCheck(date) || date > today) return null;
+  return { ...config, days: { ...config.days, [date]: [...new Set([...(config.days[date] ?? []), ...exerciseIds])] } };
+}
+
+export function guestExerciseHistory(rows: GuestSet[], exerciseId: string) {
+  const grouped = new Map<string, GuestSet[]>();
+  for (const row of rows) if (row.exerciseId === exerciseId) {
+    grouped.set(row.date, [...(grouped.get(row.date) ?? []), row]);
+  }
+  return [...grouped.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([date, sets]) => ({ date, sets }));
+}
+
+export function guestTopLoad(sets: GuestSet[]) {
+  const observed = sets.filter((set) => set.completed !== false);
+  if (!observed.length) return null;
+  return Math.max(...observed.map((set) => set.weight * (set.unit === "kg" ? 2.2046226218 : 1)));
+}
+
+export function guestCalendar(month: string) {
+  const first = new Date(`${month}-01T12:00:00Z`);
+  const days = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  const leading: (string | null)[] = Array(first.getUTCDay()).fill(null);
+  return [...leading, ...Array.from({ length: days }, (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`)];
+}
+
+export function stepGuestMonth(month: string, amount: -1 | 1) {
+  const next = new Date(`${month}-01T12:00:00Z`);
+  next.setUTCMonth(next.getUTCMonth() + amount);
+  return next.toISOString().slice(0, 7);
+}
