@@ -92,10 +92,30 @@ export function guestExerciseHistory(rows: GuestSet[], exerciseId: string) {
   return [...grouped.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([date, sets]) => ({ date, sets }));
 }
 
-export function guestTopLoad(sets: GuestSet[]) {
-  const observed = sets.filter((set) => set.completed !== false);
-  if (!observed.length) return null;
-  return Math.max(...observed.map((set) => set.weight * (set.unit === "kg" ? 2.2046226218 : 1)));
+export type GuestGraphMetric = "weight" | "reps" | "set-volume";
+type GuestHistoryDay = ReturnType<typeof guestExerciseHistory>[number];
+
+export function guestGraphUnits(history: readonly GuestHistoryDay[]): GuestSet["unit"][] {
+  const units = new Set<GuestSet["unit"]>();
+  for (const day of history) for (const set of day.sets) {
+    if (set.completed !== false) units.add(set.unit);
+  }
+  return [...units];
+}
+
+export function guestGraphPoints(history: readonly GuestHistoryDay[], metric: GuestGraphMetric, unit: GuestSet["unit"]) {
+  const points: { date: string; value: number }[] = [];
+  for (const day of history) {
+    let max: number | null = null;
+    for (const set of day.sets) {
+      if (set.completed === false || (metric !== "reps" && set.unit !== unit)) continue;
+      const value = metric === "reps" ? set.reps : metric === "weight" ? set.weight : set.weight * set.reps;
+      max = max === null ? value : Math.max(max, value);
+    }
+    // Never put a synthetic zero on an unobserved day. A real zero stays visible.
+    if (max !== null) points.push({ date: day.date, value: max });
+  }
+  return points.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export function guestCalendar(month: string) {

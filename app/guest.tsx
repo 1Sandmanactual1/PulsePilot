@@ -8,7 +8,8 @@ import { MuscleMap } from "@/components/MuscleMap";
 import { exerciseCategoryOrder, exerciseLibrary } from "@/data/exercise-library";
 import {
   addGuestSuperset, addToGuestDay, emptyGuestTraining, guestCalendar, guestExerciseHistory, guestExerciseOrder,
-  guestTopLoad, GUEST_TRAINING_KEY, readGuestTraining, removeGuestSuperset, stepGuestMonth, type GuestTraining
+  guestGraphPoints, guestGraphUnits, GUEST_TRAINING_KEY, readGuestTraining, removeGuestSuperset, stepGuestMonth,
+  type GuestGraphMetric, type GuestTraining
 } from "@/lib/guest-training";
 import { GUEST_WORKOUT_KEY, guestRowsForDay, guestSetValues, labelGuestDay, localDay, readGuestSets, stepGuestDay, stepGuestDraft, type GuestSet } from "@/lib/guest-workout";
 import { guestDayParameter } from "@/lib/guest-overview";
@@ -24,6 +25,12 @@ type Mode = "log" | "library" | "calendar" | "routines" | "exercise";
 type ExerciseTab = "Track" | "History" | "Graph";
 const newId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 const setText = (row: GuestSet) => `${row.weight} ${row.unit} × ${row.reps} reps`;
+const graphMetricOptions = [
+  { id: "weight", label: "Max Weight" },
+  { id: "reps", label: "Max Reps" },
+  { id: "set-volume", label: "Max Set Volume" }
+] as const;
+const graphNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
 const monthLabel = (month: string) => new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", timeZone: "UTC" })
   .format(new Date(`${month}-01T12:00:00Z`));
 
@@ -37,6 +44,8 @@ function GuestScreen() {
   const { start, day } = useLocalSearchParams<{ start?: string; day?: string }>();
   const [mode, setMode] = useState<Mode>(() => start === "exercise" ? "library" : "log");
   const [exerciseTab, setExerciseTab] = useState<ExerciseTab>("Track");
+  const [graphMetric, setGraphMetric] = useState<GuestGraphMetric>("weight");
+  const [graphUnit, setGraphUnit] = useState<GuestSet["unit"] | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
   const [exerciseId, setExerciseId] = useState<string | null>(null);
@@ -102,9 +111,11 @@ function GuestScreen() {
   const search = query.trim().toLowerCase();
   const results = useMemo(() => !search && !category ? featured : catalog.filter((entry) => (!category || entry.category === category) &&
     (!search || [entry.name, ...entry.aliases].some((name) => name.toLowerCase().includes(search)))).slice(0, 30), [search, category]);
-  const loadPoints = history.map(({ date: day, sets }) => ({ day, pounds: guestTopLoad(sets) }))
-    .filter((p): p is { day: string; pounds: number } => p.pounds !== null).reverse();
-  const maxPounds = Math.max(1, ...loadPoints.map((p) => p.pounds));
+  const graphUnits = useMemo(() => guestGraphUnits(history), [history]);
+  const effectiveGraphUnit = graphUnit && graphUnits.includes(graphUnit) ? graphUnit : graphUnits[0] ?? "lb";
+  const graphPoints = useMemo(() => guestGraphPoints(history, graphMetric, effectiveGraphUnit), [history, graphMetric, effectiveGraphUnit]);
+  const graphMax = graphPoints.reduce((limit, point) => Math.max(limit, point.value), 1);
+  const graphSuffix = graphMetric === "reps" ? "reps" : graphMetric === "weight" ? effectiveGraphUnit : `${effectiveGraphUnit} × reps`;
   const completedToday = dayRows.filter((row) => row.completed !== false).length;
 
   async function persist(key: string, next: unknown, done: () => void) {
@@ -178,6 +189,8 @@ function GuestScreen() {
   function openExercise(id: string) {
     setExerciseId(id);
     setExerciseTab("Track");
+    setGraphMetric("weight");
+    setGraphUnit(null);
     setSide(byId.get(id)?.category === "Back" || byId.get(id)?.category === "Triceps" ? "back" : "front");
     setMode("exercise");
     setPendingDelete(null);
@@ -442,12 +455,29 @@ function GuestScreen() {
           </View>)}
         </> : null}
         {exerciseTab === "Graph" ? <>
-          <Text accessibilityRole="header" style={styles.heading}>Heaviest completed set by day</Text>
-          <Text style={styles.muted}>Actual logged weights in lb. Entries saved in kg are converted for this graph only.</Text>
-          {!loadPoints.length ? <Text>No completed sets to graph yet.</Text> : null}
-          {loadPoints.map(({ day, pounds }) => <View key={day} style={styles.setRow}>
-            <Text>{labelGuestDay(day)} · {Number(pounds.toFixed(1))} lb</Text>
-            <View style={styles.graphTrack}><View style={[styles.graphBar, { width: `${100 * pounds / maxPounds}%` as DimensionValue }]} /></View>
+          <Text accessibilityRole="header" style={styles.heading}>Exercise graph</Text>
+          <View accessibilityRole="radiogroup" accessibilityLabel="Graph metric" style={styles.row}>
+            {graphMetricOptions.map(({ id, label }) => <GraphOption key={id} title={label}
+              selected={graphMetric === id} onPress={() => setGraphMetric(id)} />)}
+          </View>
+          {graphMetric !== "reps" && graphUnits.length > 1 ? <View>
+            <Text style={styles.fieldLabel}>Weight unit</Text>
+            <View accessibilityRole="radiogroup" accessibilityLabel="Graph weight unit" style={styles.row}>
+              {(["lb", "kg"] as const).map((unit) => <GraphOption key={unit} title={unit}
+                accessibilityLabel={unit === "lb" ? "Pounds (lb)" : "Kilograms (kg)"}
+                selected={effectiveGraphUnit === unit} onPress={() => setGraphUnit(unit)} />)}
+            </View>
+          </View> : null}
+          {graphMetric !== "reps" && graphUnits.length > 0 ? <Text style={styles.muted}>
+            Showing saved weights in {effectiveGraphUnit} only. No unit conversion.
+          </Text> : null}
+          <Text style={styles.muted}>{graphMetric === "reps" ? "Highest rep count in one completed set each day, regardless of weight unit." :
+            graphMetric === "weight" ? "Heaviest completed set each day." : "Largest single-set weight × reps each day, not the total workout volume."}</Text>
+          <Text style={styles.muted}>Only dates with matching completed sets are shown. Missing dates are not zero.</Text>
+          {!graphPoints.length ? <Text>No matching completed sets to graph yet.</Text> : null}
+          {graphPoints.map(({ date: pointDate, value }) => <View key={pointDate} style={styles.setRow}>
+            <Text>{labelGuestDay(pointDate)} · {graphNumber.format(value)} {graphSuffix}</Text>
+            <View style={styles.graphTrack}><View style={[styles.graphBar, { width: `${100 * value / graphMax}%` as DimensionValue }]} /></View>
           </View>)}
         </> : null}
         {noticeView}
@@ -455,6 +485,18 @@ function GuestScreen() {
 
     </GuestFrame>
   );
+}
+
+function GraphOption({ title, accessibilityLabel, selected, onPress }: {
+  title: string; accessibilityLabel?: string; selected: boolean; onPress: () => void;
+}) {
+  const { colors } = useGuestAppearance();
+  const styles = makeStyles(colors);
+  return <Pressable accessibilityRole="radio" accessibilityLabel={accessibilityLabel ?? title}
+    accessibilityState={{ checked: selected }} aria-checked={selected} onPress={onPress}
+    style={[styles.button, styles.compact, styles.graphOption, selected && styles.accent]}>
+    <Text style={[styles.buttonText, selected && styles.inverse]}>{title}</Text>
+  </Pressable>;
 }
 
 function SetLine({ row, number }: { row: GuestSet; number: number }) {
@@ -553,6 +595,7 @@ const makeStyles = (colors: GuestColors) => StyleSheet.create({
   calendar: { flexDirection: "row", flexWrap: "wrap" },
   calendarCell: { width: "14.285%", padding: 1 },
   weekday: { width: "14.285%", textAlign: "center", color: colors.muted, paddingVertical: 8 },
+  graphOption: { minWidth: 44 },
   graphTrack: { height: 10, backgroundColor: colors.surfaceMuted, borderRadius: 8 },
   graphBar: { height: 10, backgroundColor: colors.action, borderRadius: 8 }
 });
