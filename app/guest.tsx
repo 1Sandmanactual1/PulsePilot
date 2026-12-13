@@ -8,8 +8,8 @@ import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
 import { exerciseCategoryOrder, exerciseLibrary } from "@/data/exercise-library";
 import {
-  addToGuestDay, emptyGuestTraining, guestCalendar, guestExerciseHistory, guestExerciseOrder,
-  guestTopLoad, GUEST_TRAINING_KEY, readGuestTraining, stepGuestMonth, type GuestTraining
+  addGuestSuperset, addToGuestDay, emptyGuestTraining, guestCalendar, guestExerciseHistory, guestExerciseOrder,
+  guestTopLoad, GUEST_TRAINING_KEY, readGuestTraining, removeGuestSuperset, stepGuestMonth, type GuestTraining
 } from "@/lib/guest-training";
 import { GUEST_WORKOUT_KEY, guestRowsForDay, guestSetValues, labelGuestDay, localDay, readGuestSets, stepGuestDay, type GuestSet } from "@/lib/guest-workout";
 import { appStorage } from "@/lib/storage";
@@ -44,6 +44,8 @@ export default function GuestScreen() {
   const [rows, setRows] = useState<GuestSet[]>([]);
   const [training, setTraining] = useState<GuestTraining>(emptyGuestTraining);
   const [routineName, setRoutineName] = useState("");
+  const [groupSelection, setGroupSelection] = useState<string[] | null>(null);
+  const [groupOnDay, setGroupOnDay] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   const [readStatus, setReadStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -84,6 +86,9 @@ export default function GuestScreen() {
   const dateLocked = saving || Boolean(draftDay || editing);
   const dayRows = guestRowsForDay(rows, date);
   const exerciseOrder = guestExerciseOrder(training, date, rows);
+  const activeSelection = groupOnDay === date ? groupSelection : null;
+  const groups = training.supersets?.[date] ?? [];
+  const groupedIds = new Set(groups.flatMap((group) => group.exerciseIds));
   const selected = exerciseId ? byId.get(exerciseId) : undefined;
   const history = useMemo(() => exerciseId ? guestExerciseHistory(rows, exerciseId) : [], [rows, exerciseId]);
   const search = query.trim().toLowerCase();
@@ -113,6 +118,8 @@ export default function GuestScreen() {
 
   function go(next: Mode) {
     if (dateLocked) return;
+    setGroupSelection(null);
+    setGroupOnDay(null);
     setNotice("");
     setPendingDelete(null);
     if (next === "calendar") setMonth(date.slice(0, 7));
@@ -125,6 +132,8 @@ export default function GuestScreen() {
     if (dateLocked || day > actualToday) return;
     setToday(actualToday);
     setChosenDay(day === actualToday ? null : day);
+    setGroupSelection(null);
+    setGroupOnDay(null);
     setPendingDelete(null);
     setNotice("");
     setMode("log");
@@ -197,6 +206,44 @@ export default function GuestScreen() {
     });
   }
 
+  function createSuperset() {
+    if (!activeSelection) return;
+    const next = addGuestSuperset(training, date, { id: newId(), exerciseIds: activeSelection }, exerciseOrder, localDay());
+    if (!next) { setNotice("Choose at least two exercises on this date that are not already grouped."); return; }
+    saveLayout(next, () => {
+      setGroupSelection(null);
+      setGroupOnDay(null);
+      setNotice("Superset saved for this workout date.");
+    });
+  }
+
+  function ungroup(id: string) {
+    const next = removeGuestSuperset(training, date, id);
+    if (!next) return;
+    saveLayout(next, () => setNotice("Superset ungrouped. All sets were kept."));
+  }
+
+  function exerciseRow(id: string) {
+    const entry = byId.get(id);
+    const name = entry?.name ?? "previously logged exercise";
+    const sets = dayRows.filter((row) => row.exerciseId === id);
+    const selectedForGroup = activeSelection?.includes(id) ?? false;
+    return <View key={id} style={styles.setRow}>
+      <View style={styles.split}>
+        <View style={styles.flex}>
+          <Text style={styles.heading}>{entry?.name ?? "Previously logged exercise"}</Text>
+          {sets.length ? sets.map((row) => <Text key={row.id}>{setText(row)}{row.completed === false ? " · not complete" : ""}</Text>) : <Text style={styles.muted}>No sets logged.</Text>}
+        </View>
+        {entry ? <Anatomy entry={entry} compact side={entry.category === "Back" || entry.category === "Triceps" ? "back" : "front"} /> : null}
+      </View>
+      {activeSelection ?
+        <Action label={groupedIds.has(id) ? `${name} already grouped` : `${selectedForGroup ? "Deselect" : "Select"} ${name}`}
+          selected={selectedForGroup} disabled={groupedIds.has(id) || layoutDisabled} onPress={() =>
+            setGroupSelection(selectedForGroup ? activeSelection.filter((e) => e !== id) : [...activeSelection, id])} /> :
+        <Action label={`Open ${name}`} onPress={() => openExercise(id)} />}
+    </View>;
+  }
+
   const noticeView = notice ? <Text accessibilityLiveRegion="polite" style={styles.muted}>{notice}</Text> : null;
   const backAction = <Action label="Back to workout log" disabled={dateLocked} onPress={() => go("log")} />;
   const saveDisabled = readStatus !== "ready" || saving;
@@ -231,20 +278,24 @@ export default function GuestScreen() {
           <Text accessibilityRole="header" style={styles.heading}>Exercises</Text>
           {readStatus === "ready" ? <Text style={styles.muted}>{completedToday} completed {completedToday === 1 ? "set" : "sets"} for this day</Text> : null}
           {readStatus === "ready" && !exerciseOrder.length ? <Text>No exercises for this day. Add an exercise or apply a routine.</Text> : null}
-          {exerciseOrder.map((id) => {
-            const entry = byId.get(id);
-            const sets = dayRows.filter((row) => row.exerciseId === id);
-            return <View key={id} style={styles.setRow}>
-              <View style={styles.split}>
-                <View style={styles.flex}>
-                  <Text style={styles.heading}>{entry?.name ?? "Previously logged exercise"}</Text>
-                  {sets.length ? sets.map((row) => <Text key={row.id}>{setText(row)}{row.completed === false ? " · not complete" : ""}</Text>) : <Text style={styles.muted}>No sets logged.</Text>}
-                </View>
-                {entry ? <Anatomy entry={entry} compact side={entry.category === "Back" || entry.category === "Triceps" ? "back" : "front"} /> : null}
-              </View>
-              <Action label={`Open ${entry?.name ?? "previously logged exercise"}`} onPress={() => openExercise(id)} />
-            </View>;
-          })}
+          {exerciseOrder.filter((id) => !groupedIds.has(id)).length >= 2 && !activeSelection ?
+            <Action label="Group exercises into a superset" disabled={layoutDisabled} onPress={() => {
+              setNotice(""); setGroupOnDay(date); setGroupSelection([]);
+            }} /> : null}
+          {activeSelection ? <>
+            <Text>Select at least two exercises in the order you want them grouped.</Text>
+            <View style={styles.row}>
+              <Action label="Create superset" primary disabled={layoutDisabled || activeSelection.length < 2} onPress={createSuperset} />
+              <Action label="Cancel grouping" disabled={saving} onPress={() => { setGroupSelection(null); setGroupOnDay(null); setNotice(""); }} />
+            </View>
+          </> : null}
+          {groups.map((group, index) => <View key={group.id} style={styles.superset}>
+            <Text accessibilityRole="header" style={styles.heading}>{`Superset ${index + 1}`}</Text>
+            <Action label={`Ungroup superset ${index + 1}`} disabled={layoutDisabled || Boolean(activeSelection)} onPress={() => ungroup(group.id)} />
+            {group.exerciseIds.map(exerciseRow)}
+          </View>)}
+          {exerciseOrder.filter((id) => !groupedIds.has(id)).map(exerciseRow)}
+          {noticeView}
         </Card>
       </> : null}
 
@@ -287,7 +338,7 @@ export default function GuestScreen() {
       {mode === "routines" ? <Card>
         <Text accessibilityRole="header" style={styles.heading}>Routines</Text>
         {backAction}
-        <Text>Save this date’s exercise list as a routine. Applying one adds exercises to the selected date only, without copying weights or sets.</Text>
+        <Text>Save this date’s exercise list as a routine. Applying one adds exercises to the selected date only. It does not copy supersets, weights, or sets.</Text>
         <TextInput accessibilityLabel="Routine name" placeholder="Routine name" value={routineName} onChangeText={setRoutineName} style={styles.input} maxLength={60} />
         <Action label="Save as routine" disabled={layoutDisabled || !exerciseOrder.length || !routineName.trim()} onPress={createRoutine} />
         {training.routines.length === 0 ? <Text style={styles.muted}>No saved routines yet.</Text> : null}
@@ -404,6 +455,7 @@ const styles = StyleSheet.create({
   muted: { color: colors.muted },
   flex: { flex: 1 },
   setRow: { gap: 8, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.border },
+  superset: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: radius.md, padding: 10, gap: 8 },
   calendar: { flexDirection: "row", flexWrap: "wrap" },
   calendarCell: { width: "14.285%", padding: 1 },
   weekday: { width: "14.285%", textAlign: "center", color: colors.muted, paddingVertical: 8 },

@@ -2,7 +2,12 @@ import type { GuestSet } from "./guest-workout";
 
 export const GUEST_TRAINING_KEY = "pulsepilot.guest-training-layout.v1";
 export type GuestRoutine = { id: string; name: string; exercises: string[] };
-export type GuestTraining = { days: Record<string, string[]>; routines: GuestRoutine[] };
+export type GuestSuperset = { id: string; exerciseIds: string[] };
+export type GuestTraining = {
+  days: Record<string, string[]>;
+  routines: GuestRoutine[];
+  supersets?: Record<string, GuestSuperset[]>;
+};
 export const emptyGuestTraining: GuestTraining = { days: {}, routines: [] };
 
 function dayCheck(date: string) {
@@ -16,6 +21,45 @@ function ids(value: unknown): value is string[] {
     && new Set(value).size === value.length;
 }
 
+function validSupersets(value: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  return Object.entries(value).every(([day, groups]) => {
+    if (!dayCheck(day) || !Array.isArray(groups)) return false;
+    const groupIds = new Set<string>();
+    const membership = new Set<string>();
+    return groups.every((group) => {
+      if (!group || typeof group.id !== "string" || !group.id || groupIds.has(group.id) ||
+        !ids(group.exerciseIds) || group.exerciseIds.length < 2 ||
+        group.exerciseIds.some((id: string) => membership.has(id))) return false;
+      groupIds.add(group.id);
+      group.exerciseIds.forEach((id: string) => membership.add(id));
+      return true;
+    });
+  });
+}
+
+export function addGuestSuperset(config: GuestTraining, day: string, group: GuestSuperset,
+  eligible: readonly string[], today: string): GuestTraining | null {
+  const current = config.supersets?.[day] ?? [];
+  const unavailable = new Set(current.flatMap((entry) => entry.exerciseIds));
+  if (!dayCheck(day) || day > today || !group.id || current.some((entry) => entry.id === group.id) ||
+    !ids(group.exerciseIds) || group.exerciseIds.length < 2 ||
+    group.exerciseIds.some((e) => unavailable.has(e) || !eligible.includes(e))) return null;
+  // Capture the existing day order as exercise placeholders, including older
+  // exercises known only from their logged sets. Ungrouping never removes one.
+  return {
+    ...config,
+    days: { ...config.days, [day]: [...new Set(eligible)] },
+    supersets: { ...config.supersets, [day]: [...current, group] }
+  };
+}
+
+export function removeGuestSuperset(config: GuestTraining, day: string, id: string): GuestTraining | null {
+  const current = config.supersets?.[day] ?? [];
+  if (!current.some((group) => group.id === id)) return null;
+  return { ...config, supersets: { ...config.supersets, [day]: current.filter((group) => group.id !== id) } };
+}
+
 export function readGuestTraining(text: string | null): GuestTraining {
   if (text === null) return emptyGuestTraining;
   const data = JSON.parse(text) as Partial<GuestTraining> | null;
@@ -23,14 +67,16 @@ export function readGuestTraining(text: string | null): GuestTraining {
     !Object.entries(data.days).every(([date, entries]) => dayCheck(date) && ids(entries)) ||
     !Array.isArray(data.routines) || !data.routines.every((r: GuestRoutine | null) => r &&
       typeof r.id === "string" && typeof r.name === "string" && r.name.trim() !== "" && ids(r.exercises)) ||
-    new Set(data.routines.map((r) => r.id)).size !== data.routines.length) {
+    new Set(data.routines.map((r) => r.id)).size !== data.routines.length ||
+    (data.supersets !== undefined && !validSupersets(data.supersets))) {
     throw new Error("Invalid guest training layout");
   }
   return data as GuestTraining;
 }
 
 export function guestExerciseOrder(config: GuestTraining, date: string, rows: GuestSet[]) {
-  return [...new Set([...(config.days[date] ?? []), ...rows.filter((r) => r.date === date).map((r) => r.exerciseId)])];
+  return [...new Set([...(config.days[date] ?? []), ...rows.filter((r) => r.date === date).map((r) => r.exerciseId),
+    ...(config.supersets?.[date] ?? []).flatMap((group) => group.exerciseIds)])];
 }
 
 export function addToGuestDay(config: GuestTraining, date: string, exerciseIds: string[], today: string) {
