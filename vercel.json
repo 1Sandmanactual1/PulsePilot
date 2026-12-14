@@ -6,6 +6,9 @@
   "functions": {
     "api/food-data.js": {
       "includeFiles": "server-data/usda-branded.sqlite"
+    },
+    "api/owner-coach.js": {
+      "maxDuration": 45
     }
   }
 }

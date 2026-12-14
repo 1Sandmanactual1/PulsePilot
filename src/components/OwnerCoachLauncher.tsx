@@ -9,7 +9,8 @@ const accent="#254db7";
 const version="coach-owner-v2";
 const messages: Record<number,string> = {
   401:"Sign in again to continue.",403:"Coach access is off. Open it again to review your privacy choices.",
-  429:"The free coach limit has been reached. Your logs are unchanged.",
+  400:"The coach couldn’t read the question or workout summary. Your logs are unchanged.",
+  429:"The free coach limit has been reached for today. Your logs are unchanged.",
   503:"The coach is unavailable right now. Your logs are unchanged."
 };
 

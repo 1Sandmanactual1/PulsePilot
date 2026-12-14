@@ -1,10 +1,11 @@
 "use strict";
 const {createClient}=require("@supabase/supabase-js");
 const {createOwnerCoach,consentVersion}=require("../src/server/owner-coach.cjs");
+const providerTimeoutMs=22000;
 const model="@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const qaUrl="https://mopdpbaktzdjtfoameya.supabase.co",prodUrl="https://gswpsbycnhufvewinbqg.supabase.co";
 const shape=/^[a-z0-9-]+\.vercel\.app$/;
-function createRoute(env=process.env,wire=fetch,clientFactory=createClient){
+function createRoute(env=process.env,wire=fetch,clientFactory=createClient,report=(stage,status)=>console.warn("[owner-coach]",stage,status??"")){
  const target=env.OWNER_COACH_TARGET;
  const qa=target==="isolated-qa"&&env.VERCEL_ENV==="preview";
  const prod=target==="production"&&env.VERCEL_ENV==="production";
@@ -24,7 +25,8 @@ function createRoute(env=process.env,wire=fetch,clientFactory=createClient){
   const originOk=!!expectedHost&&req.headers?.host===expectedHost&&req.headers?.["sec-fetch-site"]!=="cross-site"&&
    (req.method==="GET"?(suppliedOrigin===origin||req.headers?.["sec-fetch-site"]==="same-origin"):(suppliedOrigin===origin));
   const contentOk=req.method==="GET"||/^application\/json(?:;|$)/i.test(req.headers?.["content-type"]||"");
-  let client,subject;
+  let client,subject,providerFailure=false;
+  const failure=(stage,status)=>{providerFailure=true;report(stage,status);throw Error("provider_unavailable");};
   const getScope=s=>{if(!client||subject!==s.subject||s.token!==token)throw Error("wrong_scope");return client;};
   const run=createOwnerCoach({available,
    async authenticate(input){
@@ -48,22 +50,31 @@ function createRoute(env=process.env,wire=fetch,clientFactory=createClient){
     return {owner:scope.subject,rows:data};
    },
    async reserve(scope){
-    if(!available())return false;
+    if(!available())throw Error("configuration_closed");
     const {data,error}=await getScope(scope).rpc("owner_coach_try_daily_slot");
-    return !error&&data===true;
+    if(error||typeof data!=="boolean")throw Error("budget_unavailable");
+    return data;
    },
    async generate({policy,input}){
     if(!available())throw Error("unavailable");
-    const r=await wire("https://api.cloudflare.com/client/v4/accounts/"+projectAccount+"/ai/run/"+model,{
-     method:"POST",redirect:"error",signal:AbortSignal.timeout(10000),headers:{authorization:"Bearer "+provider,"content-type":"application/json"},
-     body:JSON.stringify({max_tokens:180,stream:false,messages:[{role:"system",content:policy},{role:"user",content:JSON.stringify(input)}]})
-    });
-    if(!r.ok)throw Error("unavailable");
-    const data=await r.json();
-    return data?.success===true?data.result?.response:null;
+    const signal=AbortSignal.timeout(providerTimeoutMs);
+    let r;
+    try{
+     r=await wire("https://api.cloudflare.com/client/v4/accounts/"+projectAccount+"/ai/run/"+model,{
+      method:"POST",redirect:"error",signal,headers:{authorization:"Bearer "+provider,"content-type":"application/json"},
+      body:JSON.stringify({max_tokens:180,stream:false,messages:[{role:"system",content:policy},{role:"user",content:JSON.stringify(input)}]})
+     });
+    }catch{return failure(signal.aborted?"model_timeout":"model_connection");}
+    if(!r.ok)return failure("model_http",r.status);
+    let data;
+    try{data=await r.json();}catch{return failure(signal.aborted?"model_timeout":"model_invalid_json");}
+    const answer=data?.success===true?data.result?.response:null;
+    if(typeof answer!=="string"||!answer.trim()||answer.length>2200)return failure("model_invalid_reply");
+    return answer;
    }
   }, {requireDiary:true});
   const result=await run({method:req.method,token,sameOrigin:originOk,body:contentOk?req.body:null});
+  if(result.status===503&&!providerFailure)report("app_unavailable");
   for(const k of Object.keys(result.headers))res.setHeader(k,result.headers[k]);
   return res.status(result.status).json(result.body);
  };

@@ -88,7 +88,7 @@ export function BrandedFoodLookup({ disabled, onApply }: Props) {
       stop(); setOpen(!open); setProduct(null); setNotice(""); setRows([]);
     })}
     {open ? <>
-      <Text>Search the Oct 29, 2026 USDA FoodData Central catalog by brand, product name, or barcode. If the package label is different, enter it manually.</Text>
+      <Text>Search by brand, product name, or the full barcode. Review the serving size and calories before adding anything to your diary. If the label differs, enter it manually. Source: USDA FoodData Central, October 29, 2026.</Text>
       <TextInput accessibilityLabel="Packaged food or brand" value={query} onChangeText={(value) => {
         stop(); setQuery(value); setRows([]); setProduct(null); setNotice("");
       }} placeholder="Brand, food name, or barcode" placeholderTextColor={colors.muted}

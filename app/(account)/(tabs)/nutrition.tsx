@@ -452,6 +452,7 @@ export default function NutritionScreen() {
         <MacroBar label="Fat" current={nutrition.fatGrams} target={nutritionTargets.fatGrams} suffix=" g" />
       </Card>
 
+      {Platform.OS !== "web" ? (
       <Card>
         <Text style={styles.cardTitle}>Barcode quick add</Text>
         <Text style={styles.body}>
@@ -470,6 +471,7 @@ export default function NutritionScreen() {
         </Pressable>
         {barcodeMessage ? <Text style={styles.helper}>{barcodeMessage}</Text> : null}
       </Card>
+      ) : null}
 
       <Card>
         <Text style={styles.cardTitle}>Log food in PulsePilot</Text>
