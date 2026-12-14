@@ -15,6 +15,7 @@ export default function GuestSettings(){
   <GuestTcx mode="import"/>
   <View style={{gap:8}}>
    <Pressable accessibilityRole="button" style={{padding:12}} onPress={()=>router.push({pathname:"/guest",params:{start:"import"}})}><GuestText>Import a FitNotes strength CSV</GuestText></Pressable>
+   <Pressable accessibilityRole="button" style={{padding:12}} onPress={()=>router.push({pathname:"/guest",params:{start:"map"}})}><GuestText>Map another strength CSV</GuestText></Pressable>
    <Pressable accessibilityRole="button" style={{padding:12}} onPress={()=>router.replace("/guest")}><GuestText>View imported history in Training</GuestText></Pressable>
   </View>
  </GuestCard>

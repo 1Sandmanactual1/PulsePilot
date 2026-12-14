@@ -1,3 +1,4 @@
+import {GuestStrengthCsvMap} from "@/components/GuestStrengthCsvMap";
 import {GuestTcx} from "@/components/GuestTcx";
 import {parseFitNotes,type Batch} from "@/lib/fitnotes-guest-core.mjs";
 import {planFitNotes} from "@/lib/fitnotes-guest";
@@ -64,7 +65,8 @@ function GuestScreen() {
   const [chosenDay, setChosenDay] = useState<string | null>(() => guestDayParameter(day));
   const [draftDay, setDraftDay] = useState<string | null>(null);
   const [month, setMonth] = useState(today.slice(0, 7));
-  const [importOpen, setImportOpen]=useState(()=>start==="import");
+  const [mapOpen,setMapOpen]=useState(()=>start==="map");
+  const [importOpen, setImportOpen]=useState(()=>start==="import"||start==="map");
   const [importBatch,setImportBatch]=useState<Batch|null>(null);
   const [importReview,setImportReview]=useState(false);
   const [skipRows,setSkipRows]=useState<number[]>([]);
@@ -371,12 +373,19 @@ function GuestScreen() {
             pickVersion.current++;setImportBusy(false);setImportBatch(null);setNotice("");setImportOpen(!importOpen);
           }} />
           {importOpen ? <>
-            <Text>Choose a FitNotes strength-training CSV. Nothing is uploaded. Imported sets and notes stay in guest Training on this browser, not in your signed-in account.</Text>
-            {createElement("input",{type:"file",accept:".csv,text/csv","aria-label":"FitNotes CSV file",disabled:saveDisabled||dateLocked,
+            <Text>Choose a strength-training CSV. Nothing is uploaded. Imported sets and notes stay in guest Training on this browser, not in your signed-in account.</Text>
+            <Action label={mapOpen?"Use FitNotes CSV":"Map other CSV columns"} disabled={saveDisabled||dateLocked||importBusy} onPress={()=>{
+              setImportBatch(null);setSkipRows([]);setImportReview(false);setImportPage(0);setNotice("");setMapOpen(!mapOpen);
+            }}/>
+            {mapOpen?<GuestStrengthCsvMap disabled={saveDisabled||dateLocked} today={today}
+              onReset={()=>{setImportBatch(null);setSkipRows([]);setImportReview(false);setImportPage(0);setNotice("");}}
+              onPreview={setImportBatch}/>:
+            createElement("input",{type:"file",accept:".csv,text/csv","aria-label":"FitNotes CSV file",disabled:saveDisabled||dateLocked,
               onChange:(e:{currentTarget:HTMLInputElement})=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void readImport(file);}})}
             {importBusy ? <Text>Reading CSV on this device…</Text> : null}
             {importPlan ? <>
               <Text>{importPlan.candidates.length} sets across {new Set(importPlan.candidates.map(r=>r.date)).size} dates.</Text>
+              {mapOpen?importPlan.candidates.slice(0,5).map(r=><Text key={r.id}>{r.date}: {r.exerciseName} · {setText(r)}</Text>):null}
               {importPlan.duplicate ? <Text>This export was already imported. No records changed.</Text> : <>
                 {importPlan.overlaps.length ? <>
                   <Text>{importPlan.overlaps.length} existing matches. Select individual CSV rows to skip, or keep intentional repeats.</Text>

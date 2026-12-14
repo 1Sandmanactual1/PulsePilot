@@ -5,7 +5,7 @@ async function sha(value) {
  return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
 }
 const textKey=s=>s.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
-function csv(text) {
+export function readCsvGrid(text) {
  if(typeof text!=='string'||text.length>5_000_000) throw Error('Invalid or oversized CSV');
  const lines=[];let row=[], field='', quoted=false,closed=false;
  const push=()=>{row.push(field);field='';closed=false};
@@ -26,7 +26,7 @@ const number=s=>/^\d+(?:\.\d+)?$/.test(s)&&Number(s)<=100000?Number(s):NaN;
 const isDay=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 function unit(s){s=textKey(s);return /^(kg|kgs|kilograms?)$/.test(s)?'kg':/^(lb|lbs|pounds?)$/.test(s)?'lb':null}
 export async function parseFitNotes(text) {
- const [header,...body]=csv(text);
+ const [header,...body]=readCsvGrid(text);
  if(!header||!body.length||body.length>50000)throw Error('No usable FitNotes CSV rows or too many rows');
  const names=header.map(textKey);
  if(new Set(names).size!==names.length)throw Error('Duplicate header');
@@ -44,8 +44,10 @@ export async function parseFitNotes(text) {
   if(!Number.isFinite(weight))fail();
   return {date,exercise,category,weight,unit:weightUnit,reps,notes};
  });
- const fingerprint=await sha(JSON.stringify(rows));
- return {rows,fingerprint};
+ return fingerprintWorkoutRows(rows);
+}
+export async function fingerprintWorkoutRows(rows) {
+ return {rows,fingerprint:await sha(JSON.stringify(rows))};
 }
 const identity=x=>JSON.stringify([x.date,textKey(x.exercise),x.weight,x.unit,x.reps]);
 export function previewImport(batch,current) {
