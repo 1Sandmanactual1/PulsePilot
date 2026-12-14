@@ -1,3 +1,4 @@
+import {AccountFitNotes} from "@/components/AccountFitNotes";
 import React, { useEffect, useRef, useState } from "react";
 import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
@@ -39,7 +40,7 @@ const providerContent = {
 } as const;
 
 export default function SettingsScreen() {
-  const { preferences, updatePreferences, markIntegrationConnected, recordFitNotesImport, profile, updateProfile, fitNotesImports } = useAppState();
+  const { preferences, updatePreferences, markIntegrationConnected, profile, updateProfile } = useAppState();
   const { signOut } = useAuth();
   const [hydrationTime, setHydrationTime] = useState(preferences.hydration.reminderTime);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -48,7 +49,6 @@ export default function SettingsScreen() {
   const [age, setAge] = useState(String(profile.age));
   const [weight, setWeight] = useState(String(profile.currentWeightLb));
   const [providerModal, setProviderModal] = useState<null | "garmin" | "myfitnesspal">(null);
-  const fitNotesInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setFullName(profile.fullName);
@@ -103,30 +103,6 @@ export default function SettingsScreen() {
     setStatusTone("success");
     setStatusMessage("PulsePilot nutrition is already active. Use the Nutrition tab for food logging, targets, saved foods, saved meals, and weight tracking.");
     await markIntegrationConnected("myfitnesspal", "PulsePilot nutrition is active now. No MyFitnessPal sign-in is required.");
-  }
-
-  function openFitNotesPicker() {
-    fitNotesInputRef.current?.click();
-  }
-
-  async function handleFitNotesFile(file: File | null) {
-    if (!file) {
-      return;
-    }
-
-    try {
-      const text = await file.text();
-      const rowCount = text.split(/\r?\n/).filter((line) => line.trim().length > 0).length - 1;
-      await recordFitNotesImport(file.name, text);
-      setStatusTone("success");
-      setStatusMessage(`Updates saved successfully. Imported FitNotes file "${file.name}" with ${Math.max(rowCount, 0)} data rows.`);
-      if (fitNotesInputRef.current) {
-        fitNotesInputRef.current.value = "";
-      }
-    } catch {
-      setStatusTone("error");
-      setStatusMessage("Updates were not saved successfully. FitNotes import failed.");
-    }
   }
 
   async function handleSaveProfile() {
@@ -263,23 +239,7 @@ export default function SettingsScreen() {
                 <Text style={styles.integrationActionText}>View nutrition hub plan</Text>
               </Pressable>
             ) : null}
-            {integration.key === "fitnotes" ? (
-              <>
-                <Pressable onPress={openFitNotesPicker} style={styles.integrationAction}>
-                  <Text style={styles.integrationActionText}>Import FitNotes CSV</Text>
-                </Pressable>
-                {Platform.OS === "web"
-                  ? React.createElement("input", {
-                      accept: ".csv,text/csv",
-                      onChange: (event: { target: { files?: FileList | null } }) =>
-                        handleFitNotesFile(event.target.files?.[0] ?? null),
-                      ref: fitNotesInputRef,
-                      style: { display: "none" },
-                      type: "file"
-                    })
-                  : null}
-              </>
-            ) : null}
+            {integration.key === "fitnotes" ? <AccountFitNotes mode="import"/> : null}
           </View>
         ))}
       </Card>
@@ -317,24 +277,6 @@ export default function SettingsScreen() {
             <Text style={styles.integrationDetail}>{rule.providerBehavior}</Text>
           </View>
         ))}
-      </Card>
-
-      <Card>
-        <Text style={styles.cardTitle}>Recent FitNotes imports</Text>
-        <Text style={styles.helper}>PulsePilot keeps the last imported files so you can confirm they were stored on your account.</Text>
-        {fitNotesImports.length === 0 ? (
-          <Text style={styles.helper}>No FitNotes imports saved yet.</Text>
-        ) : (
-          fitNotesImports.map((item) => (
-            <View key={item.id} style={styles.importRow}>
-              <View style={styles.importCopy}>
-                <Text style={styles.integrationTitle}>{item.sourceFileName}</Text>
-                <Text style={styles.helper}>{new Date(item.importedAt).toLocaleString()}</Text>
-              </View>
-              <Text style={styles.integrationDetail}>{item.rowCount} rows</Text>
-            </View>
-          ))
-        )}
       </Card>
 
       <Card>

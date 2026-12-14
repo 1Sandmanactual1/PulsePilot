@@ -1,3 +1,4 @@
+import {AccountFitNotes} from "@/components/AccountFitNotes";
 import { useMemo, useState } from "react";
 import { Alert, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View } from "react-native";
 
@@ -689,6 +690,7 @@ export default function TrainingScreen() {
             </Card>
           </>
         )}
+      <Card><AccountFitNotes mode="history"/></Card>
       </ScreenContainer>
     );
   }

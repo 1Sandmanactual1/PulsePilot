@@ -29,12 +29,10 @@ import {
   loadNutrition,
   loadPreferences,
   loadWeeklyCheckIns,
-  saveFitNotesImport,
   savePreferences as persistPreferences,
   saveUserProfile,
   saveWeeklyCheckIn
 } from "@/lib/database";
-import { summarizeFitNotesCsv } from "@/lib/fitnotes";
 import { getJson, setJson } from "@/lib/storage";
 import { useAuth } from "@/providers/AuthProvider";
 import {
@@ -90,7 +88,6 @@ type AppStateContextValue = {
   updatePreferences: (next: AppPreferences) => Promise<void>;
   submitWeeklyCheckIn: (feeling: WeeklyStrengthFeeling, phase: "start" | "end", notes?: string) => Promise<void>;
   markIntegrationConnected: (key: keyof AppPreferences["integrations"], detail: string) => Promise<void>;
-  recordFitNotesImport: (fileName: string, text: string) => Promise<void>;
   addWorkoutExercise: (dayId: string, exerciseName: string, category?: string) => Promise<void>;
   addWorkoutExercises: (dayId: string, exercises: Array<{ exerciseName: string; category?: string }>) => Promise<void>;
   updateWorkoutExercise: (dayId: string, exerciseId: string, next: Partial<WorkoutDay["exercises"][number]>) => Promise<void>;
@@ -120,7 +117,6 @@ const PREFERENCES_KEY = "pulsepilot.preferences";
 const CHECK_INS_KEY = "pulsepilot.check-ins";
 const PROFILE_KEY = "pulsepilot.profile";
 const GOAL_SETTINGS_KEY = "pulsepilot.goal-settings";
-const FITNOTES_SUMMARY_KEY = "pulsepilot.fitnotes-summary";
 const WEEKLY_PLAN_KEY = "pulsepilot.weekly-plan";
 const FOOD_LOG_KEY = "pulsepilot.food-log";
 const NUTRITION_TARGETS_KEY = "pulsepilot.nutrition-targets";
@@ -209,7 +205,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const [preferences, setPreferences] = useState<AppPreferences>(defaultPreferences);
   const [checkIns, setCheckIns] = useState<WeeklyCheckIn[]>(mockCheckIns);
   const [fitNotesImports, setFitNotesImports] = useState<FitNotesImportRecord[]>([]);
-  const [fitNotesSummary, setFitNotesSummary] = useState<FitNotesImportSummary | null>(null);
+  // Old browser-wide summaries have no verified owner. Preserve storage but do not render it for any account.
+  const fitNotesSummary: FitNotesImportSummary | null = null;
   const [currentFeeling, setCurrentFeeling] = useState<WeeklyStrengthFeeling | undefined>(mockCheckIns.at(-1)?.feeling);
   const [loading, setLoading] = useState(true);
 
@@ -219,7 +216,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       const storedGoalSettings = await getJson(GOAL_SETTINGS_KEY, defaultGoalSettings);
       const storedPrefs = await getJson(PREFERENCES_KEY, defaultPreferences);
       const storedCheckIns = await getJson(CHECK_INS_KEY, mockCheckIns);
-      const storedFitNotesSummary = await getJson<FitNotesImportSummary | null>(FITNOTES_SUMMARY_KEY, null);
       const storedWeeklyPlan = await getJson(WEEKLY_PLAN_KEY, mockWeeklyPlan);
       const storedFoodLog = await getJson(FOOD_LOG_KEY, mockFoodLog);
       const storedNutritionTargets = await getJson(NUTRITION_TARGETS_KEY, defaultNutritionTargets);
@@ -250,7 +246,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       let nextPreferences = storedPrefs;
       let nextCheckIns = storedCheckIns;
       let nextFitNotesImports: FitNotesImportRecord[] = [];
-      let nextFitNotesSummary = storedFitNotesSummary;
 
       if (isLegacyDemoFoodLog(storedFoodLog)) {
         nextFoodLog = [];
@@ -354,7 +349,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       setPreferences(nextPreferences);
       setCheckIns(nextCheckIns);
       setFitNotesImports(nextFitNotesImports);
-      setFitNotesSummary(nextFitNotesSummary);
       setCurrentFeeling(nextCheckIns.at(-1)?.feeling);
       setLoading(false);
     }
@@ -467,28 +461,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       }
     };
     await updatePreferences(next);
-  }
-
-  async function recordFitNotesImport(fileName: string, text: string) {
-    const summary = summarizeFitNotesCsv(fileName, text);
-    const next = {
-      ...preferences,
-      integrations: {
-        ...preferences.integrations,
-        fitnotes: {
-          ...preferences.integrations.fitnotes,
-          status: "connected" as const,
-          detail: `Imported ${summary.totalRows} rows across ${summary.totalSessions} workout sessions from ${fileName}.`
-        }
-      }
-    };
-    await updatePreferences(next);
-    setFitNotesSummary(summary);
-    await setJson(FITNOTES_SUMMARY_KEY, summary);
-    if (session?.user) {
-      await saveFitNotesImport(session.user.id, fileName, summary.totalRows);
-      setFitNotesImports(await loadFitNotesImports(session.user.id));
-    }
   }
 
   async function persistWeeklyPlan(next: WorkoutDay[]) {
@@ -866,7 +838,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         updatePreferences,
         submitWeeklyCheckIn,
         markIntegrationConnected,
-        recordFitNotesImport,
         addWorkoutExercise,
         addWorkoutExercises,
       updateWorkoutExercise,
