@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { AppState, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { AppState, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useLocalSearchParams } from "expo-router";
 
+import { BrandedFoodLookup } from "@/components/BrandedFoodLookup";
 import { GuestFrame, GuestCard as Card, GuestText as Text } from "@/components/GuestFrame";
 import {
   EMPTY_FOOD_FIELDS, foodForDay, GUEST_FOOD_KEY, nutrientFields, parseFoodFields, parseTargetFields, readGuestFood,
@@ -211,6 +212,10 @@ function GuestFoodLog() {
       {!editingTargets && showFoodForm ? <Card>
         <Text accessibilityRole="header" style={styles.heading}>{editId ? "Edit food entry" : "Log a food"}</Text>
         <Text style={styles.muted}>Enter the totals for the portion eaten, not per serving unless you ate one serving. Enter 0 only if the listed amount is zero.</Text>
+        {!editId && Platform.OS === "web" ? <BrandedFoodLookup disabled={saving} onApply={(label, amounts) => {
+          changeFood(label, amounts);
+          setNotice("Label amounts filled in. Review your portion, then save the food entry.");
+        }} /> : null}
         <Text style={styles.label}>Food name</Text>
         <TextInput accessibilityLabel="Food name" value={name} onChangeText={(value) => changeFood(value, fields)}
           editable={!saving} maxLength={120} placeholderTextColor={colors.muted} placeholder="Name on label or your own description" style={styles.input} />
