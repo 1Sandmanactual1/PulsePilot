@@ -3,19 +3,20 @@ const {createClient}=require("@supabase/supabase-js");
 const {createOwnerCoach,consentVersion}=require("../src/server/owner-coach.cjs");
 const model="@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const qaUrl="https://mopdpbaktzdjtfoameya.supabase.co",prodUrl="https://gswpsbycnhufvewinbqg.supabase.co";
+const fixtures=new Set(["24178cd8-0aad-43bb-b75e-edfec9c9a5a9","72e783c9-6906-451c-bf33-b7088715be2d"]);
 const shape=/^[a-z0-9-]+\.vercel\.app$/;
 function createRoute(env=process.env,wire=fetch,clientFactory=createClient){
  const target=env.OWNER_COACH_TARGET;
  const qa=target==="isolated-qa"&&env.VERCEL_ENV==="preview";
+ const summaryOnly=qa&&env.OWNER_COACH_QA_SUMMARY_ONLY==="true";
  const prod=target==="production"&&env.VERCEL_ENV==="production";
  const origin=qa&&shape.test(env.VERCEL_URL||"")?"https://"+env.VERCEL_URL:prod?"https://pulse-pilot-woad.vercel.app":"";
  const supa=qa?qaUrl:prod?prodUrl:"";
  const projectAccount=env.OWNER_COACH_CF_ACCOUNT||"",key=env.OWNER_COACH_SUPABASE_PUBLIC_KEY||"",provider=env.OWNER_COACH_CF_TOKEN||"";
  const allow=typeof env.OWNER_COACH_ALLOWANCE_UNTIL==="string"?Date.parse(env.OWNER_COACH_ALLOWANCE_UNTIL):NaN;
  function available(){
-  return !!origin&&env.OWNER_COACH_ENABLED==="true"&&env.OWNER_COACH_APPROVAL==="verified-workers-free-only"&&
-   env.OWNER_COACH_DATA_URL===supa&&/^sb_publishable_[\w-]+$/.test(key)&&
-   /^[a-f0-9]{32}$/.test(projectAccount)&&/^[\w-]{30,150}$/.test(provider)&&Number.isFinite(allow)&&allow>Date.now();
+  return !!origin&&env.OWNER_COACH_ENABLED==="true"&&env.OWNER_COACH_DATA_URL===supa&&/^sb_publishable_[\w-]+$/.test(key)&&
+   (summaryOnly?(!provider&&!projectAccount):(env.OWNER_COACH_APPROVAL==="verified-workers-free-only"&&/^[a-f0-9]{32}$/.test(projectAccount)&&/^[\w-]{30,150}$/.test(provider)&&Number.isFinite(allow)&&allow>Date.now()));
  }
  return async function route(req,res){
   const token=/^Bearer ([a-zA-Z0-9._-]{10,8192})$/.exec(req.headers?.authorization||"")?.[1]||"";
@@ -30,7 +31,7 @@ function createRoute(env=process.env,wire=fetch,clientFactory=createClient){
    async authenticate(input){
     if(input!==token||!available())return null;
     if(!client)client=clientFactory(supa,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},global:{headers:{Authorization:"Bearer "+token}}});
-    const {data,error}=await client.auth.getUser(token);if(error||!data?.user?.id||(subject&&subject!==data.user.id))return null;
+    const {data,error}=await client.auth.getUser(token);if(error||!data?.user?.id||(summaryOnly&&!fixtures.has(data.user.id))||(subject&&subject!==data.user.id))return null;
     subject=data.user.id;return {subject};
    },
    async getConsent(scope){
@@ -54,6 +55,13 @@ function createRoute(env=process.env,wire=fetch,clientFactory=createClient){
    },
    async generate({policy,input}){
     if(!available())throw Error("unavailable");
+    if(summaryOnly){
+      const metric=input.topic==="training"?"reported_reps":"energy_kcal";
+      const count=input.topic==="training"?"completed_sets":"food_entries";
+      const present=input.summaries.map(d=>d[metric]).filter(n=>n!==null);
+      const total=present.length?present.reduce((a,b)=>a+b,0):"not reported";
+      return "Private QA summary only (no AI). " + input.summaries.reduce((a,b)=>a+b[count],0) + " logged items, " + metric + ": " + total + ".";
+    }
     const r=await wire("https://api.cloudflare.com/client/v4/accounts/"+projectAccount+"/ai/run/"+model,{
      method:"POST",redirect:"error",signal:AbortSignal.timeout(10000),headers:{authorization:"Bearer "+provider,"content-type":"application/json"},
      body:JSON.stringify({max_tokens:180,stream:false,messages:[{role:"system",content:policy},{role:"user",content:JSON.stringify(input)}]})

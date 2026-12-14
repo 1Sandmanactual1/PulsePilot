@@ -4,6 +4,7 @@ import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, 
 import { useAuth } from "@/providers/AuthProvider";
 
 type ViewState = "checking" | "consent" | "ready" | "unavailable";
+const summariesOnly=process.env.EXPO_PUBLIC_OWNER_COACH_QA_SUMMARY==="true";
 const accent="#254db7";
 const version="coach-owner-v1";
 const messages: Record<number,string> = {
@@ -66,7 +67,7 @@ function AccountCoach({token}:{token:string}){
   {phase==="checking"?<ActivityIndicator accessibilityLabel="Checking coach access"/>:null}
   {phase==="unavailable"?<Text>The coach isn’t available for this account. No logs were sent.</Text>:null}
   {phase==="consent"?<>
-   <Text>When you ask a question, Cloudflare’s AI processes it and relevant summaries from your account’s last 14 recorded days. It doesn’t receive guest logs, Garmin data, names, or raw diary notes.</Text>
+   <Text>{summariesOnly?"Private QA: fictional account summaries only. No AI model is called.":"When you ask a question, Cloudflare’s AI processes it and relevant summaries from your account over the last 14 calendar days. It doesn’t receive guest logs, Garmin data, names, or raw diary notes."}</Text>
    <Text>It offers general fitness and nutrition guidance, not medical advice. Turn it off here any time. Turning it off stops future requests.</Text>
    <Pressable accessibilityRole="button" disabled={busy} accessibilityState={{busy,disabled:busy}} onPress={()=>void request("PUT",{allow:true,version})} style={styles.primary}><Text style={styles.white}>Enable AI coach</Text></Pressable>
   </>:null}
