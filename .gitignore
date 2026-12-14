@@ -7,3 +7,5 @@ npm-debug.log*
 coverage/
 
 /server-data/*.sqlite*
+
+/public/fitnotes-native-v22/vendor/

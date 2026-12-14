@@ -12,7 +12,9 @@
     "export:web": "expo export --platform web",
     "build:android:preview": "eas build --platform android --profile preview",
     "build:android:production": "eas build --platform android --profile production",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "preexport:web": "node scripts/stage-native-fitnotes-wasm.mjs",
+    "postexport:web": "node scripts/stage-native-fitnotes-wasm.mjs --exported"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

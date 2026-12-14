@@ -1,0 +1,5 @@
+Official upstream: https://www.sqlite.org/wasm/
+Package: @sqlite.org/sqlite-wasm@3.55.0-build1
+Tarball: https://registry.npmjs.org/@sqlite.org/sqlite-wasm/-/sqlite-wasm-3.55.0-build1.tgz
+Upstream tarball SHA512 (base64): 2ajHNbyUy2uYQRSRJzHOV/AofeV2Cf0EuXg/3oCvlvJa7QXurx2BEn5YiDsCpnUcilXbtc178Tf5um1ZpYZ5BA==
+Unmodified vendor assets extracted directly from the verified tarball.

@@ -3,7 +3,9 @@ import {planFitNotes} from "@/lib/fitnotes-guest";
 import { createElement, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform, Pressable, StyleSheet, TextInput, View, type DimensionValue } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams,useRouter } from "expo-router";
+import { NativeFitNotes } from "@/components/NativeFitNotes";
+import { guestNativeStore } from "@/lib/fitnotes-native-browser";
 
 import { GuestFrame, GuestCard as Card, GuestText as Text } from "@/components/GuestFrame";
 import { MuscleMap } from "@/components/MuscleMap";
@@ -43,6 +45,7 @@ export default function GuestScreenRoute() {
 function GuestScreen() {
   const { colors } = useGuestAppearance();
   const styles = makeStyles(colors);
+  const router=useRouter();
   const { start, day } = useLocalSearchParams<{ start?: string; day?: string }>();
   const [mode, setMode] = useState<Mode>(() => start === "exercise" ? "library" : "log");
   const [exerciseTab, setExerciseTab] = useState<ExerciseTab>("Track");
@@ -60,7 +63,7 @@ function GuestScreen() {
   const [chosenDay, setChosenDay] = useState<string | null>(() => guestDayParameter(day));
   const [draftDay, setDraftDay] = useState<string | null>(null);
   const [month, setMonth] = useState(today.slice(0, 7));
-  const [importOpen, setImportOpen]=useState(false);
+  const [importOpen, setImportOpen]=useState(()=>start==="import");
   const [importBatch,setImportBatch]=useState<Batch|null>(null);
   const [importReview,setImportReview]=useState(false);
   const [skipRows,setSkipRows]=useState<number[]>([]);
@@ -355,11 +358,13 @@ function GuestScreen() {
       {layoutUnavailable ? <Text accessibilityRole="alert">Exercise order and routines could not be loaded. Existing set history is still shown if available; routine and exercise-list changes are off.</Text> : null}
 
       {mode === "log" ? <>
+        <Card><Action label="Settings" disabled={dateLocked} onPress={()=>router.push("/guest-settings")}/></Card>
         <View style={styles.row}>
           <Action label="Add Exercise" icon="add" compact primary disabled={layoutDisabled} onPress={() => go("library")} />
           <Action label="Calendar" icon="calendar-outline" compact onPress={() => go("calendar")} />
           <Action label="Routines" icon="layers-outline" compact onPress={() => go("routines")} />
         </View>
+        {Platform.OS==="web" ? <Card><NativeFitNotes accountId="guest" mode="history" store={guestNativeStore}/></Card> : null}
         {Platform.OS==="web" ? <Card>
           <Action label={importOpen?"Close FitNotes import":"Import FitNotes CSV"} disabled={saveDisabled||dateLocked} onPress={()=>{
             pickVersion.current++;setImportBusy(false);setImportBatch(null);setNotice("");setImportOpen(!importOpen);
