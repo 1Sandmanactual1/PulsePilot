@@ -1,0 +1,8 @@
+# Import a recorded FIT activity
+In Garmin Connect on the web, open a timed activity and use **Export File** (usually FIT). [Garmin export instructions](https://support.garmin.com/en-GB/?faq=W1TvTPW8JZ6LfJSfK512Q8&identifier=1555457&tab=topics).
+
+In PulsePilot without signing in, open **Training → Settings → Import workout history** and use its single file picker. Choose your completed .fit activity (up to 4 MB), review sessions and save explicitly. Training shows FIT sessions separately from TCX, native backups, CSVs and manual entries. Power, heart rate, GPS tracks, notes, original bytes and other native fields are not retained or uploaded.
+
+PulsePilot verifies the checksum and structure of one standalone file, requires Activity file type with ending Activity and Session summaries, and uses recorded timer time and reported distance. An absent distance is not estimated. PulsePilot uses the file’s explicit Activity offset when valid; otherwise it labels dates UTC without guessing from GPS. An elapsed workout or route without a completion summary, planned workout, concatenated file, and corrupt/truncated file are out of scope. Cross-format matching and cloud sync are not provided.
+
+Official sources: [FIT protocol](https://developer.garmin.com/fit/articles/fit-protocol/fit_protocol.html), [Garmin activity handling and timezone offsets](https://developer.garmin.com/fit/articles/cookbook/decoding_activity_files.html). Decoder: independent MIT strict raw reader from [fit-file-parser 6.2.12](https://www.npmjs.com/package/fit-file-parser/v/6.2.12), with bundled source and license. The Garmin SDK is not redistributed or run.

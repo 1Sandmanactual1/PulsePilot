@@ -13,8 +13,8 @@
     "build:android:preview": "eas build --platform android --profile preview",
     "build:android:production": "eas build --platform android --profile production",
     "typecheck": "tsc --noEmit",
-    "preexport:web": "node scripts/stage-native-fitnotes-wasm.mjs",
-    "postexport:web": "node scripts/stage-native-fitnotes-wasm.mjs --exported"
+    "preexport:web": "node scripts/stage-native-fitnotes-wasm.mjs && node scripts/verify-fit-reader.mjs",
+    "postexport:web": "node scripts/stage-native-fitnotes-wasm.mjs --exported && node scripts/verify-fit-reader.mjs --exported"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

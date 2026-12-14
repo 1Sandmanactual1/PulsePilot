@@ -1,0 +1,7 @@
+MIT-licensed independently maintained fit-file-parser 6.2.12 strict raw reader only.
+https://github.com/jimmykane/fit-parser
+https://registry.npmjs.org/fit-file-parser/-/fit-file-parser-6.2.12.tgz
+SHA512 (base64): ABR6JfmgN7eecjVHt36k+hdXiWznP0dtHyePJ9F41StNGl7/mCfDz/KTWRS4jnF/dVGAZelQpDJJ5Ly65F3DnQ==
+raw-message-reader.js SHA256 6301a2fd5e3db3daab3d2b7495e5bfb0a399c58efcd7c1e62bc87559a38cde1f
+LICENSE SHA256 c079f661ea26a7e2866c5a5f3f92a9eae8addbe07c9137afcb7f917b4bd6d49e
+This is not the Garmin SDK. No Garmin SDK or FIT profile code is bundled.
