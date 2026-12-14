@@ -1,3 +1,4 @@
+import {GuestApple} from "@/components/GuestApple";
 import {GuestFit} from "@/components/GuestFit";
 import {createElement,useState} from "react";
 import {GuestTcx} from "@/components/GuestTcx";
@@ -11,7 +12,7 @@ import {passGuestCsv} from "@/lib/guest-csv-selection";
 
 export default function GuestSettings(){
  const router=useRouter();
- const [selected,setSelected]=useState<{file:File;kind:"tcx"|"fitnotes"|"fit";revision:number}|null>(null);
+ const [selected,setSelected]=useState<{file:File;kind:"tcx"|"fitnotes"|"fit"|"apple";revision:number}|null>(null);
  const [error,setError]=useState("");
  function select(file:File){
   setError("");
@@ -21,7 +22,7 @@ export default function GuestSettings(){
    router.push({pathname:"/guest",params:{start:"workout-file",ticket:passGuestCsv(file)}});
    return;
   }
-  const kind=/\.tcx$/i.test(file.name)?"tcx":/\.fitnotes$/i.test(file.name)?"fitnotes":/\.fit$/i.test(file.name)?"fit":null;
+  const kind=/\.tcx$/i.test(file.name)?"tcx":/\.fitnotes$/i.test(file.name)?"fitnotes":/\.fit$/i.test(file.name)?"fit":/\.xml$/i.test(file.name)?"apple":null;
   if(!kind){setSelected(null);setError("That file format isn’t supported yet. Try exporting a strength CSV or a completed TCX activity from your workout app.");return;}
   setSelected(prev=>({file,kind,revision:(prev?.revision??0)+1}));
  }
@@ -29,12 +30,13 @@ export default function GuestSettings(){
  <GuestCard>
   <GuestText accessibilityRole="header">Import workout history</GuestText>
   <GuestText>Export your completed workouts from your other app, then choose the file here. You’ll review what PulsePilot found before adding it to your log.</GuestText>
-  <GuestText>Supported files: strength workouts (.csv), completed activities (.tcx or .fit), and FitNotes backups (.fitnotes). Your file stays in this browser.</GuestText>
-  {Platform.OS==="web"?createElement("input",{type:"file",accept:".csv,.tcx,.fitnotes,.fit",style:{maxWidth:"100%"},"aria-label":"Choose workout history file",onChange:(e:{currentTarget:HTMLInputElement})=>{const f=e.currentTarget.files?.[0];e.currentTarget.value="";if(f)select(f);}}):<GuestText>Open PulsePilot in a web browser to import workout history.</GuestText>}
+  <GuestText>Supported files: strength workouts (.csv), completed activities (.tcx or .fit), FitNotes backups (.fitnotes), and Apple Health export.xml. Extract the XML from the Apple ZIP first. Your file stays in this browser.</GuestText>
+  {Platform.OS==="web"?createElement("input",{type:"file",accept:".csv,.tcx,.fitnotes,.fit,.xml",style:{maxWidth:"100%"},"aria-label":"Choose workout history file",onChange:(e:{currentTarget:HTMLInputElement})=>{const f=e.currentTarget.files?.[0];e.currentTarget.value="";if(f)select(f);}}):<GuestText>Open PulsePilot in a web browser to import workout history.</GuestText>}
   {error?<GuestText accessibilityLiveRegion="polite">{error}</GuestText>:null}
   {selected?.kind==="fitnotes"?<NativeFitNotes key={selected.revision} accountId="guest" mode="import" store={guestNativeStore} sourceFile={selected.file}/>:null}
   {selected?.kind==="tcx"?<GuestTcx key={selected.revision} mode="import" sourceFile={selected.file}/>:null}
   {selected?.kind==="fit"?<GuestFit key={selected.revision} mode="import" sourceFile={selected.file}/>:null}
+  {selected?.kind==="apple"?<GuestApple key={selected.revision} mode="import" sourceFile={selected.file}/>:null}
   <View style={{gap:8}}>
    <Pressable accessibilityRole="button" style={{padding:12}} onPress={()=>router.replace("/guest")}><GuestText>View imported history in Training</GuestText></Pressable>
   </View>

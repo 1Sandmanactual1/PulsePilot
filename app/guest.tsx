@@ -1,3 +1,4 @@
+import {GuestApple} from "@/components/GuestApple";
 import {GuestFit} from "@/components/GuestFit";
 import {takeGuestCsv} from "@/lib/guest-csv-selection";
 import {GuestStrengthCsvMap} from "@/components/GuestStrengthCsvMap";
@@ -376,7 +377,7 @@ function GuestScreen() {
           <Action label="Calendar" icon="calendar-outline" compact onPress={() => go("calendar")} />
           <Action label="Routines" icon="layers-outline" compact onPress={() => go("routines")} />
         </View>
-        {Platform.OS==="web" ? <Card><NativeFitNotes accountId="guest" mode="history" store={guestNativeStore}/><GuestTcx mode="history"/><GuestFit mode="history"/></Card> : null}
+        {Platform.OS==="web" ? <Card><NativeFitNotes accountId="guest" mode="history" store={guestNativeStore}/><GuestTcx mode="history"/><GuestFit mode="history"/><GuestApple mode="history"/></Card> : null}
         {Platform.OS==="web" ? <Card>
           <Action label={importOpen?"Close CSV import":"Import a strength CSV"} disabled={saveDisabled||dateLocked} onPress={()=>{
             pickVersion.current++;setImportBusy(false);setImportBatch(null);setNotice("");setSelectedCsv(undefined);setImportOpen(!importOpen);
