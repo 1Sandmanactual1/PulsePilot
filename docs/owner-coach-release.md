@@ -1,0 +1,6 @@
+# User-facing coach release gate
+The floating button is for signed-in users. It is not live until the explicit feature flag and real server connection are enabled on the intended app. No fallback to synthetic output. Guest logging is untouched, and device-only records are not attached to accounts automatically.
+
+Account consent is a separate versioned opt-in; request dispatch rechecks both the current account and consent, and revoke prevents future dispatch. The 14-day summary exposes only topic-relevant dated counts/metrics to the provider, no raw notes, identifiers, other users, or Garmin claims. Keep new consent, quota and caller-owned aggregate RPCs unavailable by default. Local tests inject only fictional data and do not make inference calls.
+
+Remaining gates: audit production account recovery and storage (original Supabase reported inactive); verify exact new owner/consent/quota RPCs with two fictional accounts and ordinary JWTs; verify late-response suppression in mobile-browser navigation; confirm the hard Workers Free limit and independently approve any durable production credential. Test high-stakes handling and denial paths with fictional prompts. Only then enable the complete button on the public deployment. The earlier one-call temporary token and synthetic approval were for private QA; never reuse or recast as production authorization.

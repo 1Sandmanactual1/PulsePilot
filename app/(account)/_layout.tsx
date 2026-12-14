@@ -3,6 +3,7 @@ import { Stack } from "expo-router";
 
 import { AuthProvider, useAuth } from "@/providers/AuthProvider";
 import { AppStateProvider } from "@/providers/AppStateProvider";
+import { OwnerCoachLauncher } from "@/components/OwnerCoachLauncher";
 import { colors } from "@/theme/theme";
 
 function RootNavigator() {
@@ -31,6 +32,7 @@ export default function RootLayout() {
     <AuthProvider>
       <AppStateProvider>
         <RootNavigator />
+        <OwnerCoachLauncher />
       </AppStateProvider>
     </AuthProvider>
   );
