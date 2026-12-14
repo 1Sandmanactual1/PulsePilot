@@ -52,9 +52,18 @@ export default function SettingsScreen() {
   const [age, setAge] = useState(String(profile.age));
   const [weight, setWeight] = useState(String(profile.currentWeightLb));
   const [providerModal, setProviderModal] = useState<null | "garmin" | "myfitnesspal">(null);
-  const fitNotesInputRef = useRef<HTMLInputElement | null>(null);
+  const profileInFlight=useRef(false);
+  const profileDirty=useRef(false);
+  const [profileSaving,setProfileSaving]=useState(false);
+  const [profileFeedback,setProfileFeedback]=useState<{ok:boolean;message:string}|null>(null);
+  const importRef=useRef(false);
+  const [importBusy,setImportBusy]=useState(false);
+  const [importMessage,setImportMessage]=useState("");
+  const [backupFile,setBackupFile]=useState<{file:File;seq:number}|null>(null);
+  const uploadSequence=useRef(0);
 
   useEffect(() => {
+    if(profileDirty.current)return;
     setFullName(profile.fullName);
     setAge(String(profile.age));
     setWeight(String(profile.currentWeightLb));
@@ -109,47 +118,38 @@ export default function SettingsScreen() {
     await markIntegrationConnected("myfitnesspal", "PulsePilot nutrition is active now. No MyFitnessPal sign-in is required.");
   }
 
-  function openFitNotesPicker() {
-    fitNotesInputRef.current?.click();
-  }
-
-  async function handleFitNotesFile(file: File | null) {
-    if (!file) {
-      return;
+  async function chooseWorkoutFile(file:File|null){
+    if(!file||!session?.user.id||importRef.current)return;
+    setImportMessage("");setBackupFile(null);
+    if(/\.fitnotes$/i.test(file.name)){
+      if(file.size<512||file.size>32*1024*1024){setImportMessage("Choose a valid workout backup no larger than 32 MB.");return;}
+      setBackupFile({file,seq:++uploadSequence.current});return;
     }
-
-    try {
-      const text = await file.text();
-      const rowCount = text.split(/\r?\n/).filter((line) => line.trim().length > 0).length - 1;
-      await recordFitNotesImport(file.name, text);
-      setStatusTone("success");
-      setStatusMessage(`Updates saved successfully. Imported FitNotes file "${file.name}" with ${Math.max(rowCount, 0)} data rows.`);
-      if (fitNotesInputRef.current) {
-        fitNotesInputRef.current.value = "";
-      }
-    } catch {
-      setStatusTone("error");
-      setStatusMessage("Updates were not saved successfully. FitNotes import failed.");
-    }
+    if(!/\.csv$/i.test(file.name)){setImportMessage("This file type isn’t supported for signed-in imports yet. Nothing was changed.");return;}
+    if(!file.size||file.size>5_000_000){setImportMessage("Choose a nonempty workout CSV no larger than 5 MB.");return;}
+    importRef.current=true;setImportBusy(true);
+    try{await recordFitNotesImport(file.name,await file.text());setImportMessage("Workout CSV summary saved. A summary doesn’t include individual sets.");}
+    catch{setImportMessage("Couldn’t import this workout CSV. Check the format and try again.");}
+    finally{importRef.current=false;setImportBusy(false);}
   }
 
   async function handleSaveProfile() {
-    const nextAge = Number(age);
-    const nextWeight = Number(weight);
-    const nextProfile = {
-      ...profile,
-      fullName: fullName.trim() || profile.fullName,
-      age: Number.isFinite(nextAge) ? nextAge : profile.age,
-      currentWeightLb: Number.isFinite(nextWeight) ? nextWeight : profile.currentWeightLb
-    };
-    try {
-      await updateProfile(nextProfile);
-      setStatusTone("success");
-      setStatusMessage(`Updates saved successfully. Profile saved to PulsePilot for ${nextProfile.fullName}.`);
-    } catch {
-      setStatusTone("error");
-      setStatusMessage("Updates were not saved successfully. Please try saving your profile again.");
+    if(profileInFlight.current)return;
+    const cleanName=fullName.trim(), a=age.trim(), w=weight.trim();
+    const nextAge=Number(a),nextWeight=Number(w);
+    if(!cleanName||cleanName.length>120||!/^[0-9]{1,3}$/.test(a)||!Number.isInteger(nextAge)||nextAge<1||nextAge>130||
+      !/^[0-9]+(?:\.[0-9]{1,2})?$/.test(w)||!Number.isFinite(nextWeight)||nextWeight<=0||nextWeight>1500){
+      setProfileFeedback({ok:false,message:"Enter a name, an age from 1 to 130, and a valid weight in pounds."});return;
     }
+    setProfileFeedback(null);profileInFlight.current=true;setProfileSaving(true);
+    try {
+      await updateProfile({...profile,fullName:cleanName,age:nextAge,currentWeightLb:nextWeight},{preserveTargets:true});
+      profileDirty.current=false;
+      setFullName(cleanName);setAge(String(nextAge));setWeight(String(nextWeight));
+      setProfileFeedback({ok:true,message:"Profile saved."});
+    } catch {
+      setProfileFeedback({ok:false,message:"Couldn’t confirm the profile save. Your edits are still here. Try again."});
+    } finally {profileInFlight.current=false;setProfileSaving(false);}
   }
 
   return (
@@ -210,7 +210,9 @@ export default function SettingsScreen() {
         <Text style={styles.helper}>This is the basic account profile PulsePilot keeps with your email-linked account. PulsePilot should be the main place you edit shared profile values like age and current weight.</Text>
         <Text style={styles.label}>Full name</Text>
         <TextInput
-          onChangeText={setFullName}
+          accessibilityLabel="Full name"
+          editable={!profileSaving}
+          onChangeText={value=>{profileDirty.current=true;setFullName(value);setProfileFeedback(null);}}
           placeholder="Your name"
           placeholderTextColor={colors.muted}
           style={styles.input}
@@ -219,7 +221,9 @@ export default function SettingsScreen() {
         <Text style={styles.label}>Age</Text>
         <TextInput
           keyboardType="numeric"
-          onChangeText={setAge}
+          accessibilityLabel="Age"
+          editable={!profileSaving}
+          onChangeText={value=>{profileDirty.current=true;setAge(value);setProfileFeedback(null);}}
           placeholder="34"
           placeholderTextColor={colors.muted}
           style={styles.input}
@@ -227,22 +231,28 @@ export default function SettingsScreen() {
         />
         <Text style={styles.label}>Current weight (lb)</Text>
         <TextInput
-          keyboardType="numeric"
-          onChangeText={setWeight}
+          keyboardType="decimal-pad"
+          accessibilityLabel="Current weight (lb)"
+          editable={!profileSaving}
+          onChangeText={value=>{profileDirty.current=true;setWeight(value);setProfileFeedback(null);}}
           placeholder="198.6"
           placeholderTextColor={colors.muted}
           style={styles.input}
           value={weight}
         />
-        <Pressable onPress={handleSaveProfile} style={styles.integrationAction}>
-          <Text style={styles.integrationActionText}>Save profile</Text>
+        <Pressable accessibilityRole="button" disabled={profileSaving} accessibilityState={{busy:profileSaving,disabled:profileSaving}}
+          onPress={()=>void handleSaveProfile()} style={[styles.integrationAction,profileSaving&&{opacity:0.65}]}>
+          <Text style={styles.integrationActionText}>{profileSaving?"Saving profile…":"Save profile"}</Text>
         </Pressable>
+        {profileFeedback?<Text accessibilityLiveRegion="polite" style={{color:profileFeedback.ok?colors.success:colors.danger}}>
+          {profileFeedback.message}
+        </Text>:null}
       </Card>
 
       <Card>
         <Text style={styles.cardTitle}>Connections</Text>
-        <Text style={styles.helper}>This is where PulsePilot links Garmin Connect and FitNotes, while owning nutrition directly inside the app. Garmin still needs approved partner/API access for full live sync. FitNotes is designed to start with export/import.</Text>
-        {Object.values(preferences.integrations).map((integration) => (
+        <Text style={styles.helper}>Manage optional connections here. To bring in workout files, use Import workout history below.</Text>
+        {Object.values(preferences.integrations).filter(i=>i.key!=="fitnotes").map((integration) => (
           <View key={integration.key} style={styles.integrationCard}>
             <Text style={styles.integrationTitle}>{integration.label}</Text>
             <Pill
@@ -266,23 +276,6 @@ export default function SettingsScreen() {
               <Pressable onPress={() => setProviderModal("myfitnesspal")} style={styles.integrationAction}>
                 <Text style={styles.integrationActionText}>View nutrition hub plan</Text>
               </Pressable>
-            ) : null}
-            {integration.key === "fitnotes" ? (
-              <>
-                <Pressable onPress={openFitNotesPicker} style={styles.integrationAction}>
-                  <Text style={styles.integrationActionText}>Import FitNotes CSV</Text>
-                </Pressable>
-                {Platform.OS === "web"
-                  ? React.createElement("input", {
-                      accept: ".csv,text/csv",
-                      onChange: (event: { target: { files?: FileList | null } }) =>
-                        handleFitNotesFile(event.target.files?.[0] ?? null),
-                      ref: fitNotesInputRef,
-                      style: { display: "none" },
-                      type: "file"
-                    })
-                  : null}
-              </>
             ) : null}
           </View>
         ))}
@@ -325,14 +318,19 @@ export default function SettingsScreen() {
 
       {Platform.OS==="web" && session ? <Card>
         <Text style={styles.cardTitle}>Import workout history</Text>
-        <Text style={styles.helper}>A native backup is saved to this signed-in account on this browser. Guest imports and other accounts stay separate.</Text>
-        <NativeFitNotes key={session.user.id} accountId={session.user.id} mode="import" store={ownerNativeStore}/>
+        <Text style={styles.helper}>Choose a workout export or backup. Signed-in support: .fitnotes backups for dated sets, and compatible workout CSV files for summaries. Other formats aren’t available in signed-in mode yet.</Text>
+        <Text style={styles.helper}>Imported backup sets are saved to this account on this browser. Guest and other account histories stay separate.</Text>
+        {React.createElement("input",{type:"file",accept:".fitnotes,.csv",disabled:importBusy,"aria-label":"Choose workout history file",
+          onChange:(event:{currentTarget:HTMLInputElement})=>{const file=event.currentTarget.files?.[0]??null;event.currentTarget.value="";void chooseWorkoutFile(file);}})}
+        {importBusy?<Text accessibilityLiveRegion="polite" style={styles.helper}>Reading workout file…</Text>:null}
+        {importMessage?<Text accessibilityLiveRegion="polite" style={styles.helper}>{importMessage}</Text>:null}
+        {backupFile?<NativeFitNotes key={session.user.id+":"+backupFile.seq} accountId={session.user.id} mode="import" store={ownerNativeStore} sourceFile={backupFile.file}/>:null}
       </Card> : null}
       <Card>
-        <Text style={styles.cardTitle}>Recent FitNotes imports</Text>
+        <Text style={styles.cardTitle}>Recent CSV summaries</Text>
         <Text style={styles.helper}>PulsePilot keeps the last imported files so you can confirm they were stored on your account.</Text>
         {fitNotesImports.length === 0 ? (
-          <Text style={styles.helper}>No FitNotes imports saved yet.</Text>
+          <Text style={styles.helper}>No workout CSV summaries saved yet.</Text>
         ) : (
           fitNotesImports.map((item) => (
             <View key={item.id} style={styles.importRow}>

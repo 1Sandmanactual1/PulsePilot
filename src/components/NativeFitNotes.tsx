@@ -57,7 +57,7 @@ export function NativeFitNotes({accountId,mode,store,sourceFile}:{accountId:stri
   <B label="Display lb" disabled={unit==="lb"} act={()=>setUnit("lb")}/>
  </View>;
  if(mode==="history")return <View style={{gap:8}}>
-  <Text accessibilityRole="header" style={ink}>Android FitNotes backup history</Text>
+  <Text accessibilityRole="header" style={ink}>Imported workout backup history</Text>
   <Text style={ink}>Separate from CSV imports and manually logged sets. The same date can appear in both; totals are never combined.</Text>
   {!selected?<Text style={ink}>No native backup history for this profile on this browser.</Text>:<>
    <Text style={ink}>{selected}</Text>{switcher}
@@ -81,7 +81,7 @@ export function NativeFitNotes({accountId,mode,store,sourceFile}:{accountId:stri
  </View>;
  const counts=preview?.result.counts;
  return <View style={{gap:8}}>
-  <Text style={ink}>Android FitNotes backup (.fitnotes)</Text>
+  <Text style={ink}>Workout backup (.fitnotes)</Text>
   <Text style={ink}>Read in this browser, never uploaded. Review original workout dates before importing. The source file is not changed.</Text>
   {!sourceFile?createElement("input",{type:"file",accept:".fitnotes","aria-label":"Android FitNotes backup file",disabled:busy,onChange:(e:{currentTarget:HTMLInputElement})=>{
    const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void choose(file);

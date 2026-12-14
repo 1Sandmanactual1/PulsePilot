@@ -87,7 +87,7 @@ type AppStateContextValue = {
   loading: boolean;
   setGoal: (goal: FitnessGoal) => Promise<void>;
   updateGoalSettings: (goal: FitnessGoal, next: GoalSettingsMap[FitnessGoal]) => Promise<void>;
-  updateProfile: (next: UserProfile) => Promise<void>;
+  updateProfile: (next: UserProfile, options?: {preserveTargets?: boolean}) => Promise<void>;
   updatePreferences: (next: AppPreferences) => Promise<void>;
   submitWeeklyCheckIn: (feeling: WeeklyStrengthFeeling, phase: "start" | "end", notes?: string) => Promise<void>;
   markIntegrationConnected: (key: keyof AppPreferences["integrations"], detail: string) => Promise<void>;
@@ -293,6 +293,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
           id: session.user.id,
           email: session.user.email
         });
+        if(active)setProfile(nextProfile);
         const liveVitalHistory = await loadVitalHistory(session.user.id);
         nextVitalHistory = liveVitalHistory.length ? liveVitalHistory : mockVitalHistory;
         nextVitalsStatus = liveVitalHistory.length ? "live" : "demo";
@@ -345,7 +346,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       nextDailyMealPlan = buildDailyMealPlan(nextProfile.goal);
 
       if (!active) return;
-      setProfile(nextProfile);
+      if(!ownerId)setProfile(nextProfile);
       setGoalSettings(nextGoalSettings);
       setVitals(nextVitals);
       setNutrition({
@@ -385,9 +386,11 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     }
   }
 
-  async function updateProfile(next: UserProfile) {
+  async function updateProfile(next: UserProfile, options?: {preserveTargets?: boolean}) {
+    if(!ownerId)throw new Error("Sign in to save your profile.");
+    await saveUserProfile(ownerId,next);
     setProfile(next);
-    await setJson(PROFILE_KEY, next);
+    if(options?.preserveTargets){await Promise.allSettled([setJson(PROFILE_KEY,next)]);return;}
     const macroTargets = getNutritionTargetsForGoal(
       next.goal,
       next.currentWeightLb,
@@ -398,16 +401,12 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     );
     const nextDailyPlan = buildDailyMealPlan(next.goal);
     setNutritionTargets(macroTargets);
-    await setJson(NUTRITION_TARGETS_KEY, macroTargets);
     setNutrition((current) => ({
       ...current,
       caloriesTarget: macroTargets.calories
     }));
     setDailyMealPlan(nextDailyPlan);
-    await setJson(DAILY_MEAL_PLAN_KEY, nextDailyPlan);
-    if (session?.user) {
-      await saveUserProfile(session.user.id, next);
-    }
+    await Promise.allSettled([setJson(PROFILE_KEY,next),setJson(NUTRITION_TARGETS_KEY,macroTargets),setJson(DAILY_MEAL_PLAN_KEY,nextDailyPlan)]);
   }
 
   async function submitWeeklyCheckIn(feeling: WeeklyStrengthFeeling, phase: "start" | "end", notes?: string) {

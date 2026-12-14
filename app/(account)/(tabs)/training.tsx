@@ -1,13 +1,14 @@
-import { useLocalSearchParams } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState, createElement } from "react";
 import { Alert, Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View } from "react-native";
 
 import { Card } from "@/components/Card";
 import { NativeFitNotes } from "@/components/NativeFitNotes";
-import { ownerNativeStore } from "@/lib/fitnotes-native-browser";
+import { ownerNativeStore, displayLoad, type NativeRow } from "@/lib/fitnotes-native-browser";
 import { MuscleMap } from "@/components/MuscleMap";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { exerciseCategoryOrder, exerciseLibrary } from "@/data/exercise-library";
+import { copyDayPlan, dateWorkoutKey, datedExercises, exactCompletedNative, makeDatedExercise, readDatedJournal, saveDatedWorkout, validWorkoutDate, type DatedExercise, type Journal } from "@/lib/account-training-days";
 import { useAppState } from "@/providers/AppStateProvider";
 import { useAuth } from "@/providers/AuthProvider";
 import { appStorage } from "@/lib/storage";
@@ -165,24 +166,15 @@ function getExerciseDefinition(allExercises: ExerciseDefinition[], exerciseName:
   );
 }
 
-function buildImportedHistoryRows(exerciseName: string, fitNotesSummary: ReturnType<typeof useAppState>["fitNotesSummary"]): HistoryRow[] {
-  return (fitNotesSummary?.recentSessions ?? [])
-    .flatMap((session) => {
-      const match = session.exercises.find((exercise) => exercise.exerciseName === exerciseName);
-      if (!match) return [];
-      return [
-        {
-          dateIso: session.date.slice(0, 10),
-          dateLabel: formatHistoryLabel(session.date.slice(0, 10)),
-          source: "imported" as const,
-          sets: Array.from({ length: match.setCount }, () => ({
-            weightLb: match.topWeightLb,
-            reps: Math.max(1, Math.round(match.totalReps / Math.max(match.setCount, 1)))
-          }))
-        }
-      ];
-    })
-    .sort((left, right) => right.dateIso.localeCompare(left.dateIso));
+function buildImportedHistoryRows(exerciseName:string,rows:readonly NativeRow[]):HistoryRow[]{
+  const groups=new Map<string,HistoryRow["sets"]>();
+  rows.forEach(r=>{
+    if(r.exercise!==exerciseName||r.complete!==true||r.kind!=="strength")return;
+    const sets=groups.get(r.date)??[];
+    sets.push({weightLb:r.storedKg/0.45359237,reps:r.reps});groups.set(r.date,sets);
+  });
+  return [...groups.entries()].map(([dateIso,sets])=>({dateIso,dateLabel:formatHistoryLabel(dateIso),sets,source:"imported" as const}))
+    .sort((a,b)=>b.dateIso.localeCompare(a.dateIso));
 }
 
 function buildLocalHistoryRows(exerciseName: string, trackSets: LoggedSetHistory): HistoryRow[] {
@@ -192,14 +184,11 @@ function buildLocalHistoryRows(exerciseName: string, trackSets: LoggedSetHistory
       if (name !== exerciseName || !sets.length) {
         return [];
       }
-      return [
-        {
-          dateIso,
-          dateLabel: formatHistoryLabel(dateIso),
-          source: "local" as const,
-          sets: sets.map((set) => ({ weightLb: set.weightLb, reps: set.reps }))
-        }
-      ];
+      const performed=sets.filter(s=>s.completed);
+      return performed.length?[{
+        dateIso,dateLabel:formatHistoryLabel(dateIso),source:"local" as const,
+        sets:performed.map(({weightLb,reps})=>({weightLb,reps}))
+      }]:[];
     })
     .sort((left, right) => right.dateIso.localeCompare(left.dateIso));
 }
@@ -211,17 +200,9 @@ export default function TrainingScreen() {
 }
 
 function TrainingWorkspace({ ownerId }: { ownerId: string }) {
-  const {
-    fitNotesSummary,
-    weeklyPlan,
-    addWorkoutExercise,
-    addWorkoutExercises,
-    updateWorkoutExercise,
-    removeWorkoutExercise,
-    reorderWorkoutExercise
-  } = useAppState();
+  const { fitNotesSummary, weeklyPlan } = useAppState();
 
-  const { quick } = useLocalSearchParams<{quick?:string}>();
+  const { quick, date } = useLocalSearchParams<{quick?:string;date?:string}>();
   const handledQuick = useRef<string | undefined>(undefined);
   const [mode, setMode] = useState<ScreenMode>("log");
   useEffect(() => {
@@ -230,7 +211,31 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       setMode("categories");
     }
   }, [quick]);
-  const [selectedDateIso, setSelectedDateIso] = useState(toIsoDate(new Date()));
+  const [selectedDateIso, setSelectedDateIso] = useState(() => validWorkoutDate(date)?date:toIsoDate(new Date()));
+  const [journal,setJournal]=useState<Journal>({});
+  const [nativeRows,setNativeRows]=useState<NativeRow[]>([]);
+  const [diaryReady,setDiaryReady]=useState(false);
+  const [diaryMessage,setDiaryMessage]=useState("");
+  const [copyOpen,setCopyOpen]=useState(false);
+  const [sourceDate,setSourceDate]=useState("");
+  const dateWrites=useRef(false);
+  const [dateBusy,setDateBusy]=useState(false);
+  const alive=useRef(false);
+  useEffect(()=>{alive.current=true;return ()=>{alive.current=false;};},[ownerId]);
+  useFocusEffect(useCallback(()=>{
+    let current=true;
+    void Promise.all([
+      appStorage.getItem(dateWorkoutKey(ownerId)).then(readDatedJournal),
+      ownerNativeStore.load(ownerId).then(j=>j.rows).catch(()=>null),
+      appStorage.getItem(manualSetsKey(ownerId)).then(decodeManualSets)
+    ]).then(([d,items,manual])=>{
+      if(!current||dateWrites.current||busy.current)return;
+      setJournal(d);setDiaryReady(true);setTrackSets(manual);setManualSetsReady(true);
+      setManualSetStatus("Manual sets are saved to this account on this device.");
+      if(items)setNativeRows(items);else setDiaryMessage("Imported backup history could not be loaded on this browser.");
+    }).catch(()=>{if(current)setDiaryMessage("Could not load dated workouts. Nothing was changed.");});
+    return ()=>{current=false;};
+  },[ownerId]));
   const [selectedCategory, setSelectedCategory] = useState<ExerciseCategory>("Abs");
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null);
   const [calendarView, setCalendarView] = useState<CalendarView>("month");
@@ -246,29 +251,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const [confirmRemoveSet, setConfirmRemoveSet] = useState(false);
   const insertionSequence = useRef(0);
 
-  useEffect(() => {
-    let active = true;
-    appStorage.getItem(manualSetsKey(ownerId))
-      .then(decodeManualSets)
-      .then((saved) => {
-        if (active) {
-          setTrackSets(saved);
-          setManualSetsReady(true);
-          setManualSetStatus("Manual sets are saved to this account on this device.");
-        }
-      })
-      .catch(() => {
-        if (active) setManualSetStatus("Could not read saved sets. Nothing was changed; reload to try again.");
-      });
-    return () => { active = false; };
-  }, [ownerId]);
   const [draftWeight, setDraftWeight] = useState<Record<string, number>>({});
   const [draftReps, setDraftReps] = useState<Record<string, number>>({});
   const [editingSetId, setEditingSetId] = useState<Record<string, string | null>>({});
   const [supersetsByDay, setSupersetsByDay] = useState<Record<string, SupersetGroup[]>>({});
   const [showCategoryColours, setShowCategoryColours] = useState(true);
   const [calendarMonth, setCalendarMonth] = useState(startOfDay(new Date()));
-  const [selectedCalendarWorkoutId, setSelectedCalendarWorkoutId] = useState<string | null>(null);
   const [customExercises, setCustomExercises] = useState<ExerciseDefinition[]>([]);
   const [replaceTargetExerciseId, setReplaceTargetExerciseId] = useState<string | null>(null);
   const [newExerciseName, setNewExerciseName] = useState("");
@@ -280,10 +268,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
 
   const selectedDate = useMemo(() => new Date(`${selectedDateIso}T12:00:00`), [selectedDateIso]);
   const normalizedWeeklyPlan = ensureWorkoutDays(weeklyPlan);
-  const selectedDay = normalizedWeeklyPlan.find((day) => day.id === getWeekdayId(selectedDate)) ?? normalizedWeeklyPlan[0];
+  const selectedDay: WorkoutDay = {id:selectedDateIso,dayLabel:getRelativeDayLabel(selectedDate),focus:"Workout log",
+    exercises:datedExercises(selectedDateIso,journal,trackSets)};
+  const selectedNative = useMemo(()=>nativeRows.filter(row=>row.date===selectedDateIso),[nativeRows,selectedDateIso]);
+  const exactLegacy = !selectedNative.length ? fitNotesSummary?.recentSessions.find(entry=>entry.date.slice(0,10)===selectedDateIso) : undefined;
   const previousDate = addDays(selectedDate, -1);
   const nextDate = addDays(selectedDate, 1);
-  const previousWorkoutDay = normalizedWeeklyPlan.find((day) => day.id === getWeekdayId(previousDate)) ?? null;
   const selectedSupersets = supersetsByDay[selectedDay.id] ?? [];
 
   const allExercises = useMemo(() => [...exerciseLibrary, ...customExercises], [customExercises]);
@@ -296,7 +286,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const allHistoryRows = useMemo(() => {
     if (!selectedExercise) return [];
     const localRows = buildLocalHistoryRows(selectedExercise.exerciseName, trackSets);
-    const importedRows = buildImportedHistoryRows(selectedExercise.exerciseName, fitNotesSummary);
+    const importedRows = buildImportedHistoryRows(selectedExercise.exerciseName, nativeRows);
 
     const merged = [...localRows];
     importedRows.forEach((row) => {
@@ -306,7 +296,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     });
 
     return merged.sort((left, right) => right.dateIso.localeCompare(left.dateIso));
-  }, [fitNotesSummary, selectedExercise, trackSets]);
+  }, [nativeRows, selectedExercise, trackSets]);
 
   const previousHistoryRows = useMemo(
     () => allHistoryRows.filter((row) => row.dateIso !== selectedDateIso),
@@ -322,21 +312,27 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     [normalizedWeeklyPlan]
   );
 
-  const importedWorkouts = useMemo<CalendarWorkout[]>(
-    () =>
-      fitNotesSummary?.recentSessions.map((session) => ({
-        id: session.id,
-        date: session.date,
-        categories: [...new Set(session.exercises.map((exercise) => exercise.category as ExerciseCategory))],
-        names: session.exercises.map((exercise) => exercise.exerciseName),
-        summary: `${session.exercises.length} exercises`
-      })) ?? [],
-    [fitNotesSummary]
-  );
+  const importedWorkouts = useMemo<CalendarWorkout[]>(()=>{
+    const days = new Map<string,{names:Set<string>;categories:Set<ExerciseCategory>}>();
+    function record(day:string,name:string,category:string){
+      if(!validWorkoutDate(day)||!name)return;
+      const node=days.get(day)??{names:new Set<string>(),categories:new Set<ExerciseCategory>()};
+      node.names.add(name);
+      if(Object.prototype.hasOwnProperty.call(categoryColors,category))node.categories.add(category as ExerciseCategory);
+      days.set(day,node);
+    }
+    for(const row of nativeRows)record(row.date,row.exercise,row.category??"");
+    for(const item of fitNotesSummary?.recentSessions??[])for(const e of item.exercises)record(item.date.slice(0,10),e.exerciseName,e.category);
+    for(const [day,entries] of Object.entries(journal))for(const e of entries)record(day,e.exerciseName,e.category);
+    for(const [key,sets] of Object.entries(trackSets)){
+      const [day,name]=splitSessionKey(key);if(sets.length)record(day,name,"");
+    }
+    return [...days.entries()].sort((a,b)=>b[0].localeCompare(a[0])).map(([date,{names,categories}])=>({
+      id:date,date,categories:[...categories],names:[...names],summary:`${names.size} exercises`
+    }));
+  },[fitNotesSummary,journal,nativeRows,trackSets]);
 
   const groupedImportedWorkouts = useMemo(() => groupByMonth(importedWorkouts), [importedWorkouts]);
-  const selectedCalendarWorkout = importedWorkouts.find((workout) => workout.id === selectedCalendarWorkoutId) ?? null;
-
   const categoryExercises = useMemo(() => {
     const query = librarySearch.trim().toLowerCase();
     return allExercises.filter((exercise) => {
@@ -361,16 +357,17 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   function seedDraftForExercise(exercise: WorkoutExercise) {
     const sessionKey = makeSessionKey(selectedDateIso, exercise.exerciseName);
     const existingSets = trackSets[sessionKey] ?? [];
-    const previousRow = [...buildLocalHistoryRows(exercise.exerciseName, trackSets), ...buildImportedHistoryRows(exercise.exerciseName, fitNotesSummary)]
+    const previousRow = [...buildLocalHistoryRows(exercise.exerciseName, trackSets), ...buildImportedHistoryRows(exercise.exerciseName, nativeRows)]
       .filter((row) => row.dateIso !== selectedDateIso)
       .sort((left, right) => right.dateIso.localeCompare(left.dateIso))[0];
 
+    const copied = (exercise as DatedExercise).copiedSets?.[0];
     const defaultWeight = existingSets.length
       ? existingSets[existingSets.length - 1].weightLb
-      : previousRow?.sets[0]?.weightLb ?? exercise.weightLb;
+      : copied?.weightLb ?? previousRow?.sets[0]?.weightLb ?? exercise.weightLb;
     const defaultReps = existingSets.length
       ? existingSets[existingSets.length - 1].reps
-      : previousRow?.sets[0]?.reps ?? parseReps(exercise.reps);
+      : copied?.reps ?? previousRow?.sets[0]?.reps ?? parseReps(exercise.reps);
 
     setDraftWeight((current) => ({ ...current, [sessionKey]: current[sessionKey] ?? defaultWeight }));
     setDraftReps((current) => ({ ...current, [sessionKey]: current[sessionKey] ?? defaultReps }));
@@ -390,6 +387,74 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
 
   function toggleWorkoutSelection(exerciseId: string) {
     setWorkoutSelection((current) => (current.includes(exerciseId) ? current.filter((id) => id !== exerciseId) : [...current, exerciseId]));
+  }
+
+  function openLogDate(day:string){
+    if(!validWorkoutDate(day))return;
+    setSelectedDateIso(day);setWorkoutSelection([]);setSelectedExerciseId(null);
+    setReplaceTargetExerciseId(null);setLibrarySelection([]);setMode("log");
+  }
+
+  async function writeDay(day:string,change:(rows:DatedExercise[],manual:LoggedSetHistory)=>DatedExercise[]) {
+    if(!diaryReady||!manualSetsReady||dateWrites.current||busy.current)return false;
+    dateWrites.current=true;setDateBusy(true);
+    try{
+      const next=await saveDatedWorkout(appStorage,ownerId,day,change);
+      if(alive.current){setJournal(next);setDiaryMessage("Workout saved on this device.");}
+      return true;
+    }catch(error){
+      if(alive.current)setDiaryMessage(error instanceof Error?error.message:"Could not save. Your workout wasn’t changed.");
+      return false;
+    }finally{
+      dateWrites.current=false;if(alive.current)setDateBusy(false);
+    }
+  }
+  const normalizeName=(s:string)=>s.trim().toLowerCase();
+  function addWorkoutExercises(day:string,items:Array<{exerciseName:string;category?:string}>){
+    return writeDay(day,(rows,manual)=>{
+      const seen=new Set(datedExercises(day,{[day]:rows},manual).map(x=>normalizeName(x.exerciseName)));
+      return [...rows,...items.flatMap(item=>{
+        const name=normalizeName(item.exerciseName);if(seen.has(name))return [];
+        seen.add(name);return [makeDatedExercise(item.exerciseName,item.category??"Custom")];
+      })];
+    });
+  }
+  function addWorkoutExercise(day:string,exerciseName:string,category:string){
+    return addWorkoutExercises(day,[{exerciseName,category}]);
+  }
+  function updateWorkoutExercise(day:string,id:string,fields:Partial<DatedExercise>){
+    return writeDay(day,(rows,manual)=>rows.map(r=>{
+      if(r.id!==id)return r;
+      if(manual[makeSessionKey(day,r.exerciseName)]?.length&&fields.exerciseName!==r.exerciseName)
+        throw Error("Can’t replace an exercise with saved sets. Add the new exercise instead.");
+      return {...r,...fields};
+    }));
+  }
+  function removeWorkoutExercise(day:string,id:string){
+    return writeDay(day,(rows,manual)=>{
+      const exercise=datedExercises(day,{[day]:rows},manual).find(r=>r.id===id);
+      if(exercise&&manual[makeSessionKey(day,exercise.exerciseName)]?.length)
+        throw Error("This exercise has saved sets. Remove individual sets first if needed.");
+      return rows.filter(r=>r.id!==id);
+    });
+  }
+  async function copyWorkout(){
+    if(!validWorkoutDate(sourceDate)||sourceDate===selectedDateIso){setDiaryMessage("Choose a different source date.");return;}
+    const source=sourceDate,target=selectedDateIso;
+    const copied=await writeDay(target,(rows,manual)=>{
+      if(datedExercises(target,{[target]:rows},manual).length || nativeRows.some(r=>r.date===target) ||
+        fitNotesSummary?.recentSessions.some(entry=>entry.date.slice(0,10)===target))
+        throw Error("This date already has a workout. Pick an empty date so nothing gets overwritten.");
+      const plan=copyDayPlan(source,journal,manual,nativeRows);
+      if(!plan.length){
+        // Older CSV summary rows preserve names only; no fabricated set counts or weights.
+        const old=fitNotesSummary?.recentSessions.find(e=>e.date.slice(0,10)===source);
+        if(old?.exercises.length)return old.exercises.map(e=>makeDatedExercise(e.exerciseName,e.category));
+        throw Error("No workout was found on that source date.");
+      }
+      return plan;
+    });
+    if(copied&&alive.current){setCopyOpen(false);setDiaryMessage("Workout copied as a plan. No sets were marked complete.");}
   }
 
   async function handleExerciseLibraryTap(exercise: ExerciseDefinition) {
@@ -426,16 +491,8 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     setMode("log");
   }
 
-  async function copyPreviousWorkout() {
-    if (!previousWorkoutDay?.exercises.length) return;
-    await addWorkoutExercises(
-      selectedDay.id,
-      previousWorkoutDay.exercises.map((exercise) => ({ exerciseName: exercise.exerciseName, category: exercise.category }))
-    );
-  }
-
   async function persistManualSet(key: string, change: SetChange) {
-    if (!manualSetsReady || busy.current) return false;
+    if (!manualSetsReady || busy.current || dateWrites.current) return false;
     busy.current = true;
     setManualSetBusy(true);
     try {
@@ -523,7 +580,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
 
   async function moveSelectedWorkout(direction: "up" | "down") {
     if (workoutSelection.length !== 1) return;
-    await reorderWorkoutExercise(selectedDay.id, workoutSelection[0], direction);
+    await writeDay(selectedDateIso,(rows)=>{
+      const from=rows.findIndex(x=>x.id===workoutSelection[0]);
+      const to=from+(direction==="up"?-1:1);
+      if(from<0||to<0||to>=rows.length)return rows;
+      [rows[from],rows[to]]=[rows[to],rows[from]];return rows;
+    });
   }
 
   async function deleteSelectedExercises() {
@@ -586,11 +648,11 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   function renderTopDateNav() {
     return (
       <View style={styles.dateNav}>
-        <Pressable onPress={() => setSelectedDateIso(toIsoDate(previousDate))} style={styles.iconButton}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Previous workout date" onPress={() => openLogDate(toIsoDate(previousDate))} style={styles.iconButton}>
           <Text style={styles.iconButtonText}>{"\u2039"}</Text>
         </Pressable>
         <Text style={styles.dateNavLabel}>{getRelativeDayLabel(selectedDate)}</Text>
-        <Pressable onPress={() => setSelectedDateIso(toIsoDate(nextDate))} style={styles.iconButton}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Next workout date" onPress={() => openLogDate(toIsoDate(nextDate))} style={styles.iconButton}>
           <Text style={styles.iconButtonText}>{"\u203A"}</Text>
         </Pressable>
       </View>
@@ -603,6 +665,21 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
         <Card>
           {renderTopDateNav()}
           <Text style={styles.placeholderText} accessibilityLiveRegion="polite">{manualSetStatus}</Text>
+          {Platform.OS==="web" ? createElement("input",{type:"date","aria-label":"Workout date",value:selectedDateIso,
+            onChange:(e:{currentTarget:HTMLInputElement})=>openLogDate(e.currentTarget.value)}) : null}
+          {diaryMessage?<Text style={styles.placeholderText} accessibilityLiveRegion="polite">{diaryMessage}</Text>:null}
+          <Pressable accessibilityRole="button" onPress={()=>{setSourceDate(toIsoDate(previousDate));setCopyOpen(true);}} style={styles.secondaryActionButton}>
+            <Text style={styles.secondaryActionButtonText}>Copy workout from another date</Text>
+          </Pressable>
+          {copyOpen?<View style={styles.modeBodySpacing}>
+            <Text style={styles.cardTitle}>Copy to {formatHistoryLabel(selectedDateIso)}</Text>
+            <Text style={styles.placeholderText}>Choose the original workout date. The copy is planned, not completed, and won’t overwrite an existing workout.</Text>
+            {Platform.OS==="web"?createElement("input",{type:"date","aria-label":"Copy workout source date",value:sourceDate,
+              onChange:(e:{currentTarget:HTMLInputElement})=>setSourceDate(e.currentTarget.value)}):
+               <TextInput accessibilityLabel="Copy workout source date" placeholder="YYYY-MM-DD" value={sourceDate} onChangeText={setSourceDate} style={styles.searchInput}/>}
+            <Pressable accessibilityRole="button" disabled={dateBusy||!diaryReady} onPress={()=>void copyWorkout()} style={styles.addSetButton}><Text style={styles.addSetButtonText}>Copy to selected date</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={()=>setCopyOpen(false)} style={styles.linkButton}><Text style={styles.linkButtonText}>Cancel copy</Text></Pressable>
+          </View>:null}
           <View style={styles.secondaryActionsRow}>
             <Pressable onPress={() => setMode("categories")} style={styles.secondaryActionButton}>
               <Text style={styles.secondaryActionButtonText}>Add Exercise</Text>
@@ -657,14 +734,23 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           </Card>
         ) : null}
 
+        {selectedNative.length ? <Card>
+          <Text accessibilityRole="header" style={styles.cardTitle}>Imported workout on {formatHistoryLabel(selectedDateIso)}</Text>
+          {selectedNative.map(row=><View key={row.sourceSetId} style={styles.modeBodySpacing}>
+            <Text style={styles.exerciseCardTitle}>{row.exercise}</Text>
+            <Text style={styles.setRowText}>{row.kind==="strength"?`${displayLoad(row.storedKg,"lb")} lb · ${row.reps} reps`:
+              row.kind==="timed"?`${row.durationSeconds} seconds`:
+              row.kind==="distance-time-review"?`${row.durationSeconds} seconds · distance unit needs review`:"Needs review"}{!row.complete?" · Incomplete":""}</Text>
+          </View>)}
+        </Card>:exactLegacy ? <Card>
+          <Text accessibilityRole="header" style={styles.cardTitle}>Imported workout summary on {formatHistoryLabel(selectedDateIso)}</Text>
+          <Text style={styles.placeholderText}>This older import has exercises and totals, not individual sets.</Text>
+          {exactLegacy.exercises.map((e,i)=><Text key={i} style={styles.exerciseCardTitle}>{e.exerciseName} · {e.setCount} sets</Text>)}
+        </Card>:null}
+
         {!selectedDay.exercises.length ? (
           <Card>
-            <Text style={styles.emptyStateText}>No exercises yet {"\u2014"} tap Add Exercise to start</Text>
-            {!!previousWorkoutDay?.exercises.length && (
-              <Pressable onPress={copyPreviousWorkout} style={styles.linkButton}>
-                <Text style={styles.linkButtonText}>Copy Previous Workout</Text>
-              </Pressable>
-            )}
+            <Text style={styles.emptyStateText}>{selectedNative.length||exactLegacy?"No manual sets logged for this date.":"No exercises logged for this date."}</Text>
           </Card>
         ) : (
           <>
@@ -710,7 +796,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                       <View style={styles.exerciseCardTextColumn}>
                         <Text style={styles.exerciseCardTitle}>{exercise.exerciseName}</Text>
                       {!sets.length ? (
-                        <Text style={styles.placeholderText}>No sets logged yet</Text>
+                        exercise && "copiedSets" in exercise && Array.isArray(exercise.copiedSets) && exercise.copiedSets.length ?
+                          <View><Text style={styles.placeholderText}>Planned sets · not logged</Text>
+                          {(exercise.copiedSets as NonNullable<DatedExercise["copiedSets"]>).map((planned,i)=><Text key={i} style={styles.setRowText}>
+                            {planned.durationSeconds!==undefined?`${planned.durationSeconds} seconds`:`${planned.weightLb.toFixed(1)} lbs · ${planned.reps} reps`}
+                          </Text>)}</View>:
+                          <Text style={styles.placeholderText}>No sets logged yet</Text>
                       ) : (
                         sets.map((set, index) => (
                           <View key={set.id} style={styles.setRow}>
@@ -1257,10 +1348,9 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                   return (
                     <Pressable
                       key={iso}
-                      onPress={() => {
-                        setSelectedDateIso(iso);
-                        setSelectedCalendarWorkoutId(workout?.id ?? null);
-                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open workout on ${iso}`}
+                      onPress={() => openLogDate(iso)}
                       style={[styles.calendarCell, isSelected && styles.calendarCellSelected]}
                     >
                       <Text style={[styles.calendarCellText, !isCurrentMonth && styles.calendarCellMuted, isSelected && styles.calendarCellTextActive]}>
@@ -1284,14 +1374,13 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                   <Pressable
                     key={workout.id}
                     onPress={() => {
-                      setSelectedDateIso(workout.date.slice(0, 10));
-                      setSelectedCalendarWorkoutId(workout.id);
+                      openLogDate(workout.date.slice(0,10));
                     }}
-                    style={[styles.exerciseListRow, selectedCalendarWorkoutId === workout.id && styles.exerciseListRowSelected]}
+                    style={[styles.exerciseListRow, selectedDateIso === workout.date && styles.exerciseListRowSelected]}
                   >
                     <View style={styles.exerciseListContent}>
                       <Text style={styles.exerciseTitle}>
-                        {new Date(workout.date).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
+                        {new Date(workout.date.slice(0,10)+"T12:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
                       </Text>
                       <Text style={styles.aliasText}>{workout.summary}</Text>
                     </View>
@@ -1307,19 +1396,6 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           )}
         </Card>
 
-        {selectedCalendarWorkout ? (
-          <Card>
-            <Text style={styles.cardTitle}>Workout</Text>
-            <Text style={styles.exerciseHeaderSubtitle}>
-              {new Date(selectedCalendarWorkout.date).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
-            </Text>
-            {selectedCalendarWorkout.names.map((name, index) => (
-              <Text key={`${selectedCalendarWorkout.id}-${index}`} style={styles.supersetExercise}>
-                {name}
-              </Text>
-            ))}
-          </Card>
-        ) : null}
       </ScreenContainer>
     );
   }

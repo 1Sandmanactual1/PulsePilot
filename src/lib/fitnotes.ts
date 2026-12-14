@@ -89,32 +89,16 @@ function parseNumber(raw: string) {
   return Number.isFinite(value) ? value : 0;
 }
 
-function normalizeDate(raw: string) {
-  const parsed = new Date(raw);
-  if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toISOString().slice(0, 10);
-  }
-
-  const parts = raw.split(/[/-]/).map((part) => part.trim());
-  if (parts.length === 3) {
-    const [first, second, third] = parts;
-    if (third.length === 4) {
-      const month = first.padStart(2, "0");
-      const day = second.padStart(2, "0");
-      return `${third}-${month}-${day}`;
-    }
-  }
-
-  return raw;
+function normalizeDate(raw:string) {
+  const text=raw.trim();
+  const iso=/^(\d{4})-(\d{2})-(\d{2})(?:$|[ T])/.exec(text);
+  const us=/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:$| )/.exec(text);
+  const d=iso?`${iso[1]}-${iso[2]}-${iso[3]}`:us?`${us[3]}-${us[1].padStart(2,"0")}-${us[2].padStart(2,"0")}`:"";
+  const parsed=new Date(d+"T12:00:00Z");
+  return d&&Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===d?d:"";
 }
-
-function weekdayFromDate(date: string) {
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) {
-    return "Unknown";
-  }
-
-  return parsed.toLocaleDateString("en-US", { weekday: "long" });
+function weekdayFromDate(date:string){
+  return new Date(date+"T12:00:00Z").toLocaleDateString("en-US",{weekday:"long",timeZone:"UTC"});
 }
 
 function topCategoryForSession(exercises: FitNotesWorkoutExerciseSummary[]) {
@@ -128,15 +112,23 @@ function topCategoryForSession(exercises: FitNotesWorkoutExerciseSummary[]) {
 }
 
 export function summarizeFitNotesCsv(fileName: string, text: string): FitNotesImportSummary {
-  const rows = toObjects(parseCsv(text));
+  const dateFields=["Date","Workout Date","Timestamp","Day"];
+  const exerciseFields=["Exercise","Exercise Name","Name"];
+  const source = parseCsv(text);
+  const header=source[0]?.map(normalizeKey)??[];
+  if(!dateFields.some(k=>header.includes(normalizeKey(k)))||!exerciseFields.some(k=>header.includes(normalizeKey(k))))
+    throw new Error("This workout CSV needs date and exercise columns.");
+  const rows=toObjects(source);
+  if(!rows.length||rows.length>50000)throw new Error("Choose a workout CSV with 1 to 50,000 rows.");
   const sessions = new Map<string, Map<string, FitNotesWorkoutExerciseSummary>>();
   const categoryCounts = new Map<string, number>();
   const weekdayCounts = new Map<string, number>();
 
   rows.forEach((row) => {
-    const rawDate = getValue(row, ["Date", "Workout Date", "Timestamp", "Day"]);
+    const rawDate = getValue(row, dateFields);
     const date = normalizeDate(rawDate);
-    const exerciseName = getValue(row, ["Exercise", "Exercise Name", "Name"]) || "Unknown exercise";
+    const exerciseName=getValue(row,exerciseFields);
+    if(!date||!exerciseName)throw new Error("Each workout row needs a valid date and exercise name.");
     const category =
       getValue(row, ["Category", "Exercise Category", "Body Part", "Muscle Group"]) || "Uncategorized";
     const reps = parseNumber(getValue(row, ["Reps", "Rep Count"]));
@@ -169,7 +161,6 @@ export function summarizeFitNotesCsv(fileName: string, text: string): FitNotesIm
 
   const recentSessions: FitNotesWorkoutSession[] = [...sessions.entries()]
     .sort((left, right) => right[0].localeCompare(left[0]))
-    .slice(0, 8)
     .map(([date, exerciseMap]) => {
       const exercises = [...exerciseMap.values()].sort((left, right) => right.setCount - left.setCount);
       return {

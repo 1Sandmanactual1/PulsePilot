@@ -71,21 +71,19 @@ export async function ensureUserProfile(user: SessionUser) {
 
 export async function saveUserProfile(userId: string, profile: UserProfile) {
   const client = getClient();
-  if (!client) {
-    return;
-  }
-
-  const { error } = await client.from("user_profiles").upsert({
-    id: userId,
+  if (!client) throw new Error("Profile sync is unavailable.");
+  const actor = await client.auth.getUser();
+  if (actor.error || actor.data.user?.id !== userId) throw new Error("Sign in again to save your profile.");
+  const { data, error } = await client.from("user_profiles").update({
     full_name: profile.fullName,
     age: profile.age,
     current_weight_lb: profile.currentWeightLb,
     goal: profile.goal,
     updated_at: new Date().toISOString()
-  });
-
-  if (error) {
-    throw error;
+  }).eq("id", userId).select("id,full_name,age,current_weight_lb,goal").single();
+  if (error || data?.id !== userId || data.full_name !== profile.fullName || data.age !== profile.age ||
+      Number(data.current_weight_lb) !== profile.currentWeightLb || data.goal !== profile.goal) {
+    throw new Error("The saved profile could not be verified.");
   }
 }
 
