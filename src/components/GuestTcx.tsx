@@ -2,6 +2,7 @@ import {createElement,useEffect,useState} from "react";
 import {Platform,Pressable,View} from "react-native";
 import {GuestText as Text} from "@/components/GuestFrame";
 import {useGuestAppearance} from "@/components/GuestAppearance";
+import {activityStorageKey} from "@/lib/account-activity-history";
 import {appStorage} from "@/lib/storage";
 import {decodeGuestTcx,guestTcxKey,parseGuestTcx,planGuestTcx,TCX_BYTES,type TcxActivity} from "@/lib/guest-tcx";
 const decimal=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
@@ -10,7 +11,8 @@ function Btn({name,disabled=false,fn}:{name:string;disabled?:boolean;fn:()=>void
  const {colors}=useGuestAppearance();
  return <Pressable accessibilityRole="button" disabled={disabled} onPress={fn} style={{padding:10,borderWidth:1,borderColor:colors.text,borderRadius:10,opacity:disabled?0.55:1}}><Text>{name}</Text></Pressable>;
 }
-export function GuestTcx({mode,sourceFile}:{mode:"import"|"history";sourceFile?:File}){
+export function GuestTcx({mode,sourceFile,ownerId}:{ownerId?:string;mode:"import"|"history";sourceFile?:File}){
+ const storageKey=activityStorageKey(ownerId,guestTcxKey);
  const [saved,setSaved]=useState<TcxActivity[]|null>(null);
  const [incoming,setIncoming]=useState<TcxActivity[]|null>(null);
  const [message,setMessage]=useState("");
@@ -19,9 +21,9 @@ export function GuestTcx({mode,sourceFile}:{mode:"import"|"history";sourceFile?:
  const [rowAt,setRowAt]=useState(0);
  useEffect(()=>{
   let alive=true;
-  if(Platform.OS==="web")void appStorage.getItem(guestTcxKey).then(decodeGuestTcx).then(x=>{if(alive)setSaved(x)}).catch(()=>{if(alive)setMessage("TCX history could not be read. No changes were made.")});
+  if(Platform.OS==="web")void appStorage.getItem(storageKey).then(decodeGuestTcx).then(x=>{if(alive)setSaved(x)}).catch(()=>{if(alive)setMessage("TCX history could not be read. No changes were made.")});
   return()=>{alive=false};
- },[]);
+ },[storageKey]);
  async function choose(file:File){
   setBusy(true);setMessage("");setIncoming(null);
   try{
@@ -37,14 +39,14 @@ export function GuestTcx({mode,sourceFile}:{mode:"import"|"history";sourceFile?:
   setBusy(true);setMessage("");
   try {
    if(!navigator.locks)throw Error("Secure browser storage locking is unavailable. Nothing was imported.");
-   await navigator.locks.request(guestTcxKey,async()=>{
-    const latest=decodeGuestTcx(await appStorage.getItem(guestTcxKey));
+   await navigator.locks.request(storageKey,async()=>{
+    const latest=decodeGuestTcx(await appStorage.getItem(storageKey));
     const result=planGuestTcx(incoming,latest);
     if(result.conflicts)throw Error("An existing activity has different totals. No changes were made.");
     if(!result.adds.length){setSaved(latest);setIncoming(null);setMessage("Already imported. Nothing changed.");return;}
     if(result.adds.length!==preview.adds.length)throw Error("History changed in another tab. Choose the file again to review it.");
     const all=[...latest,...result.adds];if(all.length>10000)throw Error("Browser-local TCX activity limit reached.");
-    await appStorage.setItem(guestTcxKey,JSON.stringify(all));
+    await appStorage.setItem(storageKey,JSON.stringify(all));
     setSaved(all);setIncoming(null);setMessage(`Imported ${result.adds.length} completed TCX activities.`);
    });
   }catch(e){setMessage(e instanceof Error?e.message:"Unable to save the import.");}

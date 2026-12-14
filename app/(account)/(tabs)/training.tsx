@@ -1,3 +1,4 @@
+import {activityDescription,loadAccountActivities} from "@/lib/account-activity-history";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, createElement } from "react";
 import { Alert, Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View } from "react-native";
@@ -214,6 +215,15 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const [selectedDateIso, setSelectedDateIso] = useState(() => validWorkoutDate(date)?date:toIsoDate(new Date()));
   const [journal,setJournal]=useState<Journal>({});
   const [nativeRows,setNativeRows]=useState<NativeRow[]>([]);
+  const [activities,setActivities]=useState<Awaited<ReturnType<typeof loadAccountActivities>>>({rows:[],incomplete:false});
+  const [activityPage,setActivityPage]=useState(1);
+  useEffect(()=>setActivityPage(1),[selectedDateIso]);
+  useFocusEffect(useCallback(()=>{
+    let active=true;
+    if(Platform.OS==="web")void loadAccountActivities(ownerId).then(r=>{if(active)setActivities(r);})
+      .catch(()=>{if(active)setActivities({rows:[],incomplete:true});});
+    return ()=>{active=false;};
+  },[ownerId]));
   const [diaryReady,setDiaryReady]=useState(false);
   const [diaryMessage,setDiaryMessage]=useState("");
   const [copyOpen,setCopyOpen]=useState(false);
@@ -271,6 +281,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const selectedDay: WorkoutDay = {id:selectedDateIso,dayLabel:getRelativeDayLabel(selectedDate),focus:"Workout log",
     exercises:datedExercises(selectedDateIso,journal,trackSets)};
   const selectedNative = useMemo(()=>nativeRows.filter(row=>row.date===selectedDateIso),[nativeRows,selectedDateIso]);
+  const selectedActivities=useMemo(()=>activities.rows.filter(row=>row.date===selectedDateIso),[activities.rows,selectedDateIso]);
   const exactLegacy = !selectedNative.length ? fitNotesSummary?.recentSessions.find(entry=>entry.date.slice(0,10)===selectedDateIso) : undefined;
   const previousDate = addDays(selectedDate, -1);
   const nextDate = addDays(selectedDate, 1);
@@ -313,10 +324,10 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   );
 
   const importedWorkouts = useMemo<CalendarWorkout[]>(()=>{
-    const days = new Map<string,{names:Set<string>;categories:Set<ExerciseCategory>}>();
+    const days = new Map<string,{names:Set<string>;categories:Set<ExerciseCategory>;activities:number}>();
     function record(day:string,name:string,category:string){
       if(!validWorkoutDate(day)||!name)return;
-      const node=days.get(day)??{names:new Set<string>(),categories:new Set<ExerciseCategory>()};
+      const node=days.get(day)??{names:new Set<string>(),categories:new Set<ExerciseCategory>(),activities:0};
       node.names.add(name);
       if(Object.prototype.hasOwnProperty.call(categoryColors,category))node.categories.add(category as ExerciseCategory);
       days.set(day,node);
@@ -327,10 +338,15 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     for(const [key,sets] of Object.entries(trackSets)){
       const [day,name]=splitSessionKey(key);if(sets.length)record(day,name,"");
     }
-    return [...days.entries()].sort((a,b)=>b[0].localeCompare(a[0])).map(([date,{names,categories}])=>({
-      id:date,date,categories:[...categories],names:[...names],summary:`${names.size} exercises`
+    for(const row of activities.rows){
+      const node=days.get(row.date)??{names:new Set<string>(),categories:new Set<ExerciseCategory>(),activities:0};
+      node.activities++;
+      days.set(row.date,node);
+    }
+    return [...days.entries()].sort((a,b)=>b[0].localeCompare(a[0])).map(([date,{names,categories,activities}])=>({
+      id:date,date,categories:[...categories],names:[...names],summary:[names.size?`${names.size} ${names.size===1?"exercise":"exercises"}`:null,activities?`${activities} imported activit${activities===1?"y":"ies"}`:null].filter(Boolean).join(" · ")
     }));
-  },[fitNotesSummary,journal,nativeRows,trackSets]);
+  },[activities.rows,fitNotesSummary,journal,nativeRows,trackSets]);
 
   const groupedImportedWorkouts = useMemo(() => groupByMonth(importedWorkouts), [importedWorkouts]);
   const categoryExercises = useMemo(() => {
@@ -748,9 +764,19 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           {exactLegacy.exercises.map((e,i)=><Text key={i} style={styles.exerciseCardTitle}>{e.exerciseName} · {e.setCount} sets</Text>)}
         </Card>:null}
 
+        {activities.incomplete?<Text accessibilityLiveRegion="polite" style={styles.placeholderText}>Some local activity history could not be read. No history was changed.</Text>:null}
+        {selectedActivities.length ? <Card>
+          <Text accessibilityRole="header" style={styles.cardTitle}>Imported activities on {formatHistoryLabel(selectedDateIso)}</Text>
+          <Text style={styles.placeholderText}>These completed activity summaries stay separate from strength sets and from each other across formats.</Text>
+          {selectedActivities.slice(0,activityPage*20).map(row=><View key={row.key} style={styles.modeBodySpacing}>
+            <Text style={styles.exerciseCardTitle}>{row.source}</Text>
+            <Text style={styles.setRowText}>{activityDescription(row)}</Text>
+          </View>)}
+          {selectedActivities.length>activityPage*20?<Pressable accessibilityRole="button" onPress={()=>setActivityPage(page=>page+1)}><Text style={styles.exerciseCardTitle}>Show more imported activities</Text></Pressable>:null}
+        </Card>:null}
         {!selectedDay.exercises.length ? (
           <Card>
-            <Text style={styles.emptyStateText}>{selectedNative.length||exactLegacy?"No manual sets logged for this date.":"No exercises logged for this date."}</Text>
+            <Text style={styles.emptyStateText}>{selectedNative.length||exactLegacy||selectedActivities.length?"No manual sets logged for this date.":"No exercises logged for this date."}</Text>
           </Card>
         ) : (
           <>
@@ -1357,6 +1383,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                         {date.getDate()}
                       </Text>
                       <View style={styles.calendarDots}>
+                        {workout&&!workout.categories.length ? <View style={[styles.calendarDot,{backgroundColor:colors.accent}]} />:null}
                         {(workout?.categories ?? []).slice(0, 4).map((category) => (
                           <View key={`${iso}-${category}`} style={[styles.calendarDot, { backgroundColor: categoryColors[category] }]} />
                         ))}

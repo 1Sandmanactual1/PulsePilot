@@ -1,4 +1,5 @@
 import re
+from runpy import run_path
 import os, sys, time, json, base64, threading, subprocess
 from pathlib import Path
 from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
@@ -6,6 +7,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 dist=Path(sys.argv[1]).resolve()
 fixture_path=Path(sys.argv[2]).resolve()
+activity=run_path(str(Path(__file__).with_name("completed-activity-fixtures.py")))
 provider_bridge=Path(__file__).with_name('coach-import-provider-boundary.cjs').resolve()
 now=int(time.time())
 ids={'a':'11111111-1111-4111-8111-111111111111','b':'22222222-2222-4222-8222-222222222222'}
@@ -97,6 +99,33 @@ with sync_playwright() as w:
  file.set_input_files(str(fixture_path))
  button('Import native backup to original dates').click(timeout=18000)
  p.get_by_text('Imported 4 native backup sets on their original dates.',exact=True).wait_for()
+ def upload(name,content):
+  file.set_input_files({'name':name,'mimeType':'application/octet-stream','buffer':content})
+ upload('export.xml',activity['APPLE'])
+ button('Import completed Apple Health sessions').click()
+ expect(p.get_by_text('Imported 1 completed Apple Health session.',exact=True)).to_be_visible()
+ upload('export.zip',activity['apple_zip']())
+ expect(p.get_by_text('0 new Apple Health sessions; 1 already imported; 0 conflicting matches.',exact=True)).to_be_visible()
+ upload('later-conflict.xml',activity['APPLE'].replace(b'totalDistance="1"',b'totalDistance="2"'))
+ expect(p.get_by_text('0 new Apple Health sessions; 0 already imported; 1 conflicting matches.',exact=True)).to_be_visible()
+ expect(button('Import completed Apple Health sessions')).to_be_disabled()
+ upload('activity.tcx',activity['TCX'])
+ button('Import completed activities').click()
+ expect(p.get_by_text('Imported 1 completed TCX activities.',exact=True)).to_be_visible()
+ upload('activity.fit',activity['fit']())
+ button('Import completed FIT sessions').click()
+ expect(p.get_by_text('Imported 1 completed FIT session.',exact=True)).to_be_visible()
+ upload('invalid.fit',b'incomplete')
+ expect(p.get_by_text('Choose a Garmin activity FIT file up to 4 MB.',exact=True)).to_be_visible()
+ p.reload();training();day('2026-12-05')
+ combined=p.get_by_role('heading',name=re.compile('Imported activities on')).locator('..')
+ expect(combined.get_by_text(re.compile(r'Walking.*25 min.*1.61 km'))).to_be_visible()
+ expect(combined.get_by_text(re.compile(r'Biking.*30 min.*7.2 km'))).to_be_visible()
+ expect(combined.get_by_text(re.compile(r'Running.*15 min.*2.5 km'))).to_be_visible()
+ expect(p.get_by_text('ignored-private-marker',exact=False)).to_have_count(0)
+ expect(p.get_by_role('heading',name=re.compile('Imported workout on'))).to_have_count(0)
+ day('2026-12-06')
+ expect(p.get_by_role('heading',name=re.compile('Imported activities on'))).to_have_count(0)
  training();day('2026-12-07')
  p.get_by_role('heading',name=re.compile('Imported workout on')).wait_for()
  assert p.get_by_text('Fictional Press',exact=True).count()==2
@@ -119,10 +148,15 @@ with sync_playwright() as w:
  expect(p.get_by_text('Fictional Press',exact=True)).to_have_count(0)
  settings();p.get_by_text('Sign out',exact=True).click()
  p.get_by_placeholder('you@example.com').wait_for()
- signin('b');training();day('2026-12-07')
+ p.goto(base+'/guest')
+ expect(p.get_by_text(re.compile('min reported duration|FIT activity history|TCX activity history'))).to_have_count(0)
+ signin('b');training();day('2026-12-05')
+ expect(p.get_by_role('heading',name=re.compile('Imported activities on'))).to_have_count(0)
+ day('2026-12-07')
  expect(p.get_by_text('Fictional Press',exact=True)).to_have_count(0)
  settings();expect(weight).to_have_value('181')
  assert p.evaluate('document.documentElement.scrollWidth <= 390')
+ print('PASS 390px signed-in Apple XML and ZIP dedupe, conflicting activity no overwrite, synthetic FIT and TCX, invalid FIT, original source dates and units, no fabricated sets, no guest or account B bleed.')
  print('PASS 390px: one chooser, original dates Jan-independent, prior/same-week weekday separation, read-only imports, copy to empty day as planned only, reload persistence, no overwrite, owner isolation, verified profile success and denial. Actual browser with mocked API.')
  browser.close()
 srv.shutdown()

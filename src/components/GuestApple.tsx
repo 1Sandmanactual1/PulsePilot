@@ -3,6 +3,7 @@ import {useEffect,useState} from "react";
 import {Platform,Pressable,View} from "react-native";
 import {GuestText as Text} from "@/components/GuestFrame";
 import {useGuestAppearance} from "@/components/GuestAppearance";
+import {activityStorageKey} from "@/lib/account-activity-history";
 import {appStorage} from "@/lib/storage";
 import {guestAppleKey,planGuestApple,parseGuestApple,readGuestApple,appleBytes,type AppleWorkout} from "@/lib/guest-apple";
 const num=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
@@ -11,7 +12,8 @@ function Button({name,run,disabled=false}:{name:string;run:()=>void;disabled?:bo
  const {colors}=useGuestAppearance();
  return <Pressable accessibilityRole="button" disabled={disabled} onPress={run} style={{padding:10,borderWidth:1,borderRadius:10,borderColor:colors.text,opacity:disabled?0.5:1}}><Text>{name}</Text></Pressable>;
 }
-export function GuestApple({mode,sourceFile,onFileRead}:{mode:"import"|"history";sourceFile?:File;onFileRead?:(file:File)=>void}){
+export function GuestApple({mode,sourceFile,onFileRead,ownerId}:{ownerId?:string;mode:"import"|"history";sourceFile?:File;onFileRead?:(file:File)=>void}){
+ const storageKey=activityStorageKey(ownerId,guestAppleKey);
  const [saved,setSaved]=useState<AppleWorkout[]|null>(null);
  const [incoming,setIncoming]=useState<AppleWorkout[]|null>(null);
  const [busy,setBusy]=useState(false);
@@ -20,9 +22,9 @@ export function GuestApple({mode,sourceFile,onFileRead}:{mode:"import"|"history"
  const [page,setPage]=useState(0);
  useEffect(()=>{
   let active=true;
-  if(Platform.OS==="web")void appStorage.getItem(guestAppleKey).then(readGuestApple).then(r=>{if(active)setSaved(r);}).catch(()=>{if(active)setMessage("Existing Apple Health history could not be read. No changes were made.");});
+  if(Platform.OS==="web")void appStorage.getItem(storageKey).then(readGuestApple).then(r=>{if(active)setSaved(r);}).catch(()=>{if(active)setMessage("Existing Apple Health history could not be read. No changes were made.");});
   return()=>{active=false;};
- },[]);
+ },[storageKey]);
  useEffect(()=>{
   let active=true;
   if(Platform.OS==="web"&&mode==="import"&&sourceFile){
@@ -44,14 +46,14 @@ export function GuestApple({mode,sourceFile,onFileRead}:{mode:"import"|"history"
   setBusy(true);setMessage("");
   try{
    if(!navigator.locks)throw Error("Secure browser storage locking is unavailable. No changes were made.");
-   await navigator.locks.request(guestAppleKey,async()=>{
-    const old=readGuestApple(await appStorage.getItem(guestAppleKey)), now=planGuestApple(incoming,old);
+   await navigator.locks.request(storageKey,async()=>{
+    const old=readGuestApple(await appStorage.getItem(storageKey)), now=planGuestApple(incoming,old);
     if(now.conflicts)throw Error("A saved Apple Health summary conflicts; nothing overwritten.");
     if(!now.added.length){setIncoming(null);setSaved(old);setMessage("Apple Health activities already imported. Nothing changed.");return;}
     if(now.added.length!==preview.added.length)throw Error("Local history changed. Select the file again to preview it.");
     const next=[...old,...now.added];
     if(next.length>10000)throw Error("Browser-local Apple Health history limit reached.");
-    await appStorage.setItem(guestAppleKey,JSON.stringify(next));setIncoming(null);setSaved(next);
+    await appStorage.setItem(storageKey,JSON.stringify(next));setIncoming(null);setSaved(next);
     setMessage(`Imported ${now.added.length} completed Apple Health ${now.added.length===1?"session":"sessions"}.`);
    });
   }catch(e){setMessage(e instanceof Error?e.message:"Could not save Apple Health history.");}

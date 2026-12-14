@@ -2,6 +2,9 @@ import { useRouter } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
+import {GuestApple} from "@/components/GuestApple";
+import {GuestFit} from "@/components/GuestFit";
+import {GuestTcx} from "@/components/GuestTcx";
 import { NativeFitNotes } from "@/components/NativeFitNotes";
 import { ownerNativeStore } from "@/lib/fitnotes-native-browser";
 import { Card } from "@/components/Card";
@@ -59,7 +62,7 @@ export default function SettingsScreen() {
   const importRef=useRef(false);
   const [importBusy,setImportBusy]=useState(false);
   const [importMessage,setImportMessage]=useState("");
-  const [backupFile,setBackupFile]=useState<{file:File;seq:number}|null>(null);
+  const [selectedFile,setSelectedFile]=useState<{file:File;seq:number;ownerId:string;kind:"native"|"apple"|"fit"|"tcx"}|null>(null);
   const uploadSequence=useRef(0);
 
   useEffect(() => {
@@ -120,11 +123,13 @@ export default function SettingsScreen() {
 
   async function chooseWorkoutFile(file:File|null){
     if(!file||!session?.user.id||importRef.current)return;
-    setImportMessage("");setBackupFile(null);
+    setImportMessage("");setSelectedFile(null);
     if(/\.fitnotes$/i.test(file.name)){
       if(file.size<512||file.size>32*1024*1024){setImportMessage("Choose a valid workout backup no larger than 32 MB.");return;}
-      setBackupFile({file,seq:++uploadSequence.current});return;
+      setSelectedFile({file,seq:++uploadSequence.current,ownerId:session.user.id,kind:"native"});return;
     }
+    const kind=/\.(xml|zip)$/i.test(file.name)?"apple":/\.fit$/i.test(file.name)?"fit":/\.tcx$/i.test(file.name)?"tcx":null;
+    if(kind){setSelectedFile({file,seq:++uploadSequence.current,ownerId:session.user.id,kind});return;}
     if(!/\.csv$/i.test(file.name)){setImportMessage("This file type isn’t supported for signed-in imports yet. Nothing was changed.");return;}
     if(!file.size||file.size>5_000_000){setImportMessage("Choose a nonempty workout CSV no larger than 5 MB.");return;}
     importRef.current=true;setImportBusy(true);
@@ -318,13 +323,18 @@ export default function SettingsScreen() {
 
       {Platform.OS==="web" && session ? <Card>
         <Text style={styles.cardTitle}>Import workout history</Text>
-        <Text style={styles.helper}>Choose a workout export or backup. Signed-in support: .fitnotes backups for dated sets, and compatible workout CSV files for summaries. Other formats aren’t available in signed-in mode yet.</Text>
-        <Text style={styles.helper}>Imported backup sets are saved to this account on this browser. Guest and other account histories stay separate.</Text>
-        {React.createElement("input",{type:"file",accept:".fitnotes,.csv",disabled:importBusy,"aria-label":"Choose workout history file",
+        <Text style={styles.helper}>Choose a workout export or backup: .fitnotes for dated sets, compatible .csv summaries, completed .fit or .tcx activities, or Apple Health export.xml or export ZIP.</Text>
+        <Text style={styles.helper}>Backups and activity files are read in this browser. Saved activity summaries stay with this account here and appear on their original dates in Training. Guest and other account histories stay separate.</Text>
+        {React.createElement("input",{type:"file",accept:".fitnotes,.csv,.fit,.tcx,.xml,.zip",disabled:importBusy,"aria-label":"Choose workout history file",
           onChange:(event:{currentTarget:HTMLInputElement})=>{const file=event.currentTarget.files?.[0]??null;event.currentTarget.value="";void chooseWorkoutFile(file);}})}
         {importBusy?<Text accessibilityLiveRegion="polite" style={styles.helper}>Reading workout file…</Text>:null}
         {importMessage?<Text accessibilityLiveRegion="polite" style={styles.helper}>{importMessage}</Text>:null}
-        {backupFile?<NativeFitNotes key={session.user.id+":"+backupFile.seq} accountId={session.user.id} mode="import" store={ownerNativeStore} sourceFile={backupFile.file}/>:null}
+        {selectedFile?.ownerId===session.user.id ? (
+          selectedFile.kind==="native" ? <NativeFitNotes key={selectedFile.seq} accountId={session.user.id} mode="import" store={ownerNativeStore} sourceFile={selectedFile.file}/>
+          : selectedFile.kind==="apple" ? <GuestApple key={selectedFile.seq} ownerId={session.user.id} mode="import" sourceFile={selectedFile.file}/>
+          : selectedFile.kind==="fit" ? <GuestFit key={selectedFile.seq} ownerId={session.user.id} mode="import" sourceFile={selectedFile.file}/>
+          : <GuestTcx key={selectedFile.seq} ownerId={session.user.id} mode="import" sourceFile={selectedFile.file}/>
+        ) : null}
       </Card> : null}
       <Card>
         <Text style={styles.cardTitle}>Recent CSV summaries</Text>
