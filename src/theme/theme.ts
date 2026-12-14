@@ -1,17 +1,10 @@
+import { darkGuestColors } from "./guest-theme";
+
 export const colors = {
-  background: "#F4EFE5",
-  surface: "#FFF9F1",
-  surfaceMuted: "#F5EEE2",
-  card: "#FFFFFF",
-  text: "#181311",
-  muted: "#6D655D",
-  border: "#E1D7C8",
-  accent: "#D65A31",
-  accentSoft: "#FFE5D2",
-  success: "#2F6B53",
-  warning: "#B88016",
-  danger: "#A8432A",
-  shadow: "rgba(35, 23, 15, 0.10)"
+  ...darkGuestColors,
+  accent: darkGuestColors.action,
+  warning: "#F1C66C",
+  shadow: "rgba(0, 0, 0, 0.25)"
 };
 
 export const spacing = {

@@ -1,3 +1,4 @@
+import { useRouter } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
@@ -41,6 +42,7 @@ const providerContent = {
 } as const;
 
 export default function SettingsScreen() {
+  const router = useRouter();
   const { preferences, updatePreferences, markIntegrationConnected, recordFitNotesImport, profile, updateProfile, fitNotesImports } = useAppState();
   const { signOut, session } = useAuth();
   const [hydrationTime, setHydrationTime] = useState(preferences.hydration.reminderTime);
@@ -382,6 +384,9 @@ export default function SettingsScreen() {
 
       <Card>
         <Text style={styles.cardTitle}>Weekly strength check-ins</Text>
+        <Pressable accessibilityRole="button" onPress={() => router.push("/check-ins")}>
+          <Text style={styles.integrationActionText}>Open check-ins</Text>
+        </Pressable>
         <ToggleRow
           description="Ask at the start and end of the week if you feel stronger, the same, or weaker."
           label="Enable weekly check-ins"

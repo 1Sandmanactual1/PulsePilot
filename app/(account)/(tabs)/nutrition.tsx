@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useLocalSearchParams } from "expo-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
+import { BrandedFoodLookup } from "@/components/BrandedFoodLookup";
 import { Card } from "@/components/Card";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
@@ -46,6 +48,15 @@ const emptyForm: FoodForm = {
 };
 
 export default function NutritionScreen() {
+  const { quick } = useLocalSearchParams<{quick?:string}>();
+  const quickHandled = useRef<string | undefined>(undefined);
+  const nameInput = useRef<TextInput>(null);
+  useEffect(() => {
+    if (typeof quick === "string" && quickHandled.current !== quick) {
+      quickHandled.current = quick;
+      nameInput.current?.focus();
+    }
+  }, [quick]);
   const {
     nutrition,
     profile,
@@ -462,7 +473,13 @@ export default function NutritionScreen() {
 
       <Card>
         <Text style={styles.cardTitle}>Log food in PulsePilot</Text>
+        {Platform.OS === "web" ? <BrandedFoodLookup disabled={false} onApply={(name, amounts) => {
+          setForm(current => ({...current,name,calories:amounts.calories,proteinGrams:amounts.protein,
+            carbsGrams:amounts.carbohydrates,fatGrams:amounts.fat}));
+        }}/> : null}
         <TextInput
+          ref={nameInput}
+          accessibilityLabel="Food name"
           onChangeText={(value) => setForm((current) => ({ ...current, name: value }))}
           placeholder="Food name"
           placeholderTextColor={colors.muted}
@@ -484,6 +501,7 @@ export default function NutritionScreen() {
           <TextInput
             keyboardType="numeric"
             onChangeText={(value) => setForm((current) => ({ ...current, calories: value }))}
+            accessibilityLabel="Food calories (kcal)"
             placeholder="Calories"
             placeholderTextColor={colors.muted}
             style={styles.miniInput}

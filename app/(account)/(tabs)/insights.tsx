@@ -15,14 +15,14 @@ export default function InsightsScreen() {
   return (
     <ScreenContainer>
       <SectionHeader
-        eyebrow="Insights"
-        title="Averages, sync rules, and recommendation logic"
-        description="This screen should explain where PulsePilot is getting its numbers from and how it is deciding what to change."
+        eyebrow="Progress"
+        title="Your trends"
+        description="See your logged progress and where each reading comes from."
       />
 
       <Card>
         <Text style={styles.cardTitle}>Vital averages</Text>
-        {averages ? (
+        {vitalsStatus === "live" && averages ? (
           <>
             <StatRow label="Daily avg resting heart rate" value={`${averages.daily.restingHeartRate} bpm`} />
             <StatRow label="Weekly avg resting heart rate" value={`${averages.weekly.restingHeartRate} bpm`} />
@@ -34,14 +34,14 @@ export default function InsightsScreen() {
           <Text style={styles.body}>No Garmin history is available yet.</Text>
         )}
         <Text style={styles.helper}>
-          Source status: {vitalsStatus === "live" ? "live Garmin snapshot" : "demo planning baseline until Garmin is connected"}.
+          Source status: {vitalsStatus === "live" ? "live Garmin snapshot" : "Garmin not connected"}.
         </Text>
       </Card>
 
       <Card>
         <Text style={styles.cardTitle}>Recovery + nutrition summary</Text>
         <Text style={styles.body}>
-          Goal: {getGoalLabel(profile.goal)}. Latest readiness inputs: sleep {vitals.sleepHours}h, body battery {vitals.bodyBattery}, calories {nutrition.caloriesConsumed} of {nutrition.caloriesTarget}.
+          Goal: {getGoalLabel(profile.goal)}. {vitalsStatus === "live" ? `Latest Garmin reading: ${vitals.sleepHours}h sleep, body battery ${vitals.bodyBattery}.` : "No current Garmin readings."} Calories: {nutrition.caloriesConsumed} of {nutrition.caloriesTarget}.
         </Text>
         <Text style={styles.body}>Current weekly strength feeling: {currentFeeling ?? "not answered yet"}.</Text>
       </Card>

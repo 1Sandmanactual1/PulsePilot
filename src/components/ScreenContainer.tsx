@@ -29,7 +29,11 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.lg
   },
   inner: {
+    width: "100%",
+    maxWidth: 788,
+    alignSelf: "center",
     gap: spacing.md,
-    paddingHorizontal: spacing.md
+    paddingHorizontal: spacing.md,
+    paddingBottom: 76
   }
 });

@@ -1,3 +1,4 @@
+import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
@@ -22,6 +23,7 @@ const goalOptions: FitnessGoal[] = [
 ];
 
 export default function TodayScreen() {
+  const router = useRouter();
   const {
     profile,
     vitals,
@@ -45,7 +47,7 @@ export default function TodayScreen() {
     {
       id: "coach-welcome",
       role: "assistant",
-      text: "I’m your PulsePilot coach. Ask me about your calories, workouts, or meal plan, or tell me a change you want me to make.",
+      text: "Describe the plan change you want to preview. Nothing changes until you confirm.",
       createdAt: new Date().toISOString()
     }
   ]);
@@ -157,19 +159,28 @@ export default function TodayScreen() {
     <ScreenContainer>
       <SectionHeader
         eyebrow="Today"
-        title="Daily optimization dashboard"
-        description="PulsePilot should become your hub, but Garmin recovery is only truly live once Garmin partner access is in place."
+        title="Your daily dashboard"
+        description="Pick up your workout, food diary, or progress from here."
       />
+
+      <Card>
+        <View style={styles.goalRow}>
+          {([{label:"Open training",path:"/training"},{label:"Open food diary",path:"/nutrition"},{label:"View progress",path:"/insights"}] as const).map(item =>
+            <Pressable key={item.path} accessibilityRole="button" onPress={() => router.push(item.path)} style={styles.goalButton}>
+              <Text style={styles.goalButtonText}>{item.label}</Text>
+            </Pressable>)}
+        </View>
+      </Card>
 
       <Card>
         <Text style={styles.cardTitle}>Garmin sync status</Text>
         <Text style={styles.body}>
           {liveGarmin
             ? "Live Garmin daily metrics are connected. PulsePilot is reading your latest saved Garmin snapshot."
-            : "Garmin live sync is not connected yet, so PulsePilot is showing a planning baseline instead of your watch's real-time numbers."}
+            : "Garmin isn’t connected. Connect a supported device to see your readings."}
         </Text>
         <View style={styles.pillRow}>
-          <Pill label={liveGarmin ? "Live Garmin data" : "Demo baseline until Garmin sync"} tone={liveGarmin ? "success" : "accent"} />
+          <Pill label={liveGarmin ? "Live Garmin data" : "Garmin not connected"} tone={liveGarmin ? "success" : "accent"} />
           <Pill label={`Goal: ${getGoalLabel(profile.goal)}`} />
         </View>
       </Card>
@@ -178,9 +189,9 @@ export default function TodayScreen() {
         <Text style={styles.scoreLabel}>Readiness</Text>
         <Text style={styles.scoreValue}>{liveGarmin ? vitals.bodyBattery : "--"}</Text>
         <View style={styles.pillRow}>
-          <Pill label={`${vitals.sleepHours}h sleep`} tone="success" />
+          {liveGarmin ? <Pill label={`${vitals.sleepHours}h sleep`} tone="success" /> : null}
           <Pill label={`${nutrition.waterOz} / ${preferences.hydration.targetOz} oz water`} tone="accent" />
-          <Pill label={`${vitals.steps.toLocaleString()} steps`} />
+          {liveGarmin ? <Pill label={`${vitals.steps.toLocaleString()} steps`} /> : null}
         </View>
         {!liveGarmin ? <Text style={styles.helper}>Connect Garmin to replace the planning baseline with real wearable readings.</Text> : null}
       </Card>
@@ -218,7 +229,7 @@ export default function TodayScreen() {
 
       <Card>
         <Text style={styles.cardTitle}>Daily + weekly averages</Text>
-        {averages ? (
+        {liveGarmin && averages ? (
           <>
             <StatRow label="Daily average heart rate" value={`${averages.daily.restingHeartRate} bpm`} />
             <StatRow label="Weekly average heart rate" value={`${averages.weekly.restingHeartRate} bpm`} />
@@ -239,10 +250,9 @@ export default function TodayScreen() {
       </Card>
 
       <Card>
-        <Text style={styles.cardTitle}>PulsePilot coach</Text>
+        <Text style={styles.cardTitle}>Plan editor</Text>
         <Text style={styles.body}>
-          Ask health questions, or tell me to add or remove a workout or meal-plan item and I can stage the change for
-          confirmation.
+          Preview a workout or meal-plan change before saving it. Use the floating chat button for the AI coach.
         </Text>
         <View style={styles.pillRow}>
           <Pill label={`Accepted changes: ${coachMemory.acceptedActionCount}`} />
@@ -276,7 +286,7 @@ export default function TodayScreen() {
           value={coachInput}
         />
         <Pressable onPress={handleCoachSend} style={styles.coachSend}>
-          <Text style={styles.coachSendText}>Ask PulsePilot coach</Text>
+          <Text style={styles.coachSendText}>Preview plan change</Text>
         </Pressable>
       </Card>
     </ScreenContainer>

@@ -1,7 +1,10 @@
+import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View } from "react-native";
+import { Alert, Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View } from "react-native";
 
 import { Card } from "@/components/Card";
+import { NativeFitNotes } from "@/components/NativeFitNotes";
+import { ownerNativeStore } from "@/lib/fitnotes-native-browser";
 import { MuscleMap } from "@/components/MuscleMap";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { exerciseCategoryOrder, exerciseLibrary } from "@/data/exercise-library";
@@ -28,7 +31,8 @@ type ScreenMode =
   | "exercise-graph"
   | "calendar"
   | "routines"
-  | "new-exercise";
+  | "new-exercise"
+  | "native-history";
 
 type CalendarView = "month" | "list";
 type GraphRange = "1m" | "3m" | "6m" | "1y" | "all";
@@ -217,7 +221,15 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     reorderWorkoutExercise
   } = useAppState();
 
+  const { quick } = useLocalSearchParams<{quick?:string}>();
+  const handledQuick = useRef<string | undefined>(undefined);
   const [mode, setMode] = useState<ScreenMode>("log");
+  useEffect(() => {
+    if (typeof quick === "string" && quick !== handledQuick.current) {
+      handledQuick.current = quick;
+      setMode("categories");
+    }
+  }, [quick]);
   const [selectedDateIso, setSelectedDateIso] = useState(toIsoDate(new Date()));
   const [selectedCategory, setSelectedCategory] = useState<ExerciseCategory>("Abs");
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null);
@@ -602,6 +614,9 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
               <Text style={styles.secondaryActionButtonText}>Routines</Text>
             </Pressable>
           </View>
+          {Platform.OS === "web" ? <Pressable accessibilityRole="button" onPress={() => setMode("native-history")} style={styles.secondaryActionButton}>
+            <Text style={styles.secondaryActionButtonText}>Imported backup history</Text>
+          </Pressable> : null}
         </Card>
 
         {workoutSelection.length ? (
@@ -1309,6 +1324,14 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     );
   }
 
+  if (mode === "native-history") return <ScreenContainer>
+    <Card>
+      <Pressable accessibilityRole="button" onPress={() => setMode("log")} style={styles.secondaryActionButton}>
+        <Text style={styles.secondaryActionButtonText}>Back to training</Text>
+      </Pressable>
+      <NativeFitNotes accountId={ownerId} mode="history" store={ownerNativeStore}/>
+    </Card>
+  </ScreenContainer>;
   if (mode === "categories") return renderCategories();
   if (mode === "category-detail") return renderCategoryDetail();
   if (mode === "routines") return renderRoutines();

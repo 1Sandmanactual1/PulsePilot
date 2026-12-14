@@ -1,11 +1,10 @@
 import {createElement,useEffect,useMemo,useRef,useState} from "react";
 import {Pressable,Text,View} from "react-native";
-import {colors} from "@/theme/theme";
+import {useGuestAppearance} from "@/components/GuestAppearance";
 import {displayLoad,previewNativeBackup,type NativeJournal,type NativePreview,type NativeRow,type NativeStore} from "@/lib/fitnotes-native-browser";
-const ink={color:colors.text} as const;
-const pdfStyle={padding:10,borderWidth:1,borderColor:colors.text,borderRadius:10};
 function B({label,disabled=false,act}:{label:string;disabled?:boolean;act:()=>void}){
- return <Pressable accessibilityRole="button" disabled={disabled} onPress={act} style={{...pdfStyle,opacity:disabled?0.5:1}}><Text style={ink}>{label}</Text></Pressable>;
+ const {colors}=useGuestAppearance();
+ return <Pressable accessibilityRole="button" disabled={disabled} onPress={act} style={{padding:10,borderWidth:1,borderColor:colors.border,borderRadius:10,opacity:disabled?0.5:1}}><Text style={{color:colors.text}}>{label}</Text></Pressable>;
 }
 function rowText(r:NativeRow,unit:"kg"|"lb"){
  if(r.kind==="strength")return `${displayLoad(r.storedKg,unit)} ${unit} × ${r.reps} reps`;
@@ -14,6 +13,8 @@ function rowText(r:NativeRow,unit:"kg"|"lb"){
  return "Unrecognized set format · needs review";
 }
 export function NativeFitNotes({accountId,mode,store,sourceFile}:{accountId:string;mode:"import"|"history";store:NativeStore;sourceFile?:File}){
+ const {colors}=useGuestAppearance();
+ const ink={color:colors.text} as const;
  const alive=useRef(false);
  const [unit,setUnit]=useState<"kg"|"lb">("kg");
  const [journal,setJournal]=useState<NativeJournal|null>(null);
