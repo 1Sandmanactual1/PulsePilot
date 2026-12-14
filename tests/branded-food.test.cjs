@@ -8,7 +8,7 @@ const demo = { fdcId: 101, dataType: "Branded", description: "Fictional oat squa
   publishedDate: "2026-01-01", servingSize: 30, servingSizeUnit: "g",
   labelNutrients: { calories: { value: 120 }, protein: { value: 4.2 }, carbohydrates: { value: 19.5 }, fat: { value: 0 } },
   foodNutrients: [{ unitName: "KCAL", value: 400 }], privateUnexpected: "omit me" };
-const env = { USDA_FDC_LOOKUP_ENABLED: "true", USDA_FDC_API_KEY: "synthetic-key-never-echo" };
+const env = { VERCEL_ENV: "preview", USDA_FDC_LOOKUP_ENABLED: "true", USDA_FDC_API_KEY: "synthetic-key-never-echo" };
 function upstream(value, status = 200) {
   return { ok: status < 400, status, json: async () => value };
 }
@@ -25,7 +25,7 @@ async function invoke({ body = { action: "search", query: "oat squares" }, metho
 test("key + explicit rollout guard: disabled requests make no upstream call", async () => {
   let calls = 0;
   const request = async () => { calls += 1; return upstream({ foods: [] }); };
-  for (const envValue of [{}, { USDA_FDC_API_KEY: "only-key" }, { USDA_FDC_LOOKUP_ENABLED: "true" }]) {
+  for (const envValue of [{ ...env, VERCEL_ENV: "production" }, {}, { USDA_FDC_API_KEY: "only-key" }, { USDA_FDC_LOOKUP_ENABLED: "true" }]) {
     assert.equal((await invoke({ envValue, request })).status, 503);
   }
   assert.equal(calls, 0);

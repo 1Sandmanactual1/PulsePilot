@@ -12,7 +12,7 @@ class LookupFailure extends Error {
 }
 
 async function lookup(input: { action: "search"; query: string } | { action: "label"; fdcId: number }, signal: AbortSignal) {
-  const response = await fetch("/api/food-data", { method: "POST", credentials: "omit", signal,
+  const response = await fetch("/api/food-data", { method: "POST", credentials: "same-origin", signal,
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
   if (!response.ok) throw new LookupFailure(response.status);
   return await response.json() as unknown;

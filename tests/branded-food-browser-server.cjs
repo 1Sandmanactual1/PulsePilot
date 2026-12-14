@@ -8,7 +8,7 @@ const first = { fdcId: 101, dataType: "Branded", description: "Fixture Oat Squar
   gtinUpc: "123456789012", marketCountry: "United States", servingSize: 30, servingSizeUnit: "g",
   labelNutrients: { calories: { value: 120 }, protein: { value: 4.2 }, carbohydrates: { value: 19.5 }, fat: { value: 0 } } };
 const second = { ...first, fdcId: 102, brandName: "Synthetic No Label Co", labelNutrients: undefined };
-const env = { USDA_FDC_LOOKUP_ENABLED: "true", USDA_FDC_API_KEY: "fixture-only-server-secret" };
+const env = { VERCEL_ENV: "preview", USDA_FDC_LOOKUP_ENABLED: "true", USDA_FDC_API_KEY: "fixture-only-server-secret" };
 const search = createHandler({ env, request: async (url, init) => {
   if (url.pathname.endsWith("/foods/search")) {
     const query = JSON.parse(init.body).query;
@@ -22,6 +22,9 @@ const server = http.createServer(async (req, res) => {
   try {
     let pathname = new URL(req.url, "http://localhost").pathname;
     if (pathname === "/api/food-data") {
+      if (!req.headers.cookie?.split("; ").includes("fixture-preview-auth=1")) {
+        res.statusCode = 401; return res.end("Synthetic deployment protection");
+      }
       let body = "";
       for await (const chunk of req) { body += chunk; if (body.length > 512) throw Error("oversized"); }
       req.body = JSON.parse(body);
@@ -34,6 +37,7 @@ const server = http.createServer(async (req, res) => {
     const file = path.resolve(root, "." + pathname);
     if (!file.startsWith(root + path.sep)) { res.statusCode = 404; return res.end(); }
     const body = await fs.readFile(file);
+    if (path.extname(file) === ".html") res.setHeader("Set-Cookie", "fixture-preview-auth=1; HttpOnly; SameSite=Strict; Path=/");
     res.setHeader("Content-Type", types[path.extname(file)] || "application/octet-stream");
     res.end(body);
   } catch { res.statusCode = 404; res.end(); }

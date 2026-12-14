@@ -62,7 +62,13 @@ function createHandler({ env = process.env, request = (...args) => fetch(...args
     if (!input) return send(res, 400, { error: "input" });
     // Leave disabled until the owner installs an abuse/quota guard for this public route.
     const key = env.USDA_FDC_API_KEY?.trim();
-    if (env.USDA_FDC_LOOKUP_ENABLED !== "true" || !key) return send(res, 503, { error: "disabled" });
+    // Temporary QA-only branch: do not merge into production or expose a public preview.
+    const diag = (reason, status) => console.warn(JSON.stringify({ component: "pulse-food-preview",
+      reason, ...(Number.isInteger(status) && status >= 100 && status <= 599 ? { status } : {}) }));
+    if (env.VERCEL_ENV !== "preview" || env.USDA_FDC_LOOKUP_ENABLED !== "true" || !key) {
+      diag("preview_not_configured");
+      return send(res, 503, { error: "disabled" });
+    }
     const searching = input.action === "search";
     const url = new URL(searching ? `${PREFIX}/foods/search` : `${PREFIX}/food/${input.fdcId}`);
     url.searchParams.set("api_key", key);
@@ -76,6 +82,7 @@ function createHandler({ env = process.env, request = (...args) => fetch(...args
         redirect: "error",
         signal: AbortSignal.timeout(5000)
       });
+      diag("usda_http_status", result.status);
       if (result.status === 429) return send(res, 429, { error: "limited" });
       if (!searching && result.status === 404) return send(res, 404, { error: "not_found" });
       if (!result.ok) return send(res, 502, { error: "unavailable" });
@@ -94,6 +101,7 @@ function createHandler({ env = process.env, request = (...args) => fetch(...args
       return details ? send(res, 200, { label: details }) : send(res, 404, { error: "not_found" });
     } catch {
       // Upstream errors can contain the query or a credential; emit neither.
+      diag("usda_transport_or_json");
       return send(res, 502, { error: "unavailable" });
     }
   };
