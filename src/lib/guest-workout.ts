@@ -8,6 +8,8 @@ export type GuestSet = {
   unit: "lb" | "kg";
   reps: number;
   completed?: boolean;
+  exerciseName?: string;
+  notes?: string;
 };
 
 export function localDay(date = new Date()) {
@@ -41,20 +43,27 @@ export function guestSetValues(weightText: string, repsText: string) {
   return { weight, reps };
 }
 
-export function readGuestSets(raw: string | null): GuestSet[] {
-  if (raw === null) return [];
-  const decoded: unknown = JSON.parse(raw);
+export function readGuestLedger(raw: string | null): {rows:GuestSet[]} {
+  if (raw === null) return {rows:[]};
+  const stored = JSON.parse(raw);
+  const decoded: unknown = Array.isArray(stored) ? stored : stored?.rows;
   if (!Array.isArray(decoded) || !decoded.every((row) =>
     row !== null && typeof row === "object" && typeof row.id === "string" &&
     typeof row.exerciseId === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.date) &&
     (row.unit === "lb" || row.unit === "kg") && typeof row.weight === "number" &&
     Number.isFinite(row.weight) && row.weight >= 0 && row.weight <= 100_000 &&
     (row.completed === undefined || typeof row.completed === "boolean") &&
+    (row.exerciseName === undefined || typeof row.exerciseName === "string") &&
+    (row.notes === undefined || typeof row.notes === "string") &&
     Number.isInteger(row.reps) && row.reps >= 1 && row.reps <= 100_000
   ) || new Set(decoded.map((row) => row.id)).size !== decoded.length) {
     throw new Error("Invalid guest workout ledger");
   }
-  return decoded as GuestSet[];
+  return { rows:decoded as GuestSet[] };
+}
+
+export function readGuestSets(raw: string | null): GuestSet[] {
+  return readGuestLedger(raw).rows;
 }
 
 export function stepGuestDraft(input: string, field: "weight" | "reps", step: -1 | 1): string | null {

@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AppState, Pressable, StyleSheet, TextInput, View, type DimensionValue } from "react-native";
+import {parseFitNotes,type Batch} from "@/lib/fitnotes-guest-core.mjs";
+import {planFitNotes} from "@/lib/fitnotes-guest";
+import { createElement, useEffect, useMemo, useRef, useState } from "react";
+import { AppState, Platform, Pressable, StyleSheet, TextInput, View, type DimensionValue } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useLocalSearchParams } from "expo-router";
 
@@ -11,7 +13,7 @@ import {
   guestGraphPoints, guestGraphUnits, GUEST_TRAINING_KEY, readGuestTraining, removeGuestSuperset, stepGuestMonth,
   type GuestGraphMetric, type GuestTraining
 } from "@/lib/guest-training";
-import { GUEST_WORKOUT_KEY, guestRowsForDay, guestSetValues, labelGuestDay, localDay, readGuestSets, stepGuestDay, stepGuestDraft, type GuestSet } from "@/lib/guest-workout";
+import { GUEST_WORKOUT_KEY, guestRowsForDay, guestSetValues, labelGuestDay, localDay, readGuestLedger, stepGuestDay, stepGuestDraft, type GuestSet } from "@/lib/guest-workout";
 import { guestDayParameter } from "@/lib/guest-overview";
 import { appStorage } from "@/lib/storage";
 import { radius, type GuestColors } from "@/theme/guest-theme";
@@ -58,6 +60,14 @@ function GuestScreen() {
   const [chosenDay, setChosenDay] = useState<string | null>(() => guestDayParameter(day));
   const [draftDay, setDraftDay] = useState<string | null>(null);
   const [month, setMonth] = useState(today.slice(0, 7));
+  const [importOpen, setImportOpen]=useState(false);
+  const [importBatch,setImportBatch]=useState<Batch|null>(null);
+  const [importReview,setImportReview]=useState(false);
+  const [skipRows,setSkipRows]=useState<number[]>([]);
+  const [importPage,setImportPage]=useState(0);
+  const [importBusy,setImportBusy]=useState(false);
+  const pickVersion=useRef(0);
+  const rawLedger=useRef<string|null>(null);
   const [rows, setRows] = useState<GuestSet[]>([]);
   const [training, setTraining] = useState<GuestTraining>(emptyGuestTraining);
   const [routineName, setRoutineName] = useState("");
@@ -74,11 +84,11 @@ function GuestScreen() {
   useEffect(() => {
     let active = true;
     void Promise.allSettled([
-      appStorage.getItem(GUEST_WORKOUT_KEY).then(readGuestSets),
+      appStorage.getItem(GUEST_WORKOUT_KEY).then(raw=>({raw,ledger:readGuestLedger(raw)})),
       appStorage.getItem(GUEST_TRAINING_KEY).then(readGuestTraining)
     ]).then(([setData, layoutData]) => {
       if (!active) return;
-      if (setData.status === "fulfilled") { setRows(setData.value); setReadStatus("ready"); }
+      if (setData.status === "fulfilled") { rawLedger.current=setData.value.raw; setRows(setData.value.ledger.rows); setReadStatus("ready"); }
       else setReadStatus("error");
       if (layoutData.status === "fulfilled") setTraining(layoutData.value);
       else setLayoutUnavailable(true);
@@ -122,13 +132,55 @@ function GuestScreen() {
     if (readStatus !== "ready" || savingRef.current || (key === GUEST_TRAINING_KEY && layoutUnavailable)) return;
     savingRef.current = true;
     setSaving(true);
-    try { await appStorage.setItem(key, JSON.stringify(next)); done(); }
+    try {
+      const serialized=JSON.stringify(next);
+      const write=async()=>{
+        if(key===GUEST_WORKOUT_KEY && await appStorage.getItem(key)!==rawLedger.current) {
+          setNotice("The workout log changed in another tab. Reload before saving."); return;
+        }
+        await appStorage.setItem(key,serialized);
+        if(key===GUEST_WORKOUT_KEY) rawLedger.current=serialized;
+        done();
+      };
+      if (key===GUEST_WORKOUT_KEY && Platform.OS==="web" && typeof navigator!=="undefined" && navigator.locks) {
+        await navigator.locks.request(GUEST_WORKOUT_KEY,write);
+      } else await write();
+    }
     catch { setNotice("Couldn’t save on this device. Your prior log and current inputs haven’t changed."); }
     finally { savingRef.current = false; setSaving(false); }
   }
 
   function saveRows(next: GuestSet[], done: () => void) {
     void persist(GUEST_WORKOUT_KEY, next, () => { setRows(next); done(); });
+  }
+
+  const importedName=(id:string)=>rows.find(r=>r.exerciseId===id&&r.exerciseName)?.exerciseName;
+  const importPlan=useMemo(()=>importBatch ? planFitNotes(importBatch,rows,catalog):null,[importBatch,rows]);
+  async function readImport(file:File) {
+    const version=++pickVersion.current;
+    setImportBatch(null);setImportReview(false);setSkipRows([]);setImportPage(0);setNotice("");setImportBusy(true);
+    try {
+      if(!/\.csv$/i.test(file.name)||file.size>5_000_000) throw Error("Choose a FitNotes CSV export under 5 MB; other apps, backups and formats are not supported.");
+      const batch=await parseFitNotes(await file.text());
+      if(batch.rows.some(r=>r.date>localDay())) throw Error("The CSV contains a future workout date. Check the export dates and try again.");
+      if(version===pickVersion.current)setImportBatch(batch);
+    }catch(error) {
+      if(version===pickVersion.current)setNotice(error instanceof Error ? error.message:"The file could not be read.");
+    }finally{if(version===pickVersion.current)setImportBusy(false);}
+  }
+  function commitImport() {
+    if(!importBatch||!importPlan||importPlan.duplicate||dateLocked||importBusy||(importPlan.overlaps.length&&!importReview))return;
+    const ignored=new Set(skipRows);
+    const added=importPlan.candidates.filter((_,i)=>!ignored.has(i));
+    if (!added.length) {
+      setImportBatch(null);setImportOpen(false);setNotice("All selected rows were skipped. No records changed.");return;
+    }
+    const next=[...rows,...added];
+    void persist(GUEST_WORKOUT_KEY,next,()=>{
+      setRows(next);setImportBatch(null);setImportOpen(false);
+      if(added.length){setChosenDay(added.reduce((last,r)=>r.date>last?r.date:last,added[0].date));}
+      setNotice(`Imported ${added.length} sets on this device; ${ignored.size} reviewed rows skipped.`);
+    });
   }
 
   function saveLayout(next: GuestTraining, done: () => void) {
@@ -260,13 +312,13 @@ function GuestScreen() {
 
   function exerciseRow(id: string) {
     const entry = byId.get(id);
-    const name = entry?.name ?? "previously logged exercise";
+    const name = entry?.name ?? importedName(id) ?? "previously logged exercise";
     const sets = dayRows.filter((row) => row.exerciseId === id);
     const selectedForGroup = activeSelection?.includes(id) ?? false;
     return <View key={id} style={styles.setRow}>
       <View style={styles.split}>
         <View style={styles.flex}>
-          <Text style={styles.heading}>{entry?.name ?? "Previously logged exercise"}</Text>
+          <Text style={styles.heading}>{entry?.name ?? importedName(id) ?? "Previously logged exercise"}</Text>
           {sets.length ? sets.map((row, index) => <SetLine key={row.id} row={row} number={index + 1} />) : <Text style={styles.muted}>No sets logged.</Text>}
         </View>
         {entry ? <Anatomy entry={entry} compact side={entry.category === "Back" || entry.category === "Triceps" ? "back" : "front"} /> : null}
@@ -308,6 +360,37 @@ function GuestScreen() {
           <Action label="Calendar" icon="calendar-outline" compact onPress={() => go("calendar")} />
           <Action label="Routines" icon="layers-outline" compact onPress={() => go("routines")} />
         </View>
+        {Platform.OS==="web" ? <Card>
+          <Action label={importOpen?"Close FitNotes import":"Import FitNotes CSV"} disabled={saveDisabled||dateLocked} onPress={()=>{
+            pickVersion.current++;setImportBusy(false);setImportBatch(null);setNotice("");setImportOpen(!importOpen);
+          }} />
+          {importOpen ? <>
+            <Text>Choose a FitNotes strength-training CSV. Nothing is uploaded. Imported sets and notes stay in guest Training on this browser, not in your signed-in account.</Text>
+            {createElement("input",{type:"file",accept:".csv,text/csv","aria-label":"FitNotes CSV file",disabled:saveDisabled||dateLocked,
+              onChange:(e:{currentTarget:HTMLInputElement})=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void readImport(file);}})}
+            {importBusy ? <Text>Reading CSV on this device…</Text> : null}
+            {importPlan ? <>
+              <Text>{importPlan.candidates.length} sets across {new Set(importPlan.candidates.map(r=>r.date)).size} dates.</Text>
+              {importPlan.duplicate ? <Text>This export was already imported. No records changed.</Text> : <>
+                {importPlan.overlaps.length ? <>
+                  <Text>{importPlan.overlaps.length} existing matches. Select individual CSV rows to skip, or keep intentional repeats.</Text>
+                  {importPlan.overlaps.slice(importPage*20,(importPage+1)*20).map(i=>{
+                    const r=importPlan.candidates[i];
+                    return <Action key={r.id} label={`${skipRows.includes(i)?"Skip":"Keep"} row ${i+1}: ${r.date}, ${r.exerciseName}, ${setText(r)}`}
+                      selected={skipRows.includes(i)} onPress={()=>{setImportReview(false);setSkipRows(skipRows.includes(i)?skipRows.filter(v=>v!==i):[...skipRows,i]);}} />;
+                  })}
+                  <View style={styles.row}>
+                    <Action label="Previous matches" disabled={importPage===0} onPress={()=>setImportPage(importPage-1)} />
+                    <Action label="Next matches" disabled={(importPage+1)*20>=importPlan.overlaps.length} onPress={()=>setImportPage(importPage+1)} />
+                  </View>
+                  <Action label="Confirm overlap decisions" selected={importReview} onPress={()=>setImportReview(true)} />
+                </> : null}
+                <Action label={`Import ${importPlan.candidates.length-skipRows.length} sets`} primary onPress={commitImport}
+                  disabled={saveDisabled||dateLocked||importBusy||Boolean(importPlan.overlaps.length&&!importReview)} />
+              </>}
+            </> : null}
+          </> : null}
+        </Card> : null}
         <Card>
           <Text accessibilityRole="header" style={styles.heading}>Exercises</Text>
           {readStatus === "ready" ? <Text style={styles.muted}>{completedToday} completed {completedToday === 1 ? "set" : "sets"} for this day</Text> : null}
@@ -388,7 +471,7 @@ function GuestScreen() {
         {backAction}
         <View style={styles.split}>
           <View style={styles.flex}>
-            <Text accessibilityRole="header" style={styles.heading}>{selected?.name ?? "Previously logged exercise"}</Text>
+            <Text accessibilityRole="header" style={styles.heading}>{selected?.name ?? importedName(exerciseId) ?? "Previously logged exercise"}</Text>
             {selected ? <Text style={styles.muted}>{selected.primaryMuscles.join(", ") || "No primary muscles listed"}</Text> : null}
           </View>
           {selected ? <Anatomy entry={selected} side={side} /> : null}
@@ -451,7 +534,7 @@ function GuestScreen() {
           {!history.length ? <Text>No recorded sets for this exercise yet.</Text> : null}
           {history.map(({ date: day, sets }) => <View key={day} style={styles.setRow}>
             <Text style={styles.heading}>{labelGuestDay(day)}</Text>
-            {sets.map((row) => <Text key={row.id}>{setText(row)}{row.completed === false ? " · not complete" : ""}</Text>)}
+            {sets.map((row) => <Text key={row.id}>{setText(row)}{row.notes ? ` · ${row.notes}` : ""}{row.completed === false ? " · not complete" : ""}</Text>)}
           </View>)}
         </> : null}
         {exerciseTab === "Graph" ? <>
@@ -507,6 +590,7 @@ function SetLine({ row, number }: { row: GuestSet; number: number }) {
     <Text style={styles.setNumber}>{number}</Text>
     <View style={styles.setReading}>
       <Text style={styles.setValue}>{setText(row)}</Text>
+      {row.notes ? <Text style={styles.muted}>{row.notes}</Text> : null}
       <View style={styles.setStatus}>
         <Ionicons aria-hidden name={complete ? "checkmark-circle" : "ellipse-outline"}
           color={complete ? colors.success : colors.muted} size={16} />
