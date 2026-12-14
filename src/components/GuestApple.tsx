@@ -1,3 +1,4 @@
+import {decodeAppleZip} from "@/lib/apple-health-zip.mjs";
 import {useEffect,useState} from "react";
 import {Platform,Pressable,View} from "react-native";
 import {GuestText as Text} from "@/components/GuestFrame";
@@ -10,7 +11,7 @@ function Button({name,run,disabled=false}:{name:string;run:()=>void;disabled?:bo
  const {colors}=useGuestAppearance();
  return <Pressable accessibilityRole="button" disabled={disabled} onPress={run} style={{padding:10,borderWidth:1,borderRadius:10,borderColor:colors.text,opacity:disabled?0.5:1}}><Text>{name}</Text></Pressable>;
 }
-export function GuestApple({mode,sourceFile}:{mode:"import"|"history";sourceFile?:File}){
+export function GuestApple({mode,sourceFile,onFileRead}:{mode:"import"|"history";sourceFile?:File;onFileRead?:(file:File)=>void}){
  const [saved,setSaved]=useState<AppleWorkout[]|null>(null);
  const [incoming,setIncoming]=useState<AppleWorkout[]|null>(null);
  const [busy,setBusy]=useState(false);
@@ -26,10 +27,17 @@ export function GuestApple({mode,sourceFile}:{mode:"import"|"history";sourceFile
   let active=true;
   if(Platform.OS==="web"&&mode==="import"&&sourceFile){
    setBusy(true);setIncoming(null);setMessage("");
-   void (async()=>{if(!/\.xml$/i.test(sourceFile.name)||!sourceFile.size||sourceFile.size>appleBytes)throw Error("Choose Apple Health export.xml up to 12 MB.");return parseGuestApple(await sourceFile.text());})().then(r=>{if(active)setIncoming(r);}).catch(e=>{if(active)setMessage(e.message);}).finally(()=>{if(active)setBusy(false);});
+   void (async()=>{
+    if(/\.zip$/i.test(sourceFile.name)){
+     if(sourceFile.size>30_000_000)throw Error("Apple Health ZIP exceeds 30 MB. Extract export.xml; the XML must be no larger than 12 MB.");
+     return parseGuestApple(await decodeAppleZip(sourceFile));
+    }
+    if(!/\.xml$/i.test(sourceFile.name)||!sourceFile.size||sourceFile.size>appleBytes)throw Error("Choose Apple Health export.xml up to 12 MB.");
+    return parseGuestApple(await sourceFile.text());
+   })().then(r=>{if(active)setIncoming(r);}).catch(e=>{if(active)setMessage(e instanceof Error?e.message:"Could not read this Apple Health file.");}).finally(()=>{if(active){setBusy(false);onFileRead?.(sourceFile);}});
   }
   return()=>{active=false;};
- },[mode,sourceFile]);
+ },[mode,sourceFile,onFileRead]);
  const preview=saved&&incoming?planGuestApple(incoming,saved):null;
  async function commit(){
   if(!preview?.added.length||preview.conflicts||!incoming||busy)return;
@@ -65,7 +73,7 @@ export function GuestApple({mode,sourceFile}:{mode:"import"|"history";sourceFile
  }
  return <View style={{gap:8}}>
   <Text accessibilityRole="header">Apple Health workout preview</Text>
-  <Text>Your file is checked locally. Only completed workout summaries are saved. Full Health records, routes, notes and the original XML are not saved or uploaded.</Text>
+  <Text>Your file is checked locally. Only completed workout summaries are saved. Full Health records, routes, notes and the original export are not saved or uploaded.</Text>
   {busy?<Text>Reading or saving Apple Health activity…</Text>:null}{message?<Text accessibilityLiveRegion="polite">{message}</Text>:null}
   {preview?<><Text>{preview.added.length} new Apple Health sessions; {preview.repeats} already imported; {preview.conflicts} conflicting matches.</Text>
    {preview.added.slice(0,5).map(r=><Text key={r.key}>{r.date} · {info(r)}</Text>)}
