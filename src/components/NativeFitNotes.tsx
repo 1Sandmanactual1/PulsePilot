@@ -13,7 +13,7 @@ function rowText(r:NativeRow,unit:"kg"|"lb"){
  if(r.kind==="distance-time-review")return `${r.durationSeconds} seconds · distance needs unit review (source value ${r.unverifiedDistance.raw}, code ${r.unverifiedDistance.unitCode})`;
  return "Unrecognized set format · needs review";
 }
-export function NativeFitNotes({accountId,mode,store}:{accountId:string;mode:"import"|"history";store:NativeStore}){
+export function NativeFitNotes({accountId,mode,store,sourceFile}:{accountId:string;mode:"import"|"history";store:NativeStore;sourceFile?:File}){
  const alive=useRef(false);
  const [unit,setUnit]=useState<"kg"|"lb">("kg");
  const [journal,setJournal]=useState<NativeJournal|null>(null);
@@ -36,6 +36,7 @@ export function NativeFitNotes({accountId,mode,store}:{accountId:string;mode:"im
   catch(e){if(alive.current)setMessage(e instanceof Error?e.message:"Backup preview could not be read.");}
   finally{if(alive.current)setBusy(false);}
  }
+ useEffect(()=>{if(mode==="import"&&sourceFile)void choose(sourceFile);},[mode,sourceFile]);
  async function save(){
   if(!preview||busy)return;
   setBusy(true);setMessage("");
@@ -81,9 +82,9 @@ export function NativeFitNotes({accountId,mode,store}:{accountId:string;mode:"im
  return <View style={{gap:8}}>
   <Text style={ink}>Android FitNotes backup (.fitnotes)</Text>
   <Text style={ink}>Read in this browser, never uploaded. Review original workout dates before importing. The source file is not changed.</Text>
-  {createElement("input",{type:"file",accept:".fitnotes","aria-label":"Android FitNotes backup file",disabled:busy,onChange:(e:{currentTarget:HTMLInputElement})=>{
+  {!sourceFile?createElement("input",{type:"file",accept:".fitnotes","aria-label":"Android FitNotes backup file",disabled:busy,onChange:(e:{currentTarget:HTMLInputElement})=>{
    const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void choose(file);
-  }})}
+  }}):null}
   {busy?<Text style={ink}>Reading or saving native workout history…</Text>:null}
   {message?<Text style={ink} accessibilityLiveRegion="polite">{message}</Text>:null}
   {counts&&preview?<><Text style={ink}>{counts.sets} sets across {counts.dates} original dates. {counts.incomplete} incomplete; {counts["distance-time-review"]+counts["requires-review"]} need review.</Text>

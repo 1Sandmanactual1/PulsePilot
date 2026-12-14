@@ -10,7 +10,7 @@ function Btn({name,disabled=false,fn}:{name:string;disabled?:boolean;fn:()=>void
  const {colors}=useGuestAppearance();
  return <Pressable accessibilityRole="button" disabled={disabled} onPress={fn} style={{padding:10,borderWidth:1,borderColor:colors.text,borderRadius:10,opacity:disabled?0.55:1}}><Text>{name}</Text></Pressable>;
 }
-export function GuestTcx({mode}:{mode:"import"|"history"}){
+export function GuestTcx({mode,sourceFile}:{mode:"import"|"history";sourceFile?:File}){
  const [saved,setSaved]=useState<TcxActivity[]|null>(null);
  const [incoming,setIncoming]=useState<TcxActivity[]|null>(null);
  const [message,setMessage]=useState("");
@@ -30,6 +30,7 @@ export function GuestTcx({mode}:{mode:"import"|"history"}){
   }catch(e){setMessage(e instanceof Error?e.message:"Could not read the activity file.");}
   finally{setBusy(false);}
  }
+ useEffect(()=>{if(mode==="import"&&sourceFile)void choose(sourceFile);},[mode,sourceFile]);
  const preview=saved&&incoming?planGuestTcx(incoming,saved):null;
  async function save(){
   if(!preview?.adds.length||preview.conflicts||!incoming||busy)return;
@@ -67,7 +68,7 @@ export function GuestTcx({mode}:{mode:"import"|"history"}){
  return <View style={{gap:8}}>
   <Text accessibilityRole="header">Completed activity (.tcx)</Text>
   <Text>Only recorded Garmin TCX v2 activities. The app keeps sport, time, reported distance, and original offset. Your file, route and heart rate do not leave this browser or get stored.</Text>
-  {createElement("input",{type:"file",accept:".tcx","aria-label":"Completed TCX activity file",disabled:busy,onChange:(e:{currentTarget:HTMLInputElement})=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void choose(file);}})}
+  {!sourceFile?createElement("input",{type:"file",accept:".tcx","aria-label":"Completed TCX activity file",disabled:busy,onChange:(e:{currentTarget:HTMLInputElement})=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void choose(file);}}):null}
   {message?<Text accessibilityLiveRegion="polite">{message}</Text>:null}
   {preview?<><Text>{preview.adds.length} new activities; {preview.repeats} already imported; {preview.conflicts} conflicting matches.</Text>
    {preview.adds.slice(0,5).map(a=><Text key={a.key}>{a.date} · {info(a)}</Text>)}

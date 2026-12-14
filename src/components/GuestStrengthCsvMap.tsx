@@ -7,7 +7,7 @@ const fields:readonly [Field,string][]=[["date","Date column"],["exercise","Exer
 const empty:Mapping={fields:{},dateFormat:"",weightMode:"",actual:false};
 const options=(values:readonly [string,string][])=>values.map(([value,label])=>createElement("option",{key:value,value},label));
 const select=(label:string,value:string,values:readonly [string,string][],change:(value:string)=>void,disabled:boolean)=>createElement("label",{style:{display:"flex",flexDirection:"column",gap:4}},createElement("span",null,label),createElement("select",{"aria-label":label,value,disabled,style:{width:"100%",minWidth:0,maxWidth:"100%"},onChange:(e:{currentTarget:HTMLSelectElement})=>change(e.currentTarget.value)},options(values)));
-export function GuestStrengthCsvMap({disabled,today,onPreview,onReset}:{disabled:boolean;today:string;onPreview:(b:Batch)=>void;onReset:()=>void}){
+export function GuestStrengthCsvMap({disabled,today,onPreview,onReset,sourceFile}:{disabled:boolean;today:string;onPreview:(b:Batch)=>void;onReset:()=>void;sourceFile?:File}){
  const [grid,setGrid]=useState<Grid|null>(null);
  const [mapping,setMapping]=useState<Mapping>(empty);
  const [message,setMessage]=useState("");
@@ -25,6 +25,7 @@ export function GuestStrengthCsvMap({disabled,today,onPreview,onReset}:{disabled
   }catch(e){if(alive.current&&generation.current===version)setMessage(e instanceof Error?e.message:"Could not read CSV.");}
   finally{if(alive.current&&generation.current===version)setBusy(false);}
  }
+ useEffect(()=>{if(sourceFile)void choose(sourceFile);},[sourceFile]);
  async function preview(){
   if(!grid||busy)return;
   const version=++generation.current;

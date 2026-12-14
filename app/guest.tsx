@@ -1,3 +1,4 @@
+import {takeGuestCsv} from "@/lib/guest-csv-selection";
 import {GuestStrengthCsvMap} from "@/components/GuestStrengthCsvMap";
 import {GuestTcx} from "@/components/GuestTcx";
 import {parseFitNotes,type Batch} from "@/lib/fitnotes-guest-core.mjs";
@@ -48,7 +49,7 @@ function GuestScreen() {
   const { colors } = useGuestAppearance();
   const styles = makeStyles(colors);
   const router=useRouter();
-  const { start, day } = useLocalSearchParams<{ start?: string; day?: string }>();
+  const { start, day, ticket } = useLocalSearchParams<{ start?: string; day?: string; ticket?: string }>();
   const [mode, setMode] = useState<Mode>(() => start === "exercise" ? "library" : "log");
   const [exerciseTab, setExerciseTab] = useState<ExerciseTab>("Track");
   const [graphMetric, setGraphMetric] = useState<GuestGraphMetric>("weight");
@@ -65,6 +66,7 @@ function GuestScreen() {
   const [chosenDay, setChosenDay] = useState<string | null>(() => guestDayParameter(day));
   const [draftDay, setDraftDay] = useState<string | null>(null);
   const [month, setMonth] = useState(today.slice(0, 7));
+  const [selectedCsv,setSelectedCsv]=useState<File|undefined>();
   const [mapOpen,setMapOpen]=useState(()=>start==="map");
   const [importOpen, setImportOpen]=useState(()=>start==="import"||start==="map");
   const [importBatch,setImportBatch]=useState<Batch|null>(null);
@@ -166,7 +168,7 @@ function GuestScreen() {
     const version=++pickVersion.current;
     setImportBatch(null);setImportReview(false);setSkipRows([]);setImportPage(0);setNotice("");setImportBusy(true);
     try {
-      if(!/\.csv$/i.test(file.name)||file.size>5_000_000) throw Error("Choose a FitNotes CSV export under 5 MB; other apps, backups and formats are not supported.");
+      if(!/\.csv$/i.test(file.name)||file.size>5_000_000) throw Error("Choose a compatible strength CSV under 5 MB. For other file types, use Settings → Import workout history.");
       const batch=await parseFitNotes(await file.text());
       if(batch.rows.some(r=>r.date>localDay())) throw Error("The CSV contains a future workout date. Check the export dates and try again.");
       if(version===pickVersion.current)setImportBatch(batch);
@@ -174,6 +176,12 @@ function GuestScreen() {
       if(version===pickVersion.current)setNotice(error instanceof Error ? error.message:"The file could not be read.");
     }finally{if(version===pickVersion.current)setImportBusy(false);}
   }
+  useEffect(()=>{
+    if(start!=="workout-file"||!ticket)return;
+    const file=takeGuestCsv(ticket);
+    if(!file)return;
+    setMode("log");setImportOpen(true);setMapOpen(true);setSelectedCsv(file);
+  },[start,ticket]);
   function commitImport() {
     if(!importBatch||!importPlan||importPlan.duplicate||dateLocked||importBusy||(importPlan.overlaps.length&&!importReview))return;
     const ignored=new Set(skipRows);
@@ -369,15 +377,15 @@ function GuestScreen() {
         </View>
         {Platform.OS==="web" ? <Card><NativeFitNotes accountId="guest" mode="history" store={guestNativeStore}/><GuestTcx mode="history"/></Card> : null}
         {Platform.OS==="web" ? <Card>
-          <Action label={importOpen?"Close FitNotes import":"Import FitNotes CSV"} disabled={saveDisabled||dateLocked} onPress={()=>{
-            pickVersion.current++;setImportBusy(false);setImportBatch(null);setNotice("");setImportOpen(!importOpen);
+          <Action label={importOpen?"Close CSV import":"Import a strength CSV"} disabled={saveDisabled||dateLocked} onPress={()=>{
+            pickVersion.current++;setImportBusy(false);setImportBatch(null);setNotice("");setSelectedCsv(undefined);setImportOpen(!importOpen);
           }} />
           {importOpen ? <>
             <Text>Choose a strength-training CSV. Nothing is uploaded. Imported sets and notes stay in guest Training on this browser, not in your signed-in account.</Text>
-            <Action label={mapOpen?"Use FitNotes CSV":"Map other CSV columns"} disabled={saveDisabled||dateLocked||importBusy} onPress={()=>{
-              setImportBatch(null);setSkipRows([]);setImportReview(false);setImportPage(0);setNotice("");setMapOpen(!mapOpen);
+            <Action label={mapOpen?"Use standard strength CSV columns":"Map CSV columns"} disabled={saveDisabled||dateLocked||importBusy} onPress={()=>{
+              setImportBatch(null);setSkipRows([]);setImportReview(false);setImportPage(0);setNotice("");setMapOpen(!mapOpen);if(mapOpen&&selectedCsv)void readImport(selectedCsv);
             }}/>
-            {mapOpen?<GuestStrengthCsvMap disabled={saveDisabled||dateLocked} today={today}
+            {mapOpen?<GuestStrengthCsvMap disabled={saveDisabled||dateLocked} today={today} sourceFile={selectedCsv}
               onReset={()=>{setImportBatch(null);setSkipRows([]);setImportReview(false);setImportPage(0);setNotice("");}}
               onPreview={setImportBatch}/>:
             createElement("input",{type:"file",accept:".csv,text/csv","aria-label":"FitNotes CSV file",disabled:saveDisabled||dateLocked,
