@@ -36,10 +36,14 @@ type Adapter={
  withLock:<T>(key:string,action:()=>Promise<T>)=>Promise<T>;
 };
 const guestKey="pulsepilot.fitnotes-native.v1.guest";
-export function guestNativeFitNotes(deps:Adapter){
+function nativeFitNotesStore(deps:Adapter, mode:"guest"|"owner"){
  async function key(scope:string){
-  if(scope!=="guest")throw Error("Guest backup history is separate from signed-in accounts.");
-  return guestKey;
+  if(mode==="guest"){
+   if(scope!=="guest")throw Error("Guest backup history is separate from signed-in accounts.");
+   return guestKey;
+  }
+  if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(scope))throw Error("Sign in to use this account’s backup history.");
+  return "pulsepilot.fitnotes-native.v1.owner."+scope.toLowerCase();
  }
  async function read(k:string):Promise<NativeJournal>{
   const data=await deps.storage.getItem(k);
@@ -69,10 +73,13 @@ export function guestNativeFitNotes(deps:Adapter){
  };
 }
 export type NativeStore=ReturnType<typeof guestNativeFitNotes>;
-export const guestNativeStore=guestNativeFitNotes({
+export function guestNativeFitNotes(deps:Adapter){return nativeFitNotesStore(deps,"guest");}
+const browserNativeAdapter:Adapter={
  storage:appStorage,
  async withLock(key,action){
   if(typeof navigator==="undefined"||!navigator.locks)throw Error("Secure browser storage locking is unavailable. No changes were made.");
   return navigator.locks.request(key,()=>action());
  }
-});
+};
+export const guestNativeStore=guestNativeFitNotes(browserNativeAdapter);
+export const ownerNativeStore=nativeFitNotesStore(browserNativeAdapter,"owner");

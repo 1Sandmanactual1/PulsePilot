@@ -27,13 +27,20 @@ function RootNavigator() {
   );
 }
 
+function AccountWorkspace() {
+  const { session } = useAuth();
+  return (
+    <AppStateProvider key={session?.user.id ?? "signed-out"}>
+      <RootNavigator />
+      <OwnerCoachLauncher />
+    </AppStateProvider>
+  );
+}
+
 export default function RootLayout() {
   return (
     <AuthProvider>
-      <AppStateProvider>
-        <RootNavigator />
-        <OwnerCoachLauncher />
-      </AppStateProvider>
+      <AccountWorkspace />
     </AuthProvider>
   );
 }

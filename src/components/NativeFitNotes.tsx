@@ -50,7 +50,7 @@ export function NativeFitNotes({accountId,mode,store,sourceFile}:{accountId:stri
   }catch(e){if(alive.current)setMessage(e instanceof Error?e.message:"Backup could not be saved on this browser.");}
   finally{if(alive.current)setBusy(false);}
  }
- if(!journal)return <Text style={ink}>{message||"Loading browser-local guest history…"}</Text>;
+ if(!journal)return <Text style={ink}>{message||"Loading workout history on this device…"}</Text>;
  const switcher=<View style={{flexDirection:"row",gap:8}}>
   <B label="Display kg" disabled={unit==="kg"} act={()=>setUnit("kg")}/>
   <B label="Display lb" disabled={unit==="lb"} act={()=>setUnit("lb")}/>
@@ -58,7 +58,7 @@ export function NativeFitNotes({accountId,mode,store,sourceFile}:{accountId:stri
  if(mode==="history")return <View style={{gap:8}}>
   <Text accessibilityRole="header" style={ink}>Android FitNotes backup history</Text>
   <Text style={ink}>Separate from CSV imports and manually logged sets. The same date can appear in both; totals are never combined.</Text>
-  {!selected?<Text style={ink}>No native backup history on this browser.</Text>:<>
+  {!selected?<Text style={ink}>No native backup history for this profile on this browser.</Text>:<>
    <Text style={ink}>{selected}</Text>{switcher}
    {createElement("input",{type:"date","aria-label":"Jump to imported workout date",value:selected,onChange:(e:{currentTarget:HTMLInputElement})=>{
     const found=dates.indexOf(e.currentTarget.value);

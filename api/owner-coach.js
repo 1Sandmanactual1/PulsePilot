@@ -62,7 +62,7 @@ function createRoute(env=process.env,wire=fetch,clientFactory=createClient){
     const data=await r.json();
     return data?.success===true?data.result?.response:null;
    }
-  });
+  }, {requireDiary:true});
   const result=await run({method:req.method,token,sameOrigin:originOk,body:contentOk?req.body:null});
   for(const k of Object.keys(result.headers))res.setHeader(k,result.headers[k]);
   return res.status(result.status).json(result.body);

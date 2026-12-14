@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { loadCoachAccountDiary } from "@/lib/coach-account-diary";
 import { useAuth } from "@/providers/AuthProvider";
 
 type ViewState = "checking" | "consent" | "ready" | "unavailable";
 const accent="#254db7";
-const version="coach-owner-v1";
+const version="coach-owner-v2";
 const messages: Record<number,string> = {
   401:"Sign in again to continue.",403:"Coach access is off. Open it again to review your privacy choices.",
   429:"The free coach limit has been reached. Your logs are unchanged.",
@@ -15,9 +16,9 @@ const messages: Record<number,string> = {
 export function OwnerCoachLauncher(){
   const {session,loading}=useAuth();
   if(Platform.OS!=="web"||process.env.EXPO_PUBLIC_OWNER_COACH_ENABLED!=="true"||loading||!session)return null;
-  return <Launch key={session.user.id} token={session.access_token}/>;
+  return <Launch key={session.user.id} token={session.access_token} ownerId={session.user.id}/>;
 }
-function Launch({token}:{token:string}){
+function Launch({token,ownerId}:{token:string;ownerId:string}){
  const [open,setOpen]=useState(false);
  return <>
    <Pressable accessibilityRole="button" accessibilityLabel="Open AI coach" onPress={()=>setOpen(true)} style={styles.float}>
@@ -27,12 +28,12 @@ function Launch({token}:{token:string}){
     <View style={styles.overlay}><View accessibilityViewIsModal style={styles.card}>
      <View style={styles.header}><Text accessibilityRole="header" style={styles.title}>PulsePilot AI coach</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Close AI coach" onPress={()=>setOpen(false)} style={styles.hit}><Ionicons name="close" size={22}/></Pressable></View>
-     <AccountCoach token={token}/>
+     <AccountCoach token={token} ownerId={ownerId}/>
     </View></View>
    </Modal>:null}
  </>;
 }
-function AccountCoach({token}:{token:string}){
+function AccountCoach({token,ownerId}:{token:string;ownerId:string}){
  const [phase,setPhase]=useState<ViewState>("checking"),[question,setQuestion]=useState(""),[reply,setReply]=useState(""),
  [error,setError]=useState(""),[busy,setBusy]=useState(false),[topic,setTopic]=useState<"training"|"nutrition">("training");
  const inflight=useRef<AbortController|null>(null);
@@ -50,6 +51,11 @@ function AccountCoach({token}:{token:string}){
   if(inflight.current)return;
   const controller=new AbortController();inflight.current=controller;setReply("");setError("");setBusy(true);
   try{
+   if(method==="POST"){
+    const diary=await loadCoachAccountDiary(ownerId,body.topic==="nutrition"?"nutrition":"training");
+    if(inflight.current!==controller||controller.signal.aborted)return;
+    body={...body,diary};
+   }
    const r=await fetch("/api/owner-coach",{method,credentials:"same-origin",signal:controller.signal,
     headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body)});
    const data=r.ok?await r.json():null;
@@ -66,12 +72,12 @@ function AccountCoach({token}:{token:string}){
   {phase==="checking"?<ActivityIndicator accessibilityLabel="Checking coach access"/>:null}
   {phase==="unavailable"?<Text>The coach isn’t available for this account. No logs were sent.</Text>:null}
   {phase==="consent"?<>
-   <Text>When you ask a question, Cloudflare’s AI processes it and relevant summaries from your account’s last 14 recorded days. It doesn’t receive guest logs, Garmin data, names, or raw diary notes.</Text>
+   <Text>Cloudflare’s AI processes your question and relevant totals from this account on this browser. It can see up to 14 days of logged activity and a separate count of completed sets from supported imports. It doesn’t get your backup file, guest logs, Garmin data, names, or raw notes.</Text>
    <Text>It offers general fitness and nutrition guidance, not medical advice. Turn it off here any time. Turning it off stops future requests.</Text>
    <Pressable accessibilityRole="button" disabled={busy} accessibilityState={{busy,disabled:busy}} onPress={()=>void request("PUT",{allow:true,version})} style={styles.primary}><Text style={styles.white}>Enable AI coach</Text></Pressable>
   </>:null}
   {phase==="ready"?<>
-   <Text>Uses your signed-in account’s relevant logs automatically. Missing entries don’t mean you ate or trained less.</Text>
+   <Text>Uses this account’s logs on this browser automatically. Imported workouts and manual logs are counted separately. Missing entries don’t mean you ate or trained less.</Text>
    <View style={styles.header}>
     <Pressable accessibilityRole="radio" accessibilityState={{checked:topic==="training"}} disabled={busy} onPress={()=>{setTopic("training");setReply("");}} style={styles.hit}><Text style={topic==="training"?styles.selected:undefined}>Training</Text></Pressable>
     <Pressable accessibilityRole="radio" accessibilityState={{checked:topic==="nutrition"}} disabled={busy} onPress={()=>{setTopic("nutrition");setReply("");}} style={styles.hit}><Text style={topic==="nutrition"?styles.selected:undefined}>Nutrition</Text></Pressable>

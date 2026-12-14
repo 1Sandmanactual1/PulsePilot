@@ -166,6 +166,7 @@ export type NutritionSnapshot = {
 
 export type NutritionFoodEntry = {
   id: string;
+  recordedOn?: string;
   name: string;
   meal: "breakfast" | "lunch" | "dinner" | "snack";
   calories: number;

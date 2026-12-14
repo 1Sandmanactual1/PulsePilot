@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
+import { NativeFitNotes } from "@/components/NativeFitNotes";
+import { ownerNativeStore } from "@/lib/fitnotes-native-browser";
 import { Card } from "@/components/Card";
 import { Pill } from "@/components/Pill";
 import { ScreenContainer } from "@/components/ScreenContainer";
@@ -40,7 +42,7 @@ const providerContent = {
 
 export default function SettingsScreen() {
   const { preferences, updatePreferences, markIntegrationConnected, recordFitNotesImport, profile, updateProfile, fitNotesImports } = useAppState();
-  const { signOut } = useAuth();
+  const { signOut, session } = useAuth();
   const [hydrationTime, setHydrationTime] = useState(preferences.hydration.reminderTime);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [statusTone, setStatusTone] = useState<"success" | "error">("success");
@@ -319,6 +321,11 @@ export default function SettingsScreen() {
         ))}
       </Card>
 
+      {Platform.OS==="web" && session ? <Card>
+        <Text style={styles.cardTitle}>Import workout history</Text>
+        <Text style={styles.helper}>A native backup is saved to this signed-in account on this browser. Guest imports and other accounts stay separate.</Text>
+        <NativeFitNotes key={session.user.id} accountId={session.user.id} mode="import" store={ownerNativeStore}/>
+      </Card> : null}
       <Card>
         <Text style={styles.cardTitle}>Recent FitNotes imports</Text>
         <Text style={styles.helper}>PulsePilot keeps the last imported files so you can confirm they were stored on your account.</Text>
@@ -399,7 +406,7 @@ export default function SettingsScreen() {
 
       <Card>
         <Text style={styles.cardTitle}>Account</Text>
-        <Text style={styles.helper}>Email-linked accounts restore your profile and history after reinstalling or changing phones.</Text>
+        <Text style={styles.helper}>Your account profile is linked to your email. Imported backups and logs saved on this browser aren’t synced to another device.</Text>
         <Pressable onPress={signOut} style={styles.signOut}>
           <Text style={styles.signOutText}>Sign out</Text>
         </Pressable>

@@ -35,7 +35,8 @@ import {
   saveWeeklyCheckIn
 } from "@/lib/database";
 import { summarizeFitNotesCsv } from "@/lib/fitnotes";
-import { getJson, setJson } from "@/lib/storage";
+import { getJson as readJson, setJson as writeJson } from "@/lib/storage";
+import { localDiaryDay, ownerAppStateKey } from "@/lib/owner-app-state-key";
 import { useAuth } from "@/providers/AuthProvider";
 import {
   AppPreferences,
@@ -187,11 +188,20 @@ function ensureWorkoutDay(plan: WorkoutDay[], dayId: string) {
 
 export function AppStateProvider({ children }: PropsWithChildren) {
   const { session } = useAuth();
+  const ownerId = session?.user.id;
+  // The layout remounts this provider at an account change. Captured writes remain
+  // pinned to that mount's owner even when an older async operation finishes.
+  function getJson<T>(key: string, fallback: T) {
+    return ownerId ? readJson(ownerAppStateKey(ownerId, key), fallback) : Promise.resolve(fallback);
+  }
+  function setJson<T>(key: string, value: T) {
+    return ownerId ? writeJson(ownerAppStateKey(ownerId, key), value) : Promise.resolve();
+  }
   const [profile, setProfile] = useState<UserProfile>(mockProfile);
   const [goalSettings, setGoalSettings] = useState<GoalSettingsMap>(defaultGoalSettings);
   const [vitals, setVitals] = useState<DailyVitals>(mockVitals);
   const [nutrition, setNutrition] = useState<NutritionSnapshot>(mockNutrition);
-  const [foodLog, setFoodLog] = useState<NutritionFoodEntry[]>(mockFoodLog);
+  const [foodLog, setFoodLog] = useState<NutritionFoodEntry[]>([]);
   const [weeklyPlan, setWeeklyPlan] = useState<WorkoutDay[]>(mockWeeklyPlan);
   const [dailyMealPlan, setDailyMealPlan] = useState<NutritionDayPlan[]>(mockDailyMealPlan);
   const [nutritionTargets, setNutritionTargets] = useState<NutritionTargets>(defaultNutritionTargets);
@@ -214,6 +224,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
     async function bootstrap() {
       const storedProfile = await getJson(PROFILE_KEY, mockProfile);
       const storedGoalSettings = await getJson(GOAL_SETTINGS_KEY, defaultGoalSettings);
@@ -221,7 +232,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       const storedCheckIns = await getJson(CHECK_INS_KEY, mockCheckIns);
       const storedFitNotesSummary = await getJson<FitNotesImportSummary | null>(FITNOTES_SUMMARY_KEY, null);
       const storedWeeklyPlan = await getJson(WEEKLY_PLAN_KEY, mockWeeklyPlan);
-      const storedFoodLog = await getJson(FOOD_LOG_KEY, mockFoodLog);
+      const storedFoodLog = await getJson<NutritionFoodEntry[]>(FOOD_LOG_KEY, []);
       const storedNutritionTargets = await getJson(NUTRITION_TARGETS_KEY, defaultNutritionTargets);
       const storedSavedFoods = await getJson(SAVED_FOODS_KEY, defaultSavedFoods);
       const storedSavedMeals = await getJson(SAVED_MEALS_KEY, defaultSavedMeals);
@@ -333,6 +344,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       const derivedNutrition = buildNutritionFromFoodLog(nextFoodLog, nutritionWithTargets);
       nextDailyMealPlan = buildDailyMealPlan(nextProfile.goal);
 
+      if (!active) return;
       setProfile(nextProfile);
       setGoalSettings(nextGoalSettings);
       setVitals(nextVitals);
@@ -360,9 +372,10 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     }
 
     bootstrap().catch(() => {
-      setLoading(false);
+      if (active) setLoading(false);
     });
-  }, [session?.user?.id]);
+    return () => { active = false; };
+  }, [ownerId]);
 
   async function updatePreferences(next: AppPreferences) {
     setPreferences(next);
@@ -604,7 +617,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     const next = [
       {
         ...entry,
-        id: `food-${Date.now()}`
+        id: globalThis.crypto?.randomUUID?.() ?? `food-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        recordedOn: localDiaryDay(new Date())
       },
       ...foodLog
     ];

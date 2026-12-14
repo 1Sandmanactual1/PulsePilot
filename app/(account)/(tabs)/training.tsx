@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback, View } from "react-native";
 
 import { Card } from "@/components/Card";
@@ -6,6 +6,16 @@ import { MuscleMap } from "@/components/MuscleMap";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { exerciseCategoryOrder, exerciseLibrary } from "@/data/exercise-library";
 import { useAppState } from "@/providers/AppStateProvider";
+import { useAuth } from "@/providers/AuthProvider";
+import { appStorage } from "@/lib/storage";
+import {
+  decodeManualSets,
+  manualSetsKey,
+  saveManualSetChange,
+  sessionKey as makeSessionKey,
+  splitSessionKey
+} from "@/lib/manual-sets";
+import type { LoggedSetHistory, SetChange } from "@/lib/manual-sets";
 import { ExerciseCategory, ExerciseDefinition, WorkoutDay, WorkoutExercise } from "@/types/domain";
 import { colors, radius, spacing } from "@/theme/theme";
 
@@ -22,14 +32,6 @@ type ScreenMode =
 
 type CalendarView = "month" | "list";
 type GraphRange = "1m" | "3m" | "6m" | "1y" | "all";
-
-type LoggedSet = {
-  id: string;
-  weightLb: number;
-  reps: number;
-  completed: boolean;
-  comment?: string;
-};
 
 type SupersetGroup = {
   id: string;
@@ -147,10 +149,6 @@ function formatHistoryLabel(dateIso: string) {
   }).toUpperCase();
 }
 
-function makeSessionKey(dateIso: string, exerciseName: string) {
-  return `${dateIso}::${exerciseName}`;
-}
-
 function resolveExerciseView(category: ExerciseCategory | undefined) {
   return category && defaultFrontCategories.has(category) ? "front" : "back";
 }
@@ -183,10 +181,10 @@ function buildImportedHistoryRows(exerciseName: string, fitNotesSummary: ReturnT
     .sort((left, right) => right.dateIso.localeCompare(left.dateIso));
 }
 
-function buildLocalHistoryRows(exerciseName: string, trackSets: Record<string, LoggedSet[]>): HistoryRow[] {
+function buildLocalHistoryRows(exerciseName: string, trackSets: LoggedSetHistory): HistoryRow[] {
   return Object.entries(trackSets)
     .flatMap(([sessionKey, sets]) => {
-      const [dateIso, name] = sessionKey.split("::");
+      const [dateIso, name] = splitSessionKey(sessionKey);
       if (name !== exerciseName || !sets.length) {
         return [];
       }
@@ -203,6 +201,12 @@ function buildLocalHistoryRows(exerciseName: string, trackSets: Record<string, L
 }
 
 export default function TrainingScreen() {
+  const { session } = useAuth();
+  const ownerId = session?.user.id;
+  return ownerId ? <TrainingWorkspace key={ownerId} ownerId={ownerId} /> : null;
+}
+
+function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const {
     fitNotesSummary,
     weeklyPlan,
@@ -222,7 +226,30 @@ export default function TrainingScreen() {
   const [librarySearch, setLibrarySearch] = useState("");
   const [librarySelection, setLibrarySelection] = useState<string[]>([]);
   const [workoutSelection, setWorkoutSelection] = useState<string[]>([]);
-  const [trackSets, setTrackSets] = useState<Record<string, LoggedSet[]>>({});
+  const [trackSets, setTrackSets] = useState<LoggedSetHistory>({});
+  const [manualSetsReady, setManualSetsReady] = useState(false);
+  const [manualSetStatus, setManualSetStatus] = useState("Loading saved sets on this device…");
+  const [manualSetBusy, setManualSetBusy] = useState(false);
+  const busy = useRef(false);
+  const [confirmRemoveSet, setConfirmRemoveSet] = useState(false);
+  const insertionSequence = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    appStorage.getItem(manualSetsKey(ownerId))
+      .then(decodeManualSets)
+      .then((saved) => {
+        if (active) {
+          setTrackSets(saved);
+          setManualSetsReady(true);
+          setManualSetStatus("Manual sets are saved to this account on this device.");
+        }
+      })
+      .catch(() => {
+        if (active) setManualSetStatus("Could not read saved sets. Nothing was changed; reload to try again.");
+      });
+    return () => { active = false; };
+  }, [ownerId]);
   const [draftWeight, setDraftWeight] = useState<Record<string, number>>({});
   const [draftReps, setDraftReps] = useState<Record<string, number>>({});
   const [editingSetId, setEditingSetId] = useState<Record<string, string | null>>({});
@@ -395,32 +422,47 @@ export default function TrainingScreen() {
     );
   }
 
+  async function persistManualSet(key: string, change: SetChange) {
+    if (!manualSetsReady || busy.current) return false;
+    busy.current = true;
+    setManualSetBusy(true);
+    try {
+      const next = await saveManualSetChange(appStorage, ownerId, key, change);
+      setTrackSets(next);
+      setManualSetStatus("Saved to this account on this device.");
+      return true;
+    } catch {
+      setManualSetStatus("This change was not saved. Your saved sets were left unchanged; reload before retrying.");
+      return false;
+    } finally {
+      busy.current = false;
+      setManualSetBusy(false);
+    }
+  }
+
   async function saveTrackSet() {
     if (!selectedExercise || !currentSessionKey) return;
-    const nextSet: LoggedSet = {
-      id: currentEditingSetId ?? `${selectedExercise.id}-${Date.now()}`,
-      weightLb: currentDraftWeight,
-      reps: currentDraftReps,
-      completed: currentEditingSetId ? currentSets.find((set) => set.id === currentEditingSetId)?.completed ?? false : false
-    };
+    const fields = { weightLb: currentDraftWeight, reps: currentDraftReps };
+    const change: SetChange = currentEditingSetId
+      ? { type: "edit", id: currentEditingSetId, fields }
+      : { type: "add", set: { id: globalThis.crypto?.randomUUID?.() ?? `${selectedExercise.id}-${Date.now()}-${Math.random().toString(36).slice(2)}-${insertionSequence.current++}`, ...fields, completed: false } };
 
-    const nextSets = currentEditingSetId
-      ? currentSets.map((set) => (set.id === currentEditingSetId ? nextSet : set))
-      : [...currentSets, nextSet];
+    if (await persistManualSet(currentSessionKey, change)) {
+      setEditingSetId((current) => ({ ...current, [currentSessionKey]: null }));
+      setConfirmRemoveSet(false);
+    }
+  }
 
-    setTrackSets((current) => ({ ...current, [currentSessionKey]: nextSets }));
-    setEditingSetId((current) => ({ ...current, [currentSessionKey]: null }));
-    setDraftWeight((current) => ({ ...current, [currentSessionKey]: nextSet.weightLb }));
-    setDraftReps((current) => ({ ...current, [currentSessionKey]: nextSet.reps }));
-
-    await updateWorkoutExercise(selectedDay.id, selectedExercise.id, {
-      sets: nextSets.length,
-      reps: String(nextSet.reps),
-      weightLb: nextSet.weightLb
-    });
+  async function removeEditedSet() {
+    if (!currentSessionKey || !currentEditingSetId || !confirmRemoveSet) return;
+    if (await persistManualSet(currentSessionKey, { type: "delete", id: currentEditingSetId })) {
+      setEditingSetId((current) => ({ ...current, [currentSessionKey]: null }));
+      setConfirmRemoveSet(false);
+    }
   }
 
   function selectSet(setId: string) {
+    setConfirmRemoveSet(false);
     if (!selectedExercise || !currentSessionKey) return;
     const found = currentSets.find((set) => set.id === setId);
     if (!found) return;
@@ -431,6 +473,7 @@ export default function TrainingScreen() {
   }
 
   function clearTrackDraft() {
+    setConfirmRemoveSet(false);
     if (!selectedExercise || !currentSessionKey) return;
     const previousRow = previousHistoryRows[0];
     const fallbackWeight = currentSets[currentSets.length - 1]?.weightLb ?? previousRow?.sets[0]?.weightLb ?? selectedExercise.weightLb;
@@ -462,15 +505,8 @@ export default function TrainingScreen() {
     ]);
   }
 
-  function toggleSetComplete(exerciseName: string, setId: string) {
-    const sessionKey = makeSessionKey(selectedDateIso, exerciseName);
-    setTrackSets((current) => {
-      const currentSetsForExercise = current[sessionKey] ?? [];
-      return {
-        ...current,
-        [sessionKey]: currentSetsForExercise.map((set) => (set.id === setId ? { ...set, completed: !set.completed } : set))
-      };
-    });
+  async function toggleSetComplete(exerciseName: string, setId: string) {
+    await persistManualSet(makeSessionKey(selectedDateIso, exerciseName), { type: "toggle", id: setId });
   }
 
   async function moveSelectedWorkout(direction: "up" | "down") {
@@ -554,6 +590,7 @@ export default function TrainingScreen() {
       <ScreenContainer>
         <Card>
           {renderTopDateNav()}
+          <Text style={styles.placeholderText} accessibilityLiveRegion="polite">{manualSetStatus}</Text>
           <View style={styles.secondaryActionsRow}>
             <Pressable onPress={() => setMode("categories")} style={styles.secondaryActionButton}>
               <Text style={styles.secondaryActionButtonText}>Add Exercise</Text>
@@ -808,6 +845,7 @@ export default function TrainingScreen() {
 
             <Card>
               <Text style={styles.currentSessionLabel}>{currentLabel}</Text>
+              <Text style={styles.placeholderText} accessibilityLiveRegion="polite">{manualSetStatus}</Text>
               {!currentSets.length ? (
                 <Text style={styles.placeholderText}>Tap + Add Set to begin</Text>
               ) : (
@@ -867,13 +905,22 @@ export default function TrainingScreen() {
             </View>
 
             <View style={styles.bottomActionRow}>
-              <Pressable onPress={saveTrackSet} style={styles.addSetButton}>
+              <Pressable disabled={!manualSetsReady || manualSetBusy} onPress={saveTrackSet} style={styles.addSetButton}>
                 <Text style={styles.addSetButtonText}>{currentEditingSetId ? "UPDATE SET" : "+ ADD SET"}</Text>
               </Pressable>
               {currentEditingSetId ? (
-                <Pressable onPress={clearTrackDraft} style={styles.cancelLink}>
-                  <Text style={styles.cancelLinkText}>Cancel</Text>
-                </Pressable>
+                <>
+                  <Pressable onPress={clearTrackDraft} style={styles.cancelLink}>
+                    <Text style={styles.cancelLinkText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={!manualSetsReady || manualSetBusy}
+                    onPress={confirmRemoveSet ? removeEditedSet : () => setConfirmRemoveSet(true)}
+                    style={styles.cancelLink}
+                  >
+                    <Text style={styles.cancelLinkText}>{confirmRemoveSet ? "Confirm delete set" : "Delete set"}</Text>
+                  </Pressable>
+                </>
               ) : null}
             </View>
           </View>
