@@ -1,5 +1,6 @@
+import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
-import {nativeBrowseRows,type BrowseSet} from "@/lib/workout-browse";
+import {exerciseKey,nativeBrowseRows,type BrowseSet} from "@/lib/workout-browse";
 import {loadGuestActivities} from "@/lib/account-activity-history";
 import {GuestApple} from "@/components/GuestApple";
 import {GuestFit} from "@/components/GuestFit";
@@ -69,6 +70,8 @@ function GuestScreen() {
   const [chosenDay, setChosenDay] = useState<string | null>(() => guestDayParameter(day));
   const [draftDay, setDraftDay] = useState<string | null>(null);
   const [reviewDate,setReviewDate]=useState<string>();
+  const [reviewExercise,setReviewExercise]=useState<{key:string;tab:"Records"|"Stats"|"Goals"}>();
+  const [libraryReturn,setLibraryReturn]=useState<"log"|"exercise">("log");
   const [returnTo,setReturnTo]=useState<Mode>("log");
   const [extraRows,setExtraRows]=useState<BrowseSet[]>([]);
   const [browseIncomplete,setBrowseIncomplete]=useState(false);
@@ -133,7 +136,7 @@ function GuestScreen() {
   const selected = exerciseId ? byId.get(exerciseId) : undefined;
   const history = useMemo(() => exerciseId ? guestExerciseHistory(rows, exerciseId) : [], [rows, exerciseId]);
   useEffect(()=>{
-    if(mode!=="calendar"||Platform.OS!=="web")return;
+    if((mode!=="calendar"&&mode!=="log")||Platform.OS!=="web")return;
     let current=true;
     void Promise.allSettled([guestNativeStore.load("guest"),loadGuestActivities()]).then(([native,activities])=>{
       if(!current)return;
@@ -147,6 +150,7 @@ function GuestScreen() {
     });
     return ()=>{current=false;};
   },[mode]);
+  const importedSelectedDay=useMemo(()=>extraRows.filter(r=>r.date===date),[extraRows,date]);
   const browseRows=useMemo<BrowseSet[]>(()=>[...rows.map(row=>{
     const known=byId.get(row.exerciseId);
     return {date:row.date,name:known?.name??row.exerciseName??row.exerciseId,category:known?.category,
@@ -233,7 +237,7 @@ function GuestScreen() {
     setGroupOnDay(null);
     setNotice("");
     setPendingDelete(null);
-    if (next === "calendar") {setReviewDate(undefined);setReturnTo("log");}
+    if (next === "calendar") {setReviewDate(undefined);setReviewExercise(undefined);setReturnTo("log");}
     if (next === "library") { setQuery(""); setCategory(null); }
     setMode(next);
   }
@@ -279,6 +283,12 @@ function GuestScreen() {
   }
 
   function openExercise(id: string) {
+    const saved=guestRowsForDay(rows,date).filter(row=>row.exerciseId===id).at(-1);
+    const previous=guestExerciseHistory(rows,id).find(item=>item.date<date)?.sets.find(row=>row.completed!==false);
+    const seed=saved??previous;
+    setDraftDay(null);setEditing(null);setPendingUnit(null);
+    setWeight(seed?String(seed.weight):"");setReps(seed?String(seed.reps):"");
+    if(seed)setUnit(seed.unit);
     setExerciseId(id);
     setExerciseTab("Track");
     setGraphMetric("weight");
@@ -315,10 +325,16 @@ function GuestScreen() {
     }
     const row: GuestSet = editingRow ? { ...editingRow, ...values, unit } :
       { ...values, id: newId(), date: saveDay, unit, exerciseId: selected.id, completed: true };
-    saveRows(editingRow ? rows.map((other) => other.id === row.id ? row : other) : [row, ...rows], () => {
+    saveRows(editingRow ? rows.map((other) => other.id === row.id ? row : other) : [...rows,row], () => {
       setChosenDay(saveDay === actualToday ? null : saveDay);
-      clearDraft();
+      setDraftDay(null);setEditing(null);setPendingUnit(null);
+      setWeight(String(row.weight));setReps(String(row.reps));
       setNotice(editingRow ? "Set updated." : "Set saved on this device.");
+      const group=groups.find(group=>group.exerciseIds.includes(selected.id));
+      if(!editingRow&&group&&group.exerciseIds.length>1){
+        const at=group.exerciseIds.indexOf(selected.id);
+        openExercise(group.exerciseIds[(at+1)%group.exerciseIds.length]);
+      }
     });
   }
 
@@ -372,7 +388,7 @@ function GuestScreen() {
   }
 
   const noticeView = notice ? <Text accessibilityLiveRegion="polite" style={styles.muted}>{notice}</Text> : null;
-  const backAction = <Action label="Back to workout log" disabled={dateLocked} onPress={() => go("log")} />;
+  const backAction = <Action label={mode==="library"&&libraryReturn==="exercise"?"Back to Track":"Back to workout log"} disabled={dateLocked} onPress={() => go(mode==="library"?libraryReturn:"log")} />;
   const saveDisabled = readStatus !== "ready" || saving;
   const layoutDisabled = saveDisabled || layoutUnavailable;
 
@@ -395,12 +411,53 @@ function GuestScreen() {
       {layoutUnavailable ? <Text accessibilityRole="alert">Exercise order and routines could not be loaded. Existing set history is still shown if available; routine and exercise-list changes are off.</Text> : null}
 
       {mode === "log" ? <>
-        <Card><Action label="Settings" disabled={dateLocked} onPress={()=>router.push("/guest-settings")}/></Card>
         <View style={styles.row}>
-          <Action label="Add Exercise" icon="add" compact primary disabled={layoutDisabled} onPress={() => go("library")} />
+          <Action label="Add Exercise" icon="add" compact primary disabled={layoutDisabled} onPress={() => {setLibraryReturn("log");go("library");}} />
           <Action label="Calendar" icon="calendar-outline" compact onPress={() => go("calendar")} />
           <Action label="Routines" icon="layers-outline" compact onPress={() => go("routines")} />
         </View>
+        <Card>
+          <Text accessibilityRole="header" style={styles.heading}>Exercises</Text>
+          {readStatus === "ready" ? <Text style={styles.muted}>{completedToday} completed {completedToday === 1 ? "set" : "sets"} for this day</Text> : null}
+          {readStatus === "ready" && !exerciseOrder.length ? <Text>No exercises for this day. Add an exercise or apply a routine.</Text> : null}
+          {exerciseOrder.filter((id) => !groupedIds.has(id)).length >= 2 && !activeSelection ?
+            <Action label="Group exercises into a superset" disabled={layoutDisabled} onPress={() => {
+              setNotice(""); setGroupOnDay(date); setGroupSelection([]);
+            }} /> : null}
+          {activeSelection ? <>
+            <Text>Select at least two exercises in the order you want them grouped.</Text>
+            <View style={styles.row}>
+              <Action label="Create superset" primary disabled={layoutDisabled || activeSelection.length < 2} onPress={createSuperset} />
+              <Action label="Cancel grouping" disabled={saving} onPress={() => { setGroupSelection(null); setGroupOnDay(null); setNotice(""); }} />
+            </View>
+          </> : null}
+          {groups.map((group, index) => <View key={group.id} style={styles.superset}>
+            <Text accessibilityRole="header" style={styles.heading}>{`Superset ${index + 1}`}</Text>
+            <Action label={`Ungroup superset ${index + 1}`} disabled={layoutDisabled || Boolean(activeSelection)} onPress={() => ungroup(group.id)} />
+            {group.exerciseIds.map(exerciseRow)}
+          </View>)}
+          {exerciseOrder.filter((id) => !groupedIds.has(id)).map(exerciseRow)}
+          {noticeView}
+        </Card>
+        {importedSelectedDay.length?<Card>
+          <Text accessibilityRole="header" style={styles.heading}>Imported workout</Text>
+          {Array.from(new Set(importedSelectedDay.map(item=>item.name))).map(name=>{
+            const items=importedSelectedDay.filter(item=>item.name===name);
+            return <View key={name} style={styles.setRow}>
+              <Action label={name} accessibilityLabel={`Review imported ${name}`} onPress={()=>{
+                setReviewExercise(undefined);setReviewDate(date);setReturnTo("log");setMode("calendar");
+              }}/>
+              {items.map((item,i)=><Text key={i}>{[
+                item.weight===undefined?null:`${item.weight} ${item.unit??""}`,
+                item.reps===undefined?null:`${item.reps} reps`,
+                item.seconds===undefined?null:`${Math.round(item.seconds/60)} min`,
+                item.meters===undefined?null:`${item.meters/1000} km`,
+                item.detail,item.completed===false?"Not complete":null
+              ].filter(Boolean).join(" · ")||"Imported entry"}</Text>)}
+            </View>;
+          })}
+        </Card>:null}
+        <Card><Action label="Settings" disabled={dateLocked} onPress={()=>router.push("/guest-settings")}/></Card>
         {Platform.OS==="web" ? <Card><NativeFitNotes accountId="guest" mode="history" store={guestNativeStore}/><GuestTcx mode="history"/><GuestFit mode="history"/><GuestApple mode="history"/></Card> : null}
         {Platform.OS==="web" ? <Card>
           <Action label={importOpen?"Close CSV import":"Import a strength CSV"} disabled={saveDisabled||dateLocked} onPress={()=>{
@@ -414,7 +471,7 @@ function GuestScreen() {
             {mapOpen?<GuestStrengthCsvMap disabled={saveDisabled||dateLocked} today={today} sourceFile={selectedCsv}
               onReset={()=>{setImportBatch(null);setSkipRows([]);setImportReview(false);setImportPage(0);setNotice("");}}
               onPreview={setImportBatch}/>:
-            createElement("input",{type:"file",accept:".csv,text/csv","aria-label":"FitNotes CSV file",disabled:saveDisabled||dateLocked,
+            createElement("input",{type:"file",accept:".csv,text/csv","aria-label":"Workout history CSV file",disabled:saveDisabled||dateLocked,
               onChange:(e:{currentTarget:HTMLInputElement})=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void readImport(file);}})}
             {importBusy ? <Text>Reading CSV on this device…</Text> : null}
             {importPlan ? <>
@@ -440,29 +497,6 @@ function GuestScreen() {
             </> : null}
           </> : null}
         </Card> : null}
-        <Card>
-          <Text accessibilityRole="header" style={styles.heading}>Exercises</Text>
-          {readStatus === "ready" ? <Text style={styles.muted}>{completedToday} completed {completedToday === 1 ? "set" : "sets"} for this day</Text> : null}
-          {readStatus === "ready" && !exerciseOrder.length ? <Text>No exercises for this day. Add an exercise or apply a routine.</Text> : null}
-          {exerciseOrder.filter((id) => !groupedIds.has(id)).length >= 2 && !activeSelection ?
-            <Action label="Group exercises into a superset" disabled={layoutDisabled} onPress={() => {
-              setNotice(""); setGroupOnDay(date); setGroupSelection([]);
-            }} /> : null}
-          {activeSelection ? <>
-            <Text>Select at least two exercises in the order you want them grouped.</Text>
-            <View style={styles.row}>
-              <Action label="Create superset" primary disabled={layoutDisabled || activeSelection.length < 2} onPress={createSuperset} />
-              <Action label="Cancel grouping" disabled={saving} onPress={() => { setGroupSelection(null); setGroupOnDay(null); setNotice(""); }} />
-            </View>
-          </> : null}
-          {groups.map((group, index) => <View key={group.id} style={styles.superset}>
-            <Text accessibilityRole="header" style={styles.heading}>{`Superset ${index + 1}`}</Text>
-            <Action label={`Ungroup superset ${index + 1}`} disabled={layoutDisabled || Boolean(activeSelection)} onPress={() => ungroup(group.id)} />
-            {group.exerciseIds.map(exerciseRow)}
-          </View>)}
-          {exerciseOrder.filter((id) => !groupedIds.has(id)).map(exerciseRow)}
-          {noticeView}
-        </Card>
       </> : null}
 
       {mode === "library" ? <Card>
@@ -480,7 +514,7 @@ function GuestScreen() {
         {noticeView}
       </Card> : null}
 
-      {mode === "calendar" ? <WorkoutBrowser goalScope="guest" rows={browseRows} initialDate={date} initialReviewDate={reviewDate}
+      {mode === "calendar" ? <WorkoutBrowser goalScope="guest" rows={browseRows} initialDate={date} initialReviewDate={reviewDate} initialExercise={reviewExercise}
         incomplete={readStatus!=="ready"||browseIncomplete} onClose={()=>setMode(returnTo)} onEditDay={chooseDay}/> : null}
 
       {mode === "routines" ? <Card>
@@ -511,9 +545,17 @@ function GuestScreen() {
           <Action label="Front muscles" onPress={() => setSide("front")} selected={side === "front"} />
           <Action label="Back muscles" onPress={() => setSide("back")} selected={side === "back"} />
         </View> : null}
+        <WorkoutExerciseNavigation current={exerciseId} disabled={dateLocked}
+          items={exerciseOrder.map(id=>({id,name:byId.get(id)?.name??importedName(id)??"Previously logged exercise",sets:dayRows.filter(row=>row.exerciseId===id).length}))}
+          onPick={id=>{if(id!==exerciseId)openExercise(id);}}
+          onAdd={()=>{setLibraryReturn("exercise");go("library");}}/>
         <View style={styles.row}>
           {(["Track", "History", "Graph"] as const).map((tab) =>
             <Action key={tab} label={tab} selected={exerciseTab === tab} disabled={dateLocked} onPress={() => { setExerciseTab(tab); setNotice(""); }} />)}
+          {(["Records","Stats","Goals"] as const).map(tab=><Action key={tab} disabled={dateLocked} label={tab} onPress={()=>{
+            setReviewDate(undefined);setReturnTo("exercise");
+            setReviewExercise({key:exerciseKey(selected?.name??importedName(exerciseId)??exerciseId),tab});setMode("calendar");
+          }}/>)}
         </View>
         {exerciseTab === "Track" ? <>
           {selected ? <>
@@ -591,7 +633,7 @@ function GuestScreen() {
           {!graphPoints.length ? <Text>No matching completed sets to graph yet.</Text> : null}
           {graphPoints.map(({ date: pointDate, value }) => <View key={pointDate} style={styles.setRow}>
             <Action label={`${labelGuestDay(pointDate)} · ${graphNumber.format(value)} ${graphSuffix}`} accessibilityLabel={`View source workout on ${labelGuestDay(pointDate)}`}
-              onPress={()=>{setReviewDate(pointDate);setReturnTo("exercise");setMode("calendar");}} />
+              onPress={()=>{setReviewExercise(undefined);setReviewDate(pointDate);setReturnTo("exercise");setMode("calendar");}} />
             <View style={styles.graphTrack}><View style={[styles.graphBar, { width: `${100 * value / graphMax}%` as DimensionValue }]} /></View>
           </View>)}
         </> : null}

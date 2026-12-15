@@ -1,3 +1,4 @@
+import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
 import {exerciseKey,nativeBrowseRows,type BrowseSet} from "@/lib/workout-browse";
 import {localDay} from "@/lib/guest-workout";
@@ -78,7 +79,7 @@ const defaultFrontCategories = new Set<ExerciseCategory>(["Abs", "Biceps", "Card
 
 function parseReps(value: string) {
   const match = value.match(/\d+/);
-  return match ? Number(match[0]) : 8;
+  return match ? Number(match[0]) : 0;
 }
 
 function estimateOneRm(weightLb: number, reps: number) {
@@ -202,7 +203,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const [copyOpen,setCopyOpen]=useState(false);
   const [browseCopy,setBrowseCopy]=useState(false);
   const [reviewDate,setReviewDate]=useState<string>();
-  const [reviewExercise,setReviewExercise]=useState<{key:string;tab:"History"|"Graph"|"Records"|"Stats"}>();
+  const [reviewExercise,setReviewExercise]=useState<{key:string;tab:"History"|"Graph"|"Records"|"Stats"|"Goals"}>();
   const [reviewReturn,setReviewReturn]=useState<ScreenMode>("log");
   const [sourceDate,setSourceDate]=useState("");
   const dateWrites=useRef(false);
@@ -225,7 +226,9 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   },[ownerId]));
   const [selectedCategory, setSelectedCategory] = useState<ExerciseCategory>("Abs");
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null);
+  const [switchingExercise,setSwitchingExercise]=useState(false);
   const [librarySearch, setLibrarySearch] = useState("");
+  const [libraryReturn,setLibraryReturn]=useState<"log"|"exercise">("log");
   const [librarySelection, setLibrarySelection] = useState<string[]>([]);
   const [workoutSelection, setWorkoutSelection] = useState<string[]>([]);
   const [trackSets, setTrackSets] = useState<LoggedSetHistory>({});
@@ -236,8 +239,8 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const [confirmRemoveSet, setConfirmRemoveSet] = useState(false);
   const insertionSequence = useRef(0);
 
-  const [draftWeight, setDraftWeight] = useState<Record<string, number>>({});
-  const [draftReps, setDraftReps] = useState<Record<string, number>>({});
+  const [draftWeight, setDraftWeight] = useState<Record<string, string>>({});
+  const [draftReps, setDraftReps] = useState<Record<string, string>>({});
   const [editingSetId, setEditingSetId] = useState<Record<string, string | null>>({});
   const [supersetsByDay, setSupersetsByDay] = useState<Record<string, SupersetGroup[]>>({});
   const [showCategoryColours, setShowCategoryColours] = useState(true);
@@ -284,12 +287,14 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   }, [nativeRows, selectedExercise, trackSets]);
 
   const previousHistoryRows = useMemo(
-    () => allHistoryRows.filter((row) => row.dateIso !== selectedDateIso),
+    () => allHistoryRows.filter((row) => row.dateIso < selectedDateIso),
     [allHistoryRows, selectedDateIso]
   );
 
-  const currentDraftWeight = currentSessionKey ? draftWeight[currentSessionKey] ?? 0 : 0;
-  const currentDraftReps = currentSessionKey ? draftReps[currentSessionKey] ?? 0 : 0;
+  const weightText=currentSessionKey?draftWeight[currentSessionKey]??"":"";
+  const repsText=currentSessionKey?draftReps[currentSessionKey]??"":"";
+  const currentDraftWeight=/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(weightText.trim())?Number(weightText):NaN;
+  const currentDraftReps=/^\d+$/.test(repsText.trim())?Number(repsText):NaN;
   const currentEditingSetId = currentSessionKey ? editingSetId[currentSessionKey] ?? null : null;
 
   const routines = useMemo(
@@ -319,15 +324,29 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     return allExercises.filter((exercise) => {
       if (exercise.category !== selectedCategory) return false;
       if (!query) return true;
-      return exercise.name.toLowerCase().includes(query) || exercise.aliases.some((alias) => alias.toLowerCase().includes(query));
+      return matchesExercise(exercise,query);
     });
   }, [allExercises, librarySearch, selectedCategory]);
+
+  const globalMatches=useMemo(()=>{
+    const query=librarySearch.trim().toLowerCase();
+    return query?allExercises.filter(exercise=>matchesExercise(exercise,query)).slice(0,40):[];
+  },[allExercises,librarySearch]);
+
+  function matchesExercise(exercise:ExerciseDefinition,query:string){
+    return [exercise.name,...exercise.aliases].some(name=>name.toLowerCase().includes(query));
+  }
+  function openLibrary(returnTo:"log"|"exercise"="log"){
+    if(dateWrites.current||busy.current)return;
+    setLibraryReturn(returnTo);setLibrarySelection([]);setLibrarySearch("");
+    setReplaceTargetExerciseId(null);setMode("categories");
+  }
 
   function seedDraftForExercise(exercise: WorkoutExercise) {
     const sessionKey = makeSessionKey(selectedDateIso, exercise.exerciseName);
     const existingSets = trackSets[sessionKey] ?? [];
     const previousRow = [...buildLocalHistoryRows(exercise.exerciseName, trackSets), ...buildImportedHistoryRows(exercise.exerciseName, nativeRows)]
-      .filter((row) => row.dateIso !== selectedDateIso)
+      .filter((row) => row.dateIso < selectedDateIso)
       .sort((left, right) => right.dateIso.localeCompare(left.dateIso))[0];
 
     const copied = (exercise as DatedExercise).copiedSets?.[0];
@@ -338,8 +357,8 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       ? existingSets[existingSets.length - 1].reps
       : copied?.reps ?? previousRow?.sets[0]?.reps ?? parseReps(exercise.reps);
 
-    setDraftWeight((current) => ({ ...current, [sessionKey]: current[sessionKey] ?? defaultWeight }));
-    setDraftReps((current) => ({ ...current, [sessionKey]: current[sessionKey] ?? defaultReps }));
+    setDraftWeight((current) => ({ ...current, [sessionKey]: current[sessionKey] ?? (defaultWeight>0?String(Number(defaultWeight.toFixed(2))):"") }));
+    setDraftReps((current) => ({ ...current, [sessionKey]: current[sessionKey] ?? (defaultReps>0?String(defaultReps):"") }));
     setEditingSetId((current) => ({ ...current, [sessionKey]: null }));
   }
 
@@ -347,6 +366,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     setSelectedExerciseId(exercise.id);
     seedDraftForExercise(exercise);
     setExerciseMenuOpen(false);
+    setConfirmRemoveSet(false);
     setMode("exercise");
   }
 
@@ -358,13 +378,14 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     setWorkoutSelection((current) => (current.includes(exerciseId) ? current.filter((id) => id !== exerciseId) : [...current, exerciseId]));
   }
 
-  function openBrowser(returnTo:ScreenMode="log",options:{date?:string;exercise?:{key:string;tab:"History"|"Graph"|"Records"|"Stats"};copy?:boolean}={}){
+  function openBrowser(returnTo:ScreenMode="log",options:{date?:string;exercise?:{key:string;tab:"History"|"Graph"|"Records"|"Stats"|"Goals"};copy?:boolean}={}){
     setBrowseCopy(options.copy===true);setReviewDate(options.date);setReviewExercise(options.exercise);
     setReviewReturn(returnTo);setExerciseMenuOpen(false);setMode("calendar");
   }
 
   function openLogDate(day:string){
-    if(!validWorkoutDate(day))return;
+    if(!validWorkoutDate(day)||dateWrites.current||busy.current)return;
+    setCopyOpen(false);setDiaryMessage("");
     setSelectedDateIso(day);setWorkoutSelection([]);setSelectedExerciseId(null);
     setReplaceTargetExerciseId(null);setLibrarySelection([]);setMode("log");
   }
@@ -451,16 +472,28 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       return;
     }
 
-    await addWorkoutExercise(selectedDay.id, exercise.name, exercise.category);
-    setMode("log");
+    if(switchingExercise||dateWrites.current||busy.current)return;
+    const day=selectedDateIso;
+    const existing=selectedDay.exercises.find(item=>exerciseKey(item.exerciseName)===exerciseKey(exercise.name));
+    if(existing){openExercise(existing);return;}
+    // Open the exact exercise that was saved instead of requiring a tap on the day list.
+    const item=makeDatedExercise(exercise.name,exercise.category);
+    setSwitchingExercise(true);
+    try{
+      if(await writeDay(day,(rows,manual)=>{
+        const found=datedExercises(day,{[day]:rows},manual).find(r=>exerciseKey(r.exerciseName)===exerciseKey(item.exerciseName));
+        if(found){item.id=found.id;return rows;}
+        return [...rows,item];
+      })&&alive.current)openExercise(item);
+    }finally{if(alive.current)setSwitchingExercise(false);}
   }
 
   async function addSelectedExercises() {
-    const selectedExercises = categoryExercises.filter((exercise) => librarySelection.includes(exercise.id));
-    await addWorkoutExercises(
+    const selectedExercises = allExercises.filter((exercise) => librarySelection.includes(exercise.id));
+    if(!await addWorkoutExercises(
       selectedDay.id,
       selectedExercises.map((exercise) => ({ exerciseName: exercise.name, category: exercise.category }))
-    );
+    ))return;
     setLibrarySelection([]);
     setMode("log");
   }
@@ -486,14 +519,33 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   async function saveTrackSet() {
     if (!selectedExercise || !currentSessionKey) return;
     const fields = { weightLb: currentDraftWeight, reps: currentDraftReps };
+    if(!Number.isFinite(fields.weightLb)||fields.weightLb<0||!Number.isSafeInteger(fields.reps)||fields.reps<1){
+      setManualSetStatus("Enter a nonnegative weight and at least one whole rep.");return;
+    }
     const change: SetChange = currentEditingSetId
       ? { type: "edit", id: currentEditingSetId, fields }
-      : { type: "add", set: { id: globalThis.crypto?.randomUUID?.() ?? `${selectedExercise.id}-${Date.now()}-${Math.random().toString(36).slice(2)}-${insertionSequence.current++}`, ...fields, completed: false } };
+      : { type: "add", set: { id: globalThis.crypto?.randomUUID?.() ?? `${selectedExercise.id}-${Date.now()}-${Math.random().toString(36).slice(2)}-${insertionSequence.current++}`, ...fields, completed: true } };
 
     if (await persistManualSet(currentSessionKey, change)) {
       setEditingSetId((current) => ({ ...current, [currentSessionKey]: null }));
       setConfirmRemoveSet(false);
+      if(!currentEditingSetId){
+        const plan=(selectedExercise as DatedExercise).copiedSets?.[currentSets.length+1];
+        if(plan&&plan.durationSeconds===undefined&&plan.reps>0){
+          setDraftWeight(draft=>({...draft,[currentSessionKey]:String(Number(plan.weightLb.toFixed(2)))}));
+          setDraftReps(draft=>({...draft,[currentSessionKey]:String(plan.reps)}));
+        }
+        advanceSuperset(selectedExercise.id);
+      }
     }
+  }
+
+  function advanceSuperset(current:string){
+    const group=selectedSupersets.find(group=>group.exerciseIds.includes(current));
+    const present=group?.exerciseIds.filter(id=>selectedDay.exercises.some(item=>item.id===id))??[];
+    if(present.length<2)return;
+    const next=selectedDay.exercises.find(item=>item.id===present[(present.indexOf(current)+1)%present.length]);
+    if(next)openExercise(next);
   }
 
   async function removeEditedSet() {
@@ -511,8 +563,8 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     if (!found) return;
 
     setEditingSetId((current) => ({ ...current, [currentSessionKey]: setId }));
-    setDraftWeight((current) => ({ ...current, [currentSessionKey]: found.weightLb }));
-    setDraftReps((current) => ({ ...current, [currentSessionKey]: found.reps }));
+    setDraftWeight((current) => ({ ...current, [currentSessionKey]: String(found.weightLb) }));
+    setDraftReps((current) => ({ ...current, [currentSessionKey]: String(found.reps) }));
   }
 
   function clearTrackDraft() {
@@ -523,8 +575,8 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     const fallbackReps = currentSets[currentSets.length - 1]?.reps ?? previousRow?.sets[0]?.reps ?? parseReps(selectedExercise.reps);
 
     setEditingSetId((current) => ({ ...current, [currentSessionKey]: null }));
-    setDraftWeight((current) => ({ ...current, [currentSessionKey]: fallbackWeight }));
-    setDraftReps((current) => ({ ...current, [currentSessionKey]: fallbackReps }));
+    setDraftWeight((current) => ({ ...current, [currentSessionKey]: String(Number(fallbackWeight.toFixed(2))) }));
+    setDraftReps((current) => ({ ...current, [currentSessionKey]: fallbackReps>0?String(fallbackReps):"" }));
   }
 
   function deleteCurrentExercise() {
@@ -625,7 +677,9 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
         <Pressable accessibilityRole="button" accessibilityLabel="Previous workout date" onPress={() => openLogDate(toIsoDate(previousDate))} style={styles.iconButton}>
           <Text style={styles.iconButtonText}>{"\u2039"}</Text>
         </Pressable>
-        <Text style={styles.dateNavLabel}>{getRelativeDayLabel(selectedDate)}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Return to today’s workout" onPress={()=>openLogDate(localDay())} style={styles.dateNavLabel}>
+          <Text style={{color:colors.text,fontSize:18,fontWeight:"800",textAlign:"center"}}>{getRelativeDayLabel(selectedDate)}</Text>
+        </Pressable>
         <Pressable accessibilityRole="button" accessibilityLabel="Next workout date" onPress={() => openLogDate(toIsoDate(nextDate))} style={styles.iconButton}>
           <Text style={styles.iconButtonText}>{"\u203A"}</Text>
         </Pressable>
@@ -642,6 +696,17 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           {Platform.OS==="web" ? createElement("input",{type:"date","aria-label":"Workout date",value:selectedDateIso,
             onChange:(e:{currentTarget:HTMLInputElement})=>openLogDate(e.currentTarget.value)}) : null}
           {diaryMessage?<Text style={styles.placeholderText} accessibilityLiveRegion="polite">{diaryMessage}</Text>:null}
+          <View style={styles.secondaryActionsRow}>
+            <Pressable accessibilityRole="button" disabled={dateBusy||manualSetBusy} onPress={()=>openLibrary()} style={styles.addSetButton}>
+              <Text style={styles.addSetButtonText}>Add Exercise</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" onPress={() => openBrowser()} style={styles.secondaryActionButton}>
+              <Text style={styles.secondaryActionButtonText}>Calendar</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" onPress={() => setMode("routines")} style={styles.secondaryActionButton}>
+              <Text style={styles.secondaryActionButtonText}>Routines</Text>
+            </Pressable>
+          </View>
           <Pressable accessibilityRole="button" onPress={()=>{setSourceDate(toIsoDate(previousDate));setCopyOpen(true);}} style={styles.secondaryActionButton}>
             <Text style={styles.secondaryActionButtonText}>Copy workout from another date</Text>
           </Pressable>
@@ -657,17 +722,6 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
             <Pressable accessibilityRole="button" disabled={dateBusy||!diaryReady} onPress={()=>void copyWorkout()} style={styles.addSetButton}><Text style={styles.addSetButtonText}>Copy to selected date</Text></Pressable>
             <Pressable accessibilityRole="button" onPress={()=>setCopyOpen(false)} style={styles.linkButton}><Text style={styles.linkButtonText}>Cancel copy</Text></Pressable>
           </View>:null}
-          <View style={styles.secondaryActionsRow}>
-            <Pressable onPress={() => setMode("categories")} style={styles.secondaryActionButton}>
-              <Text style={styles.secondaryActionButtonText}>Add Exercise</Text>
-            </Pressable>
-            <Pressable onPress={() => openBrowser()} style={styles.secondaryActionButton}>
-              <Text style={styles.secondaryActionButtonText}>Calendar</Text>
-            </Pressable>
-            <Pressable onPress={() => setMode("routines")} style={styles.secondaryActionButton}>
-              <Text style={styles.secondaryActionButtonText}>Routines</Text>
-            </Pressable>
-          </View>
           {Platform.OS === "web" ? <Pressable accessibilityRole="button" onPress={() => setMode("native-history")} style={styles.secondaryActionButton}>
             <Text style={styles.secondaryActionButtonText}>Imported backup history</Text>
           </Pressable> : null}
@@ -926,17 +980,17 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       <SafeAreaView style={styles.exerciseSafeArea}>
         <View style={styles.exerciseRoot}>
           {renderExerciseHeader("log")}
-          <ScrollView contentContainerStyle={styles.exerciseScrollContent}>
+          <ScrollView contentContainerStyle={styles.exerciseScrollContent} keyboardShouldPersistTaps="handled">
+            <WorkoutExerciseNavigation current={selectedExercise.id} disabled={dateBusy||manualSetBusy}
+              items={selectedDay.exercises.map(item=>({id:item.id,name:item.exerciseName,sets:(trackSets[makeSessionKey(selectedDateIso,item.exerciseName)]??[]).length}))}
+              onPick={id=>{ const next=selectedDay.exercises.find(item=>item.id===id);if(next&&next.id!==selectedExercise.id)openExercise(next); }}
+              onAdd={()=>openLibrary("exercise")}/>
             <View style={styles.secondaryActionsRow}>
               <Text style={styles.cardTitle}>Track</Text>
-              <Pressable accessibilityRole="button" style={styles.secondaryActionButton}
-                onPress={()=>openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab:"History"}})}>
-                <Text style={styles.secondaryActionButtonText}>History</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" style={styles.secondaryActionButton}
-                onPress={()=>openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab:"Graph"}})}>
-                <Text style={styles.secondaryActionButtonText}>Graph</Text>
-              </Pressable>
+              {(["History","Graph","Records","Stats","Goals"] as const).map(tab=><Pressable key={tab} accessibilityRole="button" style={styles.secondaryActionButton}
+                disabled={manualSetBusy} onPress={()=>openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab}})}>
+                <Text style={styles.secondaryActionButtonText}>{tab}</Text>
+              </Pressable>)}
             </View>
             {previousRow ? (
               <Card style={styles.dimReferenceCard}>
@@ -955,16 +1009,16 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
               <Text style={styles.currentSessionLabel}>{currentLabel}</Text>
               <Text style={styles.placeholderText} accessibilityLiveRegion="polite">{manualSetStatus}</Text>
               {!currentSets.length ? (
-                <Text style={styles.placeholderText}>Tap + Add Set to begin</Text>
+                <Text style={styles.placeholderText}>Enter weight and reps, then save your set.</Text>
               ) : (
                 currentSets.map((set, index) => (
                   <View key={set.id} style={styles.currentSetRow}>
-                    <Pressable onPress={() => selectSet(set.id)} style={styles.currentSetMain}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Edit set ${index+1}`} disabled={manualSetBusy} onPress={() => selectSet(set.id)} style={styles.currentSetMain}>
                       <Text style={styles.currentSetText}>{`Set ${index + 1}`}</Text>
                       <Text style={styles.currentSetText}>{`${set.weightLb.toFixed(1)} lbs`}</Text>
                       <Text style={styles.currentSetText}>{`${set.reps} reps`}</Text>
                     </Pressable>
-                    <Pressable onPress={() => toggleSetComplete(selectedExercise.exerciseName, set.id)} style={styles.setCheckButton}>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Set ${index+1} ${set.completed?"complete":"not complete"}`} disabled={manualSetBusy} onPress={() => toggleSetComplete(selectedExercise.exerciseName, set.id)} style={styles.setCheckButton}>
                       <Text style={styles.setCheckButtonText}>{set.completed ? "\u25C9" : "\u25CB"}</Text>
                     </Pressable>
                   </View>
@@ -979,11 +1033,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                 <Text style={styles.metricInputLabel}>Weight</Text>
                 <View style={styles.metricFieldRow}>
                   <TextInput
-                    value={String(currentDraftWeight)}
+                    accessibilityLabel="Weight"
+                    value={weightText}
                     onChangeText={(value) =>
                       setDraftWeight((current) => ({
                         ...current,
-                        [currentSessionKey]: Number.parseFloat(value) || 0
+                        [currentSessionKey]: value
                       }))
                     }
                     keyboardType="decimal-pad"
@@ -997,11 +1052,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                 <Text style={styles.metricInputLabel}>Reps</Text>
                 <View style={styles.metricFieldRow}>
                   <TextInput
-                    value={String(currentDraftReps)}
+                    accessibilityLabel="Reps"
+                    value={repsText}
                     onChangeText={(value) =>
                       setDraftReps((current) => ({
                         ...current,
-                        [currentSessionKey]: Number.parseInt(value, 10) || 0
+                        [currentSessionKey]: value
                       }))
                     }
                     keyboardType="number-pad"
@@ -1013,8 +1069,8 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
             </View>
 
             <View style={styles.bottomActionRow}>
-              <Pressable disabled={!manualSetsReady || manualSetBusy} onPress={saveTrackSet} style={styles.addSetButton}>
-                <Text style={styles.addSetButtonText}>{currentEditingSetId ? "UPDATE SET" : "+ ADD SET"}</Text>
+              <Pressable accessibilityRole="button" disabled={!manualSetsReady || manualSetBusy || dateBusy} onPress={saveTrackSet} style={styles.addSetButton}>
+                <Text style={styles.addSetButtonText}>{currentEditingSetId ? "Update set" : "Save set"}</Text>
               </Pressable>
               {currentEditingSetId ? (
                 <>
@@ -1042,7 +1098,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
 
     const estimated1Rm = estimateOneRm(currentDraftWeight, currentDraftReps);
     const setCalculator = Number((estimated1Rm * 0.75).toFixed(1));
-    const plateLoadPerSide = Math.max(Number((((currentDraftWeight - 45) / 2)).toFixed(1)), 0);
+    const plateLoadPerSide = Math.max(Number(((((Number.isFinite(currentDraftWeight)?currentDraftWeight:0) - 45) / 2)).toFixed(1)), 0);
 
     return (
       <ScreenContainer>
@@ -1125,7 +1181,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       <ScreenContainer>
         <Card>
           <View style={styles.simpleTopBar}>
-            <Pressable onPress={() => setMode("log")} style={styles.iconButton}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Back from exercise library" onPress={() => {if(!dateWrites.current)setMode(libraryReturn);}} style={styles.iconButton}>
               <Text style={styles.iconButtonText}>{"\u2039"}</Text>
             </Pressable>
             <Text style={styles.simpleTopBarTitle}>All Exercises</Text>
@@ -1143,6 +1199,16 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
             </Pressable>
           </View>
 
+          <TextInput value={librarySearch} onChangeText={setLibrarySearch} accessibilityLabel="Search all exercises"
+            placeholder="Search all exercises" placeholderTextColor={colors.muted} style={styles.searchInput}/>
+          {librarySearch.trim()?<>
+            {!globalMatches.length?<Text style={styles.placeholderText}>No matching exercises.</Text>:null}
+            {globalMatches.map(exercise=><Pressable key={exercise.id} accessibilityRole="button" disabled={dateBusy||switchingExercise}
+              accessibilityLabel={exercise.name} onPress={()=>void handleExerciseLibraryTap(exercise)} style={styles.exerciseListRow}>
+              <Text style={styles.exerciseTitle}>{exercise.name}</Text><Text style={styles.mutedLink}>{exercise.category}</Text>
+            </Pressable>)}
+          </>:null}
+          {diaryMessage?<Text accessibilityLiveRegion="polite" style={styles.placeholderText}>{diaryMessage}</Text>:null}
           {exerciseCategoryOrder.map((category) => (
             <Pressable
               key={category}
@@ -1181,23 +1247,19 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
             <View key={routine.id} style={styles.routineBlock}>
               <Text style={styles.cardTitle}>{routine.name}</Text>
               {routine.days.map((day) => (
-                <View key={day.id} style={styles.routineDayRow}>
-                  <Text style={styles.routineDayTitle}>{day.dayLabel}</Text>
-                  <Text style={styles.routineDayCount}>{day.exercises.length} exercises</Text>
+                <View key={day.id} style={styles.modeBodySpacing}>
+                  <View style={styles.routineDayRow}>
+                    <Text style={styles.routineDayTitle}>{day.dayLabel}</Text>
+                    <Text style={styles.routineDayCount}>{day.exercises.length} exercises</Text>
+                  </View>
+                  <Pressable accessibilityRole="button" disabled={dateBusy||!diaryReady}
+                    onPress={async()=>{if(await addWorkoutExercises(selectedDateIso,day.exercises.map(exercise=>({
+                      exerciseName:exercise.exerciseName,category:exercise.category,
+                    }))))setMode("log");}} style={styles.secondaryActionButton}>
+                    <Text style={styles.secondaryActionButtonText}>Apply {day.dayLabel} to this date</Text>
+                  </Pressable>
                 </View>
               ))}
-              <Pressable
-                onPress={async () => {
-                  await addWorkoutExercises(
-                    selectedDay.id,
-                    routine.days.flatMap((day) => day.exercises.map((exercise) => ({ exerciseName: exercise.exerciseName, category: exercise.category })))
-                  );
-                  setMode("log");
-                }}
-                style={styles.addSetButton}
-              >
-                <Text style={styles.addSetButtonText}>Log Routine To {selectedDay.dayLabel}</Text>
-              </Pressable>
             </View>
           ))}
         </Card>
