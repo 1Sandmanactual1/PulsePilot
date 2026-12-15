@@ -17,8 +17,8 @@ const tabs = [
   { id: "progress", title: "Progress", href: "/progress", icon: "stats-chart-outline", active: "stats-chart" }
 ] as const;
 
-export function GuestFrame({ tab, title, subtitle, locked, children }: PropsWithChildren<{
-  tab: GuestTab; title: string; subtitle: string; locked?: boolean; entryDate?: string;
+export function GuestFrame({ tab, title, subtitle, locked, compactHeader, children }: PropsWithChildren<{
+  tab: GuestTab; title: string; subtitle: string; locked?: boolean; compactHeader?:boolean; entryDate?: string;
 }>) {
   const router = useRouter();
   const { colors, appearance, toggle } = useGuestAppearance();
@@ -59,10 +59,10 @@ export function GuestFrame({ tab, title, subtitle, locked, children }: PropsWith
 
     <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
       <View style={styles.content}>
-        <View style={styles.heading}>
+        {!compactHeader?<View style={styles.heading}>
           <Text accessibilityRole="header" style={styles.title}>{title}</Text>
           <Text style={styles.subtitle}>{subtitle}</Text>
-        </View>
+        </View>:null}
         {children}
       </View>
     </ScrollView>

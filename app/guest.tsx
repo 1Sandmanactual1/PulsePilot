@@ -60,6 +60,7 @@ function GuestScreen() {
   const [graphMetric, setGraphMetric] = useState<GuestGraphMetric>("weight");
   const [graphUnit, setGraphUnit] = useState<GuestSet["unit"] | null>(null);
   const [query, setQuery] = useState("");
+  const [limit,setLimit]=useState(40);
   const [category, setCategory] = useState<string | null>(null);
   const [exerciseId, setExerciseId] = useState<string | null>(null);
   const [weight, setWeight] = useState("");
@@ -161,8 +162,9 @@ function GuestScreen() {
       weight:row.weight,unit:row.unit,reps:row.reps,completed:row.completed,detail:row.notes};
   }),...extraRows],[rows,extraRows]);
   const search = query.trim().toLowerCase();
+  useEffect(()=>setLimit(40),[query,category]);
   const results = useMemo(() => !search && !category ? featured : catalog.filter((entry) => (!category || entry.category === category) &&
-    (!search || [entry.name, ...entry.aliases].some((name) => name.toLowerCase().includes(search)))).slice(0, 30), [search, category]);
+    (!search || [entry.name, ...entry.aliases].some((name) => name.toLowerCase().includes(search)))), [search, category]);
   const graphUnits = useMemo(() => guestGraphUnits(history), [history]);
   const effectiveGraphUnit = graphUnit && graphUnits.includes(graphUnit) ? graphUnit : graphUnits[0] ?? "lb";
   const graphPoints = useMemo(() => guestGraphPoints(history, graphMetric, effectiveGraphUnit), [history, graphMetric, effectiveGraphUnit]);
@@ -404,7 +406,7 @@ function GuestScreen() {
   const layoutDisabled = saveDisabled || layoutUnavailable;
 
   return (
-    <GuestFrame tab="training" title="Training" subtitle="Workout log and calendar" locked={dateLocked} entryDate={date}>
+    <GuestFrame tab="training" compactHeader title="Training" subtitle="Workout log and calendar" locked={dateLocked} entryDate={date}>
 
       {readStatus === "loading" ? <Text>Loading guest sets…</Text> : null}
       {readStatus === "error" ? <Text accessibilityRole="alert">Guest workout storage could not be read. No records were changed.</Text> : null}
@@ -520,7 +522,8 @@ function GuestScreen() {
         <TextInput accessibilityLabel="Search exercises" placeholderTextColor={colors.muted} placeholder="Search exercises" value={query} onChangeText={setQuery} style={styles.input} />
         {!query&&!category?exerciseCategoryOrder.filter(item=>item!=="Cardio").map(item=><FitListRow key={item} name={item} onPress={()=>setCategory(item)}/>):null}
         {(query||category)&&!results.length?<Text>No exercises match this search.</Text>:null}
-        {query||category?results.map(entry=><FitListRow key={entry.id} name={entry.name} disabled={layoutDisabled} onPress={()=>addExercise(entry.id)}/>):null}
+        {query||category?results.slice(0,limit).map(entry=><FitListRow key={entry.id} name={entry.name} disabled={layoutDisabled} onPress={()=>addExercise(entry.id)}/>):null}
+        {(query||category)&&results.length>limit?<FitListRow name="Show more exercises" onPress={()=>setLimit(count=>count+60)}/>:null}
         {noticeView}
       </Card> : null}
 

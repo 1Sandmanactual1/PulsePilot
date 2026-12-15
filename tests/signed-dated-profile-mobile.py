@@ -236,8 +236,12 @@ with sync_playwright() as w:
  p.goto(base+'/guest?day=2026-12-12')
  expect(p.get_by_text('Workout Log Empty',exact=True)).to_be_visible()
  button('Start New Workout').click()
- p.get_by_label('Search exercises',exact=True).fill('Flat Barbell Bench Press')
- button('Flat Barbell Bench Press').click()
+ button('Chest').click()
+ target=button('Flat Barbell Bench Press')
+ for _ in range(20):
+  if target.is_visible():break
+  button('Show more exercises').click()
+ target.click()
  p.get_by_label('Weight',exact=True).fill('90');p.get_by_label('Reps',exact=True).fill('6')
  button('Save set').click();expect(p.get_by_text('Set saved on this device.',exact=True)).to_be_visible()
  button('Save set').click()

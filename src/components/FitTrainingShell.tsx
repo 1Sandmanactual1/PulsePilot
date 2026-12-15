@@ -23,7 +23,7 @@ export function FitDayBar({label,onToday,previous,next,calendar,add,menu,childre
  });
  return <View style={[s.block,{backgroundColor:colors.card,borderColor:colors.border}]}>
   <View style={[s.bar,{backgroundColor:colors.card}]}>
-   <Text style={[s.heading,{color:colors.text}]}>Training</Text>
+   <Text accessibilityRole="header" style={[s.heading,{color:colors.text}]}>Training</Text>
    <FitCommand small command={calendar}/><FitCommand small command={add}/>
    <FitCommand small command={{label:"Workout options",icon:"ellipsis-vertical",action:()=>setShow(!show)}}/>
   </View>
