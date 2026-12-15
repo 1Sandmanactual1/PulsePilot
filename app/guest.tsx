@@ -1,5 +1,6 @@
 import type {HistoryMeasurements} from "@/components/FitHistoryActions";
 import {historyMeasurementKind} from "@/lib/fit-history-details";
+import {FitWorkoutAnalysis} from "@/components/FitWorkoutAnalysis";
 import {FitBodyTracker} from "@/components/FitBodyTracker";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import type {ExerciseDefinition} from "@/types/domain";
@@ -40,7 +41,7 @@ import { GuestAppearance, useGuestAppearance } from "@/components/GuestAppearanc
 const catalog = exerciseLibrary;
 const catalogById = new Map(catalog.map((item) => [item.id, item]));
 const featured = ["barbell-bench-press", "cable-row", "rope-pushdown"].map((id) => catalogById.get(id)).filter((item) => item !== undefined);
-type Mode = "body" | "log" | "library" | "calendar" | "routines" | "exercise";
+type Mode = "body" | "analysis" | "log" | "library" | "calendar" | "routines" | "exercise";
 const newId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 const setText = (row: GuestSet) => `${row.weight} ${row.unit} × ${row.reps} reps`;
 export default function GuestScreenRoute() {
@@ -593,7 +594,7 @@ function GuestScreen() {
             {label:"Imported workout history",action:()=>setShowImportedHistory(!showImportedHistory),disabled:dateLocked},
             {label:"Settings",icon:"settings-outline",action:()=>router.push("/guest-settings"),disabled:dateLocked},
             {label:"Body Tracker",icon:"body-outline",action:()=>go("body"),disabled:dateLocked},
-            {label:"Analysis",icon:"analytics-outline",action:()=>go("calendar"),disabled:dateLocked}
+            {label:"Analysis",icon:"analytics-outline",action:()=>go("analysis"),disabled:dateLocked}
           ]}/>
         {readStatus==="ready"&&!exerciseOrder.length&&!importedSelectedDay.length?<FitEmpty
           start={{label:"Start New Workout",icon:"add",action:enterExerciseLibrary,disabled:layoutDisabled}}
@@ -672,6 +673,7 @@ function GuestScreen() {
         onClose={()=>{setCopyMode(false);setMode(returnTo);}} onEditDay={chooseDay}
         onCopySource={copyMode?copyPrevious:undefined}/> : null}
 
+      {mode === "analysis" ? <Card><FitWorkoutAnalysis key={date} rows={browseRows} date={date} scope="guest" back={()=>go("log")} openDay={chooseDay} incomplete={readStatus!=="ready"||browseIncomplete}/></Card> : null}
       {mode === "body" ? <Card><FitBodyTracker scope="guest" day={date} onBack={()=>go("log")}/></Card> : null}
 
       {mode === "routines" ? <Card>

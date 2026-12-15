@@ -1,5 +1,6 @@
 import type {HistoryMeasurements} from "@/components/FitHistoryActions";
 import {historyMeasurementKind} from "@/lib/fit-history-details";
+import {FitWorkoutAnalysis} from "@/components/FitWorkoutAnalysis";
 import {FitBodyTracker} from "@/components/FitBodyTracker";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import {FitTimedTrack} from "@/components/FitTimedTrack";
@@ -39,7 +40,7 @@ import type { LoggedSetHistory, SetChange } from "@/lib/manual-sets";
 import { ExerciseCategory, ExerciseDefinition, WorkoutDay, WorkoutExercise } from "@/types/domain";
 import { colors, radius, spacing } from "@/theme/theme";
 
-type ScreenMode = "body"
+type ScreenMode = "body" | "analysis"
   | "log"
   | "categories"
   | "category-detail"
@@ -795,7 +796,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
             {label:"Settings",icon:"settings-outline",action:()=>router.push("/settings")},
             {label:"Copy workout from another date",icon:"copy-outline" as const,action:()=>openBrowser("log",{copy:true}),disabled:dateBusy},
             {label:"Body Tracker",icon:"body-outline",action:()=>setMode("body")},
-            {label:"Analysis",icon:"analytics-outline",action:()=>openBrowser("log")},
+            {label:"Analysis",icon:"analytics-outline",action:()=>setMode("analysis")},
             {label:"Routines",icon:"list-outline",action:()=>openRoutines()},
             {label:"Jump to date",icon:"calendar-number-outline",action:()=>setJumpOpen(!jumpOpen)},
             ...(Platform.OS==="web"?[{label:"Imported backup history",action:()=>setMode("native-history" as const)}]:[])
@@ -1350,6 +1351,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     </ScreenContainer>;
   }
 
+  if (mode === "analysis") return <ScreenContainer><FitWorkoutAnalysis key={ownerId+selectedDateIso} rows={browseRows} date={selectedDateIso} scope={"account:"+ownerId} back={()=>setMode("log")} openDay={openLogDate} incomplete={!diaryReady||activities.incomplete}/></ScreenContainer>;
   if (mode === "body") return <ScreenContainer><Card><FitBodyTracker key={ownerId} scope={"account:"+ownerId} day={selectedDateIso} manualWeight={weightHistory} onBack={()=>setMode("log")}/></Card></ScreenContainer>;
   if (mode === "native-history") return <ScreenContainer>
     <Card>

@@ -47,3 +47,7 @@ Use the official [copy workflow](https://www.fitnotesapp.com/home_screen/#copy-a
 ## Dedicated Body Tracker
 
 Training’s Body Tracker now opens a distinct Track / History / Graph view and returns to the selected Training day. Dated body observations, comments, filters, goal lines, measurement configuration and existing weigh-ins are kept separate from editing the current profile weight. Disabling a measurement preserves its entries and clears the disabled History filter; another enabled measurement remains visible. The guest and signed-in stores are separate. Synthetic mobile browser tests cover dated saves, history, graph, disable/re-enable, return to the dated workout and cross-account isolation. Native reordering, the complete graph options and the Analysis destination are not verified by this milestone.
+
+## Dedicated Analysis
+
+Training’s Analysis now opens its own Breakdown and Yearly views, rather than Workout Calendar. In Yearly, choose workout days, sets or volume and narrow by category and exercise. Plan rows never inflate totals; mixed strength units are explicitly converted with the standard pound-to-kilogram factor. In Breakdown, select week/month/year and open an exercise’s History; Back restores the selected analysis controls and the original dated Training view. Guest and signed-in paths were exercised at phone width with fictional data. Recorded workout-duration graphs and the full native Analysis presentation still need their own verification.

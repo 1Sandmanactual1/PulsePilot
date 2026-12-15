@@ -45,10 +45,10 @@ function Dots({categories}:{categories:string[]}){
   const s=useBrowserStyles();
   return <View style={s.dots}>{categories.slice(0,4).map(x=><View key={x} style={[s.dot,{backgroundColor:categoryColor[x]??colors.action}]}/>)}</View>;
 }
-export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,incomplete=false,initialMode="month",initialExercise,initialReviewDate,goalScope,exerciseShell,onTrack,onNativeStrengthEdit,onHistoryEdit,onHistoryCopy,canHistoryCopy}:{
+export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,incomplete=false,initialMode="month",initialBackLabel,initialExercise,initialReviewDate,goalScope,exerciseShell,onTrack,onNativeStrengthEdit,onHistoryEdit,onHistoryCopy,canHistoryCopy}:{
   rows:readonly BrowseSet[];initialDate:string;goalScope:string;onClose:()=>void;onEditDay:(date:string)=>void;
   exerciseShell?:React.ReactNode;onTrack?:()=>void;onNativeStrengthEdit?:(change:NativeStrengthChange)=>Promise<void>;onCopySource?:(date:string,exercises:readonly FitCopyExercise[])=>Promise<void>;incomplete?:boolean;initialMode?:"month"|"list";
-  initialExercise?:{key:string;tab:Tab};initialReviewDate?:string;
+  initialBackLabel?:string;initialExercise?:{key:string;tab:Tab};initialReviewDate?:string;
   onHistoryEdit?:FitHistoryActionsProps["edit"];onHistoryCopy?:FitHistoryActionsProps["copy"];canHistoryCopy?:FitHistoryActionsProps["canCopy"];
 }){
   const {colors}=useGuestAppearance();
@@ -158,7 +158,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
     .reduce<{date:string;value:number}|null>((best,p)=>!best||p.value>best.value?p:best,null);
   return <Card style={{backgroundColor:colors.card,borderColor:colors.border}}>
     <View style={s.stack}>
-      {!dayOverCalendar&&!(route.page==="exercise"&&stack.length===1&&exerciseShell)?<View style={s.row}><Button label={stack.length===1?(initialExercise?"Back to Track":"Back to Training"):"Back"} action={back}/></View>:null}
+      {!dayOverCalendar&&!(route.page==="exercise"&&stack.length===1&&exerciseShell)?<View style={s.row}><Button label={stack.length===1?(initialBackLabel??(initialExercise?"Back to Track":"Back to Training")):"Back"} action={back}/></View>:null}
       {route.page==="exercise"&&stack.length===1&&exerciseShell?exerciseShell:<Text accessibilityRole="header" style={s.heading}>{dayOverCalendar?(onCopySource?"Choose a workout to copy":"Workout calendar"):title}</Text>}
       {incomplete?<Text accessibilityRole="alert" style={s.muted}>Some history could not be loaded. Results may be incomplete.</Text>:null}
       {route.page==="calendar"||dayOverCalendar?<>
