@@ -12,7 +12,7 @@ type LogRow = { id: string; name: string; date?: string; meal?: string; values: 
 const validAmount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1_000_000;
 
 export const guestReportRows = (rows: readonly FoodEntry[]): LogRow[] => rows.map((r) => ({
-  id: r.id, name: r.name, date: r.date,
+  id: r.id, name: r.name, date: r.date, meal: r.meal,
   values: { calories: r.calories, protein: r.protein, carbohydrates: r.carbohydrates, fat: r.fat }
 }));
 

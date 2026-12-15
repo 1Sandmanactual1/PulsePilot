@@ -21,6 +21,9 @@ def enc(obj):
     return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip('=')
 jwt = {k:enc({"alg":"HS256","typ":"JWT"})+'.'+enc({"sub":u["id"],"aud":"authenticated","exp":int(time.time())+3600})+'.dGVzdA' for k,u in users.items()}
 
+label_product = dict(fdcId=8109251, description="Synthetic Yogurt", brand="Fixture Foods",
+                     barcode="012345678905", market="US", published="2026-01-01")
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw): super().__init__(*a, directory=str(dist), **kw)
     def path_only(self): return urlsplit(self.path).path
@@ -52,6 +55,14 @@ class Handler(SimpleHTTPRequestHandler):
             k=body.get("email","")[:1]
             if k not in jwt: return self.send_json({},401)
             return self.send_json({"access_token":jwt[k],"token_type":"bearer","expires_in":3600,"expires_at":int(time.time())+3600,"refresh_token":"fixture-only-"+k,"user":users[k]})
+        if p=="/api/food-data":
+            body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if body.get("action")=="search":
+                return self.send_json({"products":[label_product]})
+            if body.get("action")=="label" and body.get("fdcId")==label_product["fdcId"]:
+                return self.send_json({"label":dict(label_product, serving="150 g", nutrients=dict(
+                    calories=140,protein=11,carbohydrates=18,fat=2.5))})
+            return self.send_json({},404)
         if p=="/auth/v1/logout": return self.send_json({})
         return self.send_json({},404)
 
@@ -143,3 +154,101 @@ with sync_playwright() as p:
     assert before==local_state()
     assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
     print("PASS: 390px guest, two owners, day/range, measured zero separation, ranked drilldown, read-only storage, responsive width")
+
+
+    # Fresh guest and owner actions use a local, synthetic food label, never production data.
+    names = ("Fixture Foods · Synthetic Yogurt", "Owner A manual", "Saved meal first", "Saved meal second")
+    target = (today-datetime.timedelta(days=1)).isoformat()
+    def lookup_and_apply():
+        btn("Find packaged food").click()
+        expect(btn("Previous day")).to_be_disabled()
+        tab.get_by_label("Packaged food or brand",exact=True).fill("fixture yogurt")
+        btn("Search USDA labels").click()
+        tab.get_by_role("button",name="Synthetic Yogurt · Fixture Foods · US · UPC 012345678905",exact=True).click()
+        tab.get_by_label("Label servings eaten",exact=True).fill("1.5")
+        expect(words("210 kcal · 16.5 g protein · 27 g carbohydrates · 3.75 g fat for this portion")).to_be_visible()
+        btn("Use label amounts in diary form").click()
+        expect(tab.get_by_label("Food name",exact=True)).to_have_value(names[0])
+    guest = "pulsepilot.guest-food-diary.v1"
+    owner_a = "pulsepilot.account.v1."+ids["a"]+".pulsepilot.food-log"
+    owner_b = "pulsepilot.account.v1."+ids["b"]+".pulsepilot.food-log"
+    def stored(key):
+        return tab.evaluate("(key) => JSON.parse(localStorage.getItem(key))",key)
+
+    # Sign out, then verify guest writes touch only the guest ledger.
+    btn("Account settings").click()
+    words("Sign out").click()
+    tab.get_by_placeholder("you@example.com").wait_for()
+    go("/food-log?day="+target)
+    btn("Log a food").click()
+    btn("Lunch").click()
+    lookup_and_apply()
+    btn("Save food entry").click()
+    expect(words("Food logged for this date.")).to_be_visible()
+    expect(words("Lunch")).to_be_visible()
+    row=stored(guest)["entries"][0]
+    assert (row["name"],row["date"],row["meal"],row["calories"]) == (names[0],target,"lunch",210)
+    assert stored(guest)["entries"][1:] == seed[guest]["entries"]
+    assert stored(owner_a) == seed[owner_a]
+    btn("Today").click()
+    expect(words(names[0])).to_have_count(0)
+    tab.reload()
+    expect(words(names[0])).to_be_visible()
+
+    # Add a fixture saved meal; ensure both entries survive as one batch on the chosen date.
+    template = dict(id="fixture-meal",name="Fixture batch meal",meal="breakfast",
+                    items=[a(g("x1",names[2],old,25,1),"breakfast"),a(g("x2",names[3],old,45,2),"breakfast")])
+    key = "pulsepilot.account.v1."+ids["a"]+".pulsepilot.saved-meals"
+    tab.evaluate("([k,v]) => localStorage.setItem(k, JSON.stringify(v))",[key,[template]])
+    signin("a")
+    tab.get_by_role("tab",name="Diary",exact=True).click()
+    expect(tab.get_by_label("Choose diary date")).to_have_value(today.isoformat())
+    tab.get_by_label("Choose diary date").fill(target)
+    expect(btn("Today")).to_be_enabled()
+    btn("Lunch").click()
+    lookup_and_apply()
+    expect(btn("Previous day")).to_be_disabled()
+    btn("Add food entry").click()
+    expect(tab.get_by_text("Saved to Lunch on",exact=False)).to_be_visible()
+    assert tab.get_by_label("Choose diary date").input_value()==target
+    row=stored(owner_a)[0]
+    assert (row["name"],row["recordedOn"],row["meal"],row["calories"]) == (names[0],target,"lunch",210)
+    assert stored(owner_a)[1:] == seed[owner_a]
+
+    btn("Dinner").click()
+    tab.get_by_label("Food name",exact=True).fill(names[1])
+    tab.get_by_label("Food calories (kcal)",exact=True).fill("123")
+    btn("Add food entry").click()
+    expect(tab.get_by_text("Enter a name and all four amounts.",exact=False)).to_be_visible()
+    assert len(stored(owner_a))==4
+    for field,value in (("Food protein (g)","0"),("Food carbohydrates (g)","24"),("Food fat (g)","2")):
+        tab.get_by_label(field,exact=True).fill(value)
+    btn("Add food entry").click()
+    expect(tab.get_by_text("Saved to Dinner on",exact=False)).to_be_visible()
+    btn("Add saved meal: Fixture batch meal").click()
+    tab.wait_for_function("([k,date])=>JSON.parse(localStorage.getItem(k)).filter(row=>row.recordedOn===date).length===4",arg=[owner_a,target])
+    actual=stored(owner_a)
+    assert {row["name"] for row in actual if row.get("recordedOn")==target}==set(names)
+    assert actual[-3:]==seed[owner_a] and stored(owner_b)==seed[owner_b]
+    assert all(row["meal"]=="dinner" for row in actual if row["name"] in names[1:])
+    expect(tab.get_by_label("Choose diary date")).to_have_value(target)
+    btn("View nutrition report").click()
+    expect(tab.get_by_label("Period ending")).to_have_value(target)
+    btn("Day").click()
+    expect(words("Logged total: 403 kcal")).to_be_visible()
+    go("/nutrition?day="+target)
+    expect(tab.get_by_text(names[1],exact=True)).to_be_visible()
+    btn("Show entries without a usable date (1)").click()
+    expect(words("Owner A legacy")).to_be_visible()
+    btn("Today").click()
+    expect(words(names[1])).to_have_count(0)
+    assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    btn("Account settings").click()
+    words("Sign out").click()
+    tab.get_by_placeholder("you@example.com").wait_for()
+    signin("b")
+    go("/nutrition?day="+target)
+    expect(tab.get_by_text("No entries for this date.",exact=False)).to_be_visible()
+    expect(words(names[0])).to_have_count(0)
+    assert stored(owner_b)==seed[owner_b] and stored(guest)["entries"][0]["date"]==target
+    print("PASS: guest and owner date/meal retained through name lookup, 1.5-serving preview and save; no unintended date writes; atomic template batch; reload and account separation")

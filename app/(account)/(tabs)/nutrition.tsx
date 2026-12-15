@@ -1,11 +1,14 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createElement, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { BrandedFoodLookup } from "@/components/BrandedFoodLookup";
 import { Card } from "@/components/Card";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
+import { accountFoodsForDay, diaryMeals, firstDiaryDay, isDiaryDay, mealLabel } from "@/lib/diary-meals";
+import { labelGuestDay, localDay, stepGuestDay } from "@/lib/guest-workout";
+import { parseFoodFields } from "@/lib/guest-food";
 import { getFatLossGoalDetails, getGoalLabel, getNutritionTargetsForGoal } from "@/lib/coaching";
 import { useAppState } from "@/providers/AppStateProvider";
 import { colors, radius, spacing } from "@/theme/theme";
@@ -49,7 +52,7 @@ const emptyForm: FoodForm = {
 
 export default function NutritionScreen() {
   const router = useRouter();
-  const { quick } = useLocalSearchParams<{quick?:string}>();
+  const { quick, day } = useLocalSearchParams<{quick?:string; day?:string}>();
   const quickHandled = useRef<string | undefined>(undefined);
   const nameInput = useRef<TextInput>(null);
   useEffect(() => {
@@ -59,7 +62,7 @@ export default function NutritionScreen() {
     }
   }, [quick]);
   const {
-    nutrition,
+    loading,
     profile,
     foodLog,
     dailyMealPlan,
@@ -87,6 +90,75 @@ export default function NutritionScreen() {
     updateProfile
   } = useAppState();
   const [form, setForm] = useState<FoodForm>(emptyForm);
+  const [today, setToday] = useState(localDay);
+  const [selectedDay, setSelectedDay] = useState(() => isDiaryDay(day, localDay()) ? day : "");
+  const [draftDay, setDraftDay] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [foodNotice, setFoodNotice] = useState("");
+  const [showUndated, setShowUndated] = useState(false);
+  const [lookupKey, setLookupKey] = useState(0);
+  const pendingWrite = useRef(false);
+  const date = draftDay || selectedDay || today;
+  const dateLocked = Boolean(draftDay) || saving;
+  const dayFoods = useMemo(() => accountFoodsForDay(foodLog, date), [foodLog, date]);
+  const undatedFoods = useMemo(() => foodLog.filter((item) => !isDiaryDay(item.recordedOn, today)), [foodLog, today]);
+  const dayTotals = useMemo(() => dayFoods.reduce((sum, item) => ({
+    calories: sum.calories + item.calories, protein: sum.protein + item.proteinGrams,
+    carbs: sum.carbs + item.carbsGrams, fat: sum.fat + item.fatGrams
+  }), { calories: 0, protein: 0, carbs: 0, fat: 0 }), [dayFoods, date]);
+  const destination = { recordedOn: date, meal: form.meal };
+
+  useEffect(() => {
+    const refresh = () => setToday(localDay());
+    const interval = setInterval(refresh, 15_000);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(interval);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+
+  function selectDate(next: string) {
+    const current = localDay();
+    if (dateLocked || !isDiaryDay(next, current)) return;
+    setToday(current);
+    setSelectedDay(next === current ? "" : next);
+    setFoodNotice("");
+    setBarcodeMessage(null);
+  }
+
+  function lockDraft() {
+    if (!draftDay) setDraftDay(selectedDay || localDay());
+  }
+
+  function reviseFood(patch: Partial<Omit<FoodForm, "meal">>) {
+    lockDraft();
+    setForm((current) => ({ ...current, ...patch }));
+  }
+
+  function clearFood() {
+    setForm((current) => ({...emptyForm, meal: current.meal}));
+    setDraftDay("");
+    setLookupKey((value) => value + 1);
+  }
+
+  async function writeDiary(action: () => Promise<void>, success?: string) {
+    if (loading || pendingWrite.current) return false;
+    pendingWrite.current = true;
+    setSaving(true);
+    setFoodNotice("");
+    try {
+      await action();
+      if (success) setFoodNotice(success);
+      return true;
+    } catch {
+      setFoodNotice("Couldn’t save the change. Your diary and current inputs haven’t been changed.");
+      return false;
+    } finally {
+      pendingWrite.current = false;
+      setSaving(false);
+    }
+  }
   const [mealName, setMealName] = useState("");
   const [mealEditDrafts, setMealEditDrafts] = useState<Record<string, string>>({});
   const [targetDraft, setTargetDraft] = useState({
@@ -131,7 +203,7 @@ export default function NutritionScreen() {
       ),
     [goalSettings.fatloss, profile.currentWeightLb, profile.age, profile.heightInches, profile.biologicalSex]
   );
-  const selectedRecipeIds = useMemo(() => foodLog.slice(0, 4).map((item) => item.id), [foodLog]);
+  const selectedRecipeIds = useMemo(() => dayFoods.slice(0, 4).map((item) => item.id), [dayFoods]);
   const trendRange = useMemo(() => {
     if (!weightHistory.length) {
       return { min: 0, max: 0 };
@@ -157,19 +229,25 @@ export default function NutritionScreen() {
   }, [profile.currentWeightLb]);
 
   async function handleAddFood() {
-    if (!form.name.trim()) {
+    const name = form.name.trim();
+    const amounts = parseFoodFields({
+      calories: form.calories, protein: form.proteinGrams, carbohydrates: form.carbsGrams, fat: form.fatGrams
+    });
+    if (!name || !amounts) {
+      setFoodNotice("Enter a name and all four amounts. Enter 0 only for an actual zero.");
       return;
     }
-
-    await addFoodLogEntry({
-      name: form.name.trim(),
-      meal: form.meal,
-      calories: Number(form.calories) || 0,
-      proteinGrams: Number(form.proteinGrams) || 0,
-      carbsGrams: Number(form.carbsGrams) || 0,
-      fatGrams: Number(form.fatGrams) || 0
-    });
-    setForm(emptyForm);
+    const recordedOn = draftDay || selectedDay || localDay();
+    const saved = await writeDiary(() => addFoodLogEntry({
+      name, meal: form.meal, recordedOn, calories: amounts.calories, proteinGrams: amounts.protein,
+      carbsGrams: amounts.carbohydrates, fatGrams: amounts.fat
+    }), `Saved to ${mealLabel(form.meal)} on ${labelGuestDay(recordedOn)}.`);
+    if (saved) {
+      const current = localDay();
+      setToday(current);
+      setSelectedDay(recordedOn === current ? "" : recordedOn);
+      clearFood();
+    }
   }
 
   async function handleSaveTargets() {
@@ -194,15 +272,13 @@ export default function NutritionScreen() {
     if (!barcodeDraft.trim()) {
       return;
     }
-    const result = await scanBarcode(barcodeDraft);
-    setBarcodeMessage(
-      result.matched
-        ? `Barcode matched and added "${result.foodName}" to your diary.`
-        : "Barcode not found in PulsePilot yet. Add the food manually now, then save it for faster logging next time."
-    );
-    if (result.matched) {
-      setBarcodeDraft("");
-    }
+    await writeDiary(async () => {
+      const result = await scanBarcode(barcodeDraft, destination);
+      setBarcodeMessage(result.matched
+        ? `Added "${result.foodName}" to ${mealLabel(form.meal)} on ${labelGuestDay(date)}.`
+        : "Barcode not found. Add the food from its label instead.");
+      if (result.matched) setBarcodeDraft("");
+    });
   }
 
   async function handleSaveRecipe() {
@@ -221,9 +297,185 @@ export default function NutritionScreen() {
         description="PulsePilot now owns the nutrition workflow directly: goals, targets, food logging, barcode entry, recipes, saved foods, saved meals, and weight tracking."
       />
 
-      <Pressable accessibilityRole="button" accessibilityLabel="View nutrition report" onPress={() => router.push("/insights")} style={styles.reportLink}>
-        <Text style={styles.reportLinkText}>View nutrition report</Text>
-      </Pressable>
+      <Card>
+        <Text accessibilityRole="header" style={styles.cardTitle}>Diary date</Text>
+        <Text accessibilityLiveRegion="polite" style={styles.body}>{date === today ? "Today · " : ""}{labelGuestDay(date)}</Text>
+        <View style={styles.segmentRow}>
+          {([
+            ["Previous day", () => selectDate(stepGuestDay(date, -1)), date <= firstDiaryDay],
+            ["Today", () => selectDate(localDay()), date === today],
+            ["Next day", () => selectDate(stepGuestDay(date, 1)), date >= today]
+          ] as const).map(([label, action, unavailable]) => (
+            <Pressable key={label} accessibilityRole="button" disabled={dateLocked || unavailable} onPress={action}
+              style={[styles.smallAction, (dateLocked || unavailable) && styles.disabled]}>
+              <Text style={styles.smallActionText}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {Platform.OS === "web" ? createElement("input", {
+          type: "date", "aria-label": "Choose diary date", value: date, min: firstDiaryDay, max: today, disabled: dateLocked,
+          onChange: (event: { currentTarget: { value: string } }) => selectDate(event.currentTarget.value),
+          style: { minHeight: 44, width: "100%", boxSizing: "border-box", padding: 8, color: colors.text,
+            background: colors.surface, border: "1px solid " + colors.border, borderRadius: 8, colorScheme: "dark" }
+        }) : null}
+        {draftDay ? <Text style={styles.body}>Save or cancel your food entry to change dates.</Text> : null}
+        <Pressable accessibilityRole="button" accessibilityLabel="View nutrition report" disabled={dateLocked}
+          onPress={() => router.push({ pathname: "/insights", params: { day: date } })}
+          style={[styles.reportLink, dateLocked && styles.disabled]}>
+          <Text style={styles.reportLinkText}>View nutrition report</Text>
+        </Pressable>
+      </Card>
+
+      <Card>
+        <Text style={styles.cardTitle}>Logged intake vs current targets</Text>
+        {!dayFoods.length ? <Text style={styles.helper}>{loading ? "Loading the diary…" : "No entries for this date. Unlogged intake is unknown."}</Text> : <>
+        <MacroBar label="Calories" current={dayTotals.calories} target={nutritionTargets.calories} suffix="" />
+        <MacroBar label="Protein" current={dayTotals.protein} target={nutritionTargets.proteinGrams} suffix=" g" />
+        <MacroBar label="Carbs" current={dayTotals.carbs} target={nutritionTargets.carbsGrams} suffix=" g" />
+        <MacroBar label="Fat" current={dayTotals.fat} target={nutritionTargets.fatGrams} suffix=" g" />
+        </>}
+      </Card>
+
+      {Platform.OS !== "web" ? (
+      <Card>
+        <Text style={styles.cardTitle}>Barcode quick add</Text>
+        <Text style={styles.body}>
+          This is the first built-in barcode flow. For now, PulsePilot matches against its own barcode library and can
+          learn new foods through manual logging plus saved favorites.
+        </Text>
+        <TextInput
+          onChangeText={setBarcodeDraft}
+          placeholder="Enter barcode number"
+          placeholderTextColor={colors.muted}
+          style={styles.fullInput}
+          value={barcodeDraft}
+        />
+        <Pressable onPress={handleBarcodeLookup} disabled={dateLocked || loading} style={styles.addButton}>
+          <Text style={styles.addButtonText}>Lookup barcode</Text>
+        </Pressable>
+        {barcodeMessage ? <Text style={styles.helper}>{barcodeMessage}</Text> : null}
+      </Card>
+      ) : null}
+
+      <Card>
+        <Text style={styles.cardTitle}>Log food in PulsePilot</Text>
+        <Text style={styles.body}>Logging to {mealLabel(form.meal)} on {labelGuestDay(date)}</Text>
+        <View style={styles.segmentRow}>
+          {diaryMeals.map(({value, label}) => (
+            <Pressable key={value} accessibilityRole="button" accessibilityLabel={label}
+              accessibilityState={{ selected: form.meal === value, disabled: saving }} aria-pressed={form.meal === value}
+              disabled={saving} onPress={() => setForm((current) => ({ ...current, meal: value }))}
+              style={[styles.segment, form.meal === value && styles.segmentActive]}>
+              <Text style={[styles.segmentText, form.meal === value && styles.segmentTextActive]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {Platform.OS === "web" ? <BrandedFoodLookup key={date + lookupKey} disabled={saving || loading}
+          onOpen={lockDraft} onApply={(name, amounts) => reviseFood({
+            name,calories:amounts.calories,proteinGrams:amounts.protein,carbsGrams:amounts.carbohydrates,fatGrams:amounts.fat
+          })}/> : null}
+        <TextInput
+          ref={nameInput}
+          maxLength={120}
+          editable={!saving && !loading}
+          accessibilityLabel="Food name"
+          onChangeText={(value) => reviseFood({ name: value })}
+          placeholder="Food name"
+          placeholderTextColor={colors.muted}
+          style={styles.fullInput}
+          value={form.name}
+        />
+        <View style={styles.inputRow}>
+          <TextInput
+            keyboardType="decimal-pad"
+            editable={!saving && !loading}
+            onChangeText={(value) => reviseFood({ calories: value })}
+            accessibilityLabel="Food calories (kcal)"
+            placeholder="Calories"
+            placeholderTextColor={colors.muted}
+            style={styles.miniInput}
+            value={form.calories}
+          />
+          <TextInput
+            keyboardType="decimal-pad"
+            editable={!saving && !loading}
+            onChangeText={(value) => reviseFood({ proteinGrams: value })}
+            accessibilityLabel="Food protein (g)"
+            placeholder="Protein"
+            placeholderTextColor={colors.muted}
+            style={styles.miniInput}
+            value={form.proteinGrams}
+          />
+        </View>
+        <View style={styles.inputRow}>
+          <TextInput
+            keyboardType="decimal-pad"
+            editable={!saving && !loading}
+            onChangeText={(value) => reviseFood({ carbsGrams: value })}
+            accessibilityLabel="Food carbohydrates (g)"
+            placeholder="Carbs"
+            placeholderTextColor={colors.muted}
+            style={styles.miniInput}
+            value={form.carbsGrams}
+          />
+          <TextInput
+            keyboardType="decimal-pad"
+            editable={!saving && !loading}
+            onChangeText={(value) => reviseFood({ fatGrams: value })}
+            accessibilityLabel="Food fat (g)"
+            placeholder="Fat"
+            placeholderTextColor={colors.muted}
+            style={styles.miniInput}
+            value={form.fatGrams}
+          />
+        </View>
+        <Pressable accessibilityRole="button" disabled={saving || loading} onPress={handleAddFood} style={styles.addButton}>
+          <Text style={styles.addButtonText}>{saving ? "Saving…" : "Add food entry"}</Text>
+        </Pressable>
+        {draftDay ? <Pressable accessibilityRole="button" disabled={saving}
+          onPress={() => { clearFood(); setFoodNotice(""); }} style={styles.smallAction}>
+          <Text style={styles.smallActionText}>Cancel food entry</Text>
+        </Pressable> : null}
+        {foodNotice ? <Text accessibilityLiveRegion="polite" style={styles.body}>{foodNotice}</Text> : null}
+      </Card>
+
+      <Card>
+        <Text accessibilityRole="header" style={styles.cardTitle}>Foods logged for {labelGuestDay(date)}</Text>
+        {dayFoods.map((entry) => (
+          <View key={entry.id} style={styles.foodRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.foodName}>{entry.name}</Text>
+              <Text style={styles.foodMeta}>
+                {entry.meal} · {entry.calories} cal · P {entry.proteinGrams} / C {entry.carbsGrams} / F {entry.fatGrams}
+              </Text>
+            </View>
+            <View style={styles.actionGroup}>
+              <Pressable onPress={() => saveCurrentFoodAsFavorite(entry.id)} style={styles.smallAction}>
+                <Text style={styles.smallActionText}>Save food</Text>
+              </Pressable>
+              <Pressable disabled={saving || loading} onPress={() => void writeDiary(() => removeFoodLogEntry(entry.id), "Food removed from this date.")} style={styles.removeButton}>
+                <Text style={styles.removeButtonText}>Remove</Text>
+              </Pressable>
+            </View>
+          </View>
+        ))}
+      </Card>
+
+      {undatedFoods.length && !loading ? <Card>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: showUndated }} aria-expanded={showUndated}
+          onPress={() => setShowUndated(!showUndated)} style={styles.smallAction}>
+          <Text style={styles.smallActionText}>{showUndated ? "Hide" : "Show"} entries without a usable date ({undatedFoods.length})</Text>
+        </Pressable>
+        {showUndated ? <>
+          <Text style={styles.body}>These entries are still saved but aren’t counted toward any date.</Text>
+          {undatedFoods.map((item) => <View key={item.id} style={styles.foodRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.foodName}>{item.name}</Text>
+              <Text style={styles.foodMeta}>{item.calories} kcal · {mealLabel(item.meal)}</Text>
+            </View>
+          </View>)}
+        </> : null}
+      </Card> : null}
 
       <Card>
         <Text style={styles.cardTitle}>Goal selection</Text>
@@ -450,104 +702,8 @@ export default function NutritionScreen() {
       </Card>
 
       <Card>
-        <Text style={styles.cardTitle}>Actual intake vs target</Text>
-        <MacroBar label="Calories" current={nutrition.caloriesConsumed} target={nutritionTargets.calories} suffix="" />
-        <MacroBar label="Protein" current={nutrition.proteinGrams} target={nutritionTargets.proteinGrams} suffix=" g" />
-        <MacroBar label="Carbs" current={nutrition.carbsGrams} target={nutritionTargets.carbsGrams} suffix=" g" />
-        <MacroBar label="Fat" current={nutrition.fatGrams} target={nutritionTargets.fatGrams} suffix=" g" />
-      </Card>
-
-      {Platform.OS !== "web" ? (
-      <Card>
-        <Text style={styles.cardTitle}>Barcode quick add</Text>
-        <Text style={styles.body}>
-          This is the first built-in barcode flow. For now, PulsePilot matches against its own barcode library and can
-          learn new foods through manual logging plus saved favorites.
-        </Text>
-        <TextInput
-          onChangeText={setBarcodeDraft}
-          placeholder="Enter barcode number"
-          placeholderTextColor={colors.muted}
-          style={styles.fullInput}
-          value={barcodeDraft}
-        />
-        <Pressable onPress={handleBarcodeLookup} style={styles.addButton}>
-          <Text style={styles.addButtonText}>Lookup barcode</Text>
-        </Pressable>
-        {barcodeMessage ? <Text style={styles.helper}>{barcodeMessage}</Text> : null}
-      </Card>
-      ) : null}
-
-      <Card>
-        <Text style={styles.cardTitle}>Log food in PulsePilot</Text>
-        {Platform.OS === "web" ? <BrandedFoodLookup disabled={false} onApply={(name, amounts) => {
-          setForm(current => ({...current,name,calories:amounts.calories,proteinGrams:amounts.protein,
-            carbsGrams:amounts.carbohydrates,fatGrams:amounts.fat}));
-        }}/> : null}
-        <TextInput
-          ref={nameInput}
-          accessibilityLabel="Food name"
-          onChangeText={(value) => setForm((current) => ({ ...current, name: value }))}
-          placeholder="Food name"
-          placeholderTextColor={colors.muted}
-          style={styles.fullInput}
-          value={form.name}
-        />
-        <View style={styles.segmentRow}>
-          {(["breakfast", "lunch", "dinner", "snack"] as NutritionFoodEntry["meal"][]).map((meal) => (
-            <Pressable
-              key={meal}
-              onPress={() => setForm((current) => ({ ...current, meal }))}
-              style={[styles.segment, form.meal === meal && styles.segmentActive]}
-            >
-              <Text style={[styles.segmentText, form.meal === meal && styles.segmentTextActive]}>{meal}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <View style={styles.inputRow}>
-          <TextInput
-            keyboardType="numeric"
-            onChangeText={(value) => setForm((current) => ({ ...current, calories: value }))}
-            accessibilityLabel="Food calories (kcal)"
-            placeholder="Calories"
-            placeholderTextColor={colors.muted}
-            style={styles.miniInput}
-            value={form.calories}
-          />
-          <TextInput
-            keyboardType="numeric"
-            onChangeText={(value) => setForm((current) => ({ ...current, proteinGrams: value }))}
-            placeholder="Protein"
-            placeholderTextColor={colors.muted}
-            style={styles.miniInput}
-            value={form.proteinGrams}
-          />
-        </View>
-        <View style={styles.inputRow}>
-          <TextInput
-            keyboardType="numeric"
-            onChangeText={(value) => setForm((current) => ({ ...current, carbsGrams: value }))}
-            placeholder="Carbs"
-            placeholderTextColor={colors.muted}
-            style={styles.miniInput}
-            value={form.carbsGrams}
-          />
-          <TextInput
-            keyboardType="numeric"
-            onChangeText={(value) => setForm((current) => ({ ...current, fatGrams: value }))}
-            placeholder="Fat"
-            placeholderTextColor={colors.muted}
-            style={styles.miniInput}
-            value={form.fatGrams}
-          />
-        </View>
-        <Pressable onPress={handleAddFood} style={styles.addButton}>
-          <Text style={styles.addButtonText}>Add food entry</Text>
-        </Pressable>
-      </Card>
-
-      <Card>
         <Text style={styles.cardTitle}>Saved foods</Text>
+        <Text style={styles.body}>Adds go to {mealLabel(form.meal)} on {labelGuestDay(date)}.</Text>
         {savedFoods.map((food) => (
           <View key={food.id} style={styles.foodRow}>
             <View style={{ flex: 1 }}>
@@ -556,7 +712,7 @@ export default function NutritionScreen() {
                 {food.defaultMeal} · {food.calories} cal · P {food.proteinGrams} / C {food.carbsGrams} / F {food.fatGrams}
               </Text>
             </View>
-            <Pressable onPress={() => quickAddSavedFood(food.id)} style={styles.smallAction}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Add saved food: ${food.name}`} disabled={dateLocked || loading} onPress={() => void writeDiary(() => quickAddSavedFood(food.id, destination), `Saved to ${mealLabel(form.meal)} on ${labelGuestDay(date)}.`)} style={styles.smallAction}>
               <Text style={styles.smallActionText}>Quick add</Text>
             </Pressable>
           </View>
@@ -565,15 +721,16 @@ export default function NutritionScreen() {
 
       <Card>
         <Text style={styles.cardTitle}>Saved meals</Text>
+        <Text style={styles.body}>Adds go to {mealLabel(form.meal)} on {labelGuestDay(date)}.</Text>
         <TextInput
           onChangeText={setMealName}
-          placeholder="Name the current lunch to save it"
+          placeholder="Name this meal to save it"
           placeholderTextColor={colors.muted}
           style={styles.fullInput}
           value={mealName}
         />
-        <Pressable onPress={() => saveMealFromCurrentFoods(mealName, "lunch")} style={styles.smallAction}>
-          <Text style={styles.smallActionText}>Save current lunch as meal</Text>
+        <Pressable disabled={!dayFoods.some((item) => item.meal === form.meal) || loading} onPress={() => saveMealFromCurrentFoods(mealName, form.meal, date)} style={styles.smallAction}>
+          <Text style={styles.smallActionText}>Save this {mealLabel(form.meal).toLowerCase()} as a meal</Text>
         </Pressable>
         {savedMeals.map((meal) => (
           <View key={meal.id} style={styles.savedMealCard}>
@@ -591,7 +748,7 @@ export default function NutritionScreen() {
               <Pressable onPress={() => updateSavedMeal(meal.id, mealEditDrafts[meal.id] ?? meal.name)} style={styles.smallAction}>
                 <Text style={styles.smallActionText}>Save name</Text>
               </Pressable>
-              <Pressable onPress={() => quickAddSavedMeal(meal.id)} style={styles.smallAction}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Add saved meal: ${meal.name}`} disabled={dateLocked || loading || !meal.items.length} onPress={() => void writeDiary(() => quickAddSavedMeal(meal.id, destination), `Saved to ${mealLabel(form.meal)} on ${labelGuestDay(date)}.`)} style={styles.smallAction}>
                 <Text style={styles.smallActionText}>Quick add</Text>
               </Pressable>
               <Pressable onPress={() => removeSavedMeal(meal.id)} style={styles.removeButton}>
@@ -604,8 +761,9 @@ export default function NutritionScreen() {
 
       <Card>
         <Text style={styles.cardTitle}>Recipe builder</Text>
+        <Text style={styles.body}>Adds go to {mealLabel(form.meal)} on {labelGuestDay(date)}.</Text>
         <Text style={styles.body}>
-          This builds the first built-in recipe system. Right now it uses your most recent logged foods as ingredients,
+          This builds the first built-in recipe system. Right now it uses up to four foods from the selected diary date as ingredients,
           then saves the recipe for quick add later.
         </Text>
         <TextInput
@@ -624,10 +782,10 @@ export default function NutritionScreen() {
           value={recipeServings}
         />
         <Text style={styles.helper}>
-          Recipe source items: {foodLog.slice(0, 4).map((item) => item.name).join(", ") || "Log foods first"}
+          Recipe source items: {dayFoods.slice(0, 4).map((item) => item.name).join(", ") || "Log foods first"}
         </Text>
         <Pressable onPress={handleSaveRecipe} style={styles.addButton}>
-          <Text style={styles.addButtonText}>Save recipe from recent foods</Text>
+          <Text style={styles.addButtonText}>Save recipe from this date</Text>
         </Pressable>
         {recipes.map((recipe) => (
           <View key={recipe.id} style={styles.foodRow}>
@@ -637,31 +795,9 @@ export default function NutritionScreen() {
                 {recipe.items.length} ingredients · {recipe.servings} servings
               </Text>
             </View>
-            <Pressable onPress={() => quickAddRecipe(recipe.id, "dinner")} style={styles.smallAction}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Add recipe serving: ${recipe.name}`} disabled={dateLocked || loading || !recipe.items.length} onPress={() => void writeDiary(() => quickAddRecipe(recipe.id, form.meal, date), `Saved to ${mealLabel(form.meal)} on ${labelGuestDay(date)}.`)} style={styles.smallAction}>
               <Text style={styles.smallActionText}>Add serving</Text>
             </Pressable>
-          </View>
-        ))}
-      </Card>
-
-      <Card>
-        <Text style={styles.cardTitle}>Today's logged foods</Text>
-        {foodLog.map((entry) => (
-          <View key={entry.id} style={styles.foodRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.foodName}>{entry.name}</Text>
-              <Text style={styles.foodMeta}>
-                {entry.meal} · {entry.calories} cal · P {entry.proteinGrams} / C {entry.carbsGrams} / F {entry.fatGrams}
-              </Text>
-            </View>
-            <View style={styles.actionGroup}>
-              <Pressable onPress={() => saveCurrentFoodAsFavorite(entry.id)} style={styles.smallAction}>
-                <Text style={styles.smallActionText}>Save food</Text>
-              </Pressable>
-              <Pressable onPress={() => removeFoodLogEntry(entry.id)} style={styles.removeButton}>
-                <Text style={styles.removeButtonText}>Remove</Text>
-              </Pressable>
-            </View>
           </View>
         ))}
       </Card>
@@ -746,6 +882,7 @@ function MacroBar({
 }
 
 const styles = StyleSheet.create({
+  disabled: { opacity: 0.55 },
   reportLink: { borderColor: "#435477", borderWidth: 1, borderRadius: 10, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, justifyContent: "center", backgroundColor: "#1B2A49" },
   reportLinkText: { color: "#EEF3FF", fontWeight: "800", fontSize: 14 },
   cardTitle: {

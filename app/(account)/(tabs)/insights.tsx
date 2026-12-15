@@ -1,3 +1,4 @@
+import { useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
 import { StyleSheet, Text } from "react-native";
 
@@ -13,6 +14,7 @@ import { colors } from "@/theme/theme";
 import { getGoalLabel, getVitalAverages } from "@/lib/coaching";
 
 export default function InsightsScreen() {
+  const { day } = useLocalSearchParams<{ day?: string }>();
   const { vitals, foodLog, loading, currentFeeling, preferences, fitNotesSummary, vitalHistory, vitalsStatus, profile } = useAppState();
   const reportRows = useMemo(() => loading ? undefined : accountReportRows(foodLog),[foodLog,loading]);
   const averages = getVitalAverages(vitalHistory);
@@ -25,7 +27,7 @@ export default function InsightsScreen() {
         description="See your logged progress and where each reading comes from."
       />
 
-      <NutritionReport rows={reportRows} colors={darkGuestColors} />
+      <NutritionReport key={day} initialDay={day} rows={reportRows} colors={darkGuestColors} />
 
       <Card>
         <Text style={styles.cardTitle}>Vital averages</Text>

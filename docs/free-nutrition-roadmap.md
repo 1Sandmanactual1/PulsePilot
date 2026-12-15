@@ -13,3 +13,6 @@ Design reference: [MyFitnessPal screen and Premium flow map](https://docs.google
 | 5 | Useful advanced entry and planning: label-assisted food entry, multi-day logging, meal planning and shopping list; assess supported camera/barcode and voice entry separately | Explicit confirmation and clear fallback, no made-up labels, paid providers or required external account. Plan does not count as logged. Do not promise a camera/voice capability until it’s verified on target devices. |
 
 Keep workout logging and calendars FitNotes-style, leave Coach in the center tab, and use brand-neutral Apps & Devices wording. On each release test phone-width dark/light contrast, no duplicate action rows, guest and two isolated accounts, plus the live Vercel entry points.
+
+
+Dated diary release slice: signed-in Diary and guest Diary keep the date and meal visible through packaged-food lookup, serving review and save. Saving a guest entry with no meal does not guess a meal. Existing meals and recipes added on the signed-in Diary go to its selected date and meal; they are written as a batch. Different dates have separate lists and totals. Changing dates does not edit past records; older entries without a reliable date are not assigned one. Copying a meal from a different day remains separate.

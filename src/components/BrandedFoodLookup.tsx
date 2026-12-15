@@ -5,7 +5,7 @@ import { GuestText as Text } from "./GuestFrame";
 import { isFoodLabel, isProduct, portionTotals, type BrandedFoodLabel, type LabelProduct } from "../lib/branded-food-label";
 import type { FoodStrings } from "../lib/guest-food";
 
-type Props = { disabled: boolean; onApply: (name: string, amounts: FoodStrings) => void };
+type Props = { disabled: boolean; onOpen?: () => void; onApply: (name: string, amounts: FoodStrings) => void };
 
 class LookupFailure extends Error {
   constructor(readonly status: number) { super("Food lookup did not return a label"); }
@@ -22,7 +22,7 @@ const errorMessage = (error: unknown) => error instanceof LookupFailure && error
   : error instanceof LookupFailure && error.status === 400 ? "Try a brand, a product name, or a full barcode. You can also enter the label manually."
   : "Packaged-food lookup is unavailable. You can still enter the label manually.";
 
-export function BrandedFoodLookup({ disabled, onApply }: Props) {
+export function BrandedFoodLookup({ disabled, onOpen, onApply }: Props) {
   const { colors } = useGuestAppearance();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -85,6 +85,7 @@ export function BrandedFoodLookup({ disabled, onApply }: Props) {
   const inputStyle = [styles.target, { borderWidth: 1, borderColor: colors.border, color: colors.text }];
   return <View style={styles.panel}>
     {button(open ? "Close packaged-food lookup" : "Find packaged food", () => {
+      if (!open) onOpen?.();
       stop(); setOpen(!open); setProduct(null); setNotice(""); setRows([]);
     })}
     {open ? <>

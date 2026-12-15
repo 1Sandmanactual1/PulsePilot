@@ -9,6 +9,7 @@ import {
   EMPTY_FOOD_FIELDS, foodForDay, GUEST_FOOD_KEY, nutrientFields, parseFoodFields, parseTargetFields, readGuestFood,
   type FoodEntry, type FoodStrings, type GuestFood
 } from "@/lib/guest-food";
+import { diaryMeals, mealLabel, type DiaryMeal } from "@/lib/diary-meals";
 import { labelGuestDay, localDay, stepGuestDay } from "@/lib/guest-workout";
 import { guestDayParameter } from "@/lib/guest-overview";
 import { appStorage } from "@/lib/storage";
@@ -34,6 +35,7 @@ function GuestFoodLog() {
   const [editId, setEditId] = useState<string | null>(null);
   const [removeId, setRemoveId] = useState<string | null>(null);
   const [name, setName] = useState("");
+  const [meal, setMeal] = useState<DiaryMeal>();
   const [fields, setFields] = useState<FoodStrings>(EMPTY_FOOD_FIELDS);
   const [targetFields, setTargetFields] = useState<FoodStrings>(EMPTY_FOOD_FIELDS);
   const [editingTargets, setEditingTargets] = useState(false);
@@ -80,8 +82,7 @@ function GuestFoodLog() {
     if (!editId) {
       const actual = localDay();
       setToday(actual);
-      if (!nextName && !Object.values(nextFields).some(Boolean)) setDraftDay(null);
-      else if (!draftDay) setDraftDay(selectedDay ?? actual);
+      if (!draftDay) setDraftDay(selectedDay ?? actual);
     }
   }
 
@@ -89,6 +90,7 @@ function GuestFoodLog() {
     setEditId(null);
     setDraftDay(null);
     setName("");
+    setMeal(undefined);
     setFields(EMPTY_FOOD_FIELDS);
   }
 
@@ -125,7 +127,7 @@ function GuestFoodLog() {
     if (!old && entryDate > actual) { setNotice("Choose today or a past date to log a food."); return; }
     const entry: FoodEntry = {
       id: old?.id ?? (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`),
-      name: label, date: entryDate, ...values
+      name: label, date: entryDate, ...(meal ? { meal } : {}), ...values
     };
     void save((current) => old ? current.entries.some((item) => item.id === old.id && JSON.stringify(item) === JSON.stringify(old))
       ? { ...current, entries: current.entries.map((item) => item.id === old.id ? entry : item) } : null
@@ -143,6 +145,7 @@ function GuestFoodLog() {
     setEditId(entry.id);
     setDraftDay(entry.date);
     setName(entry.name);
+    setMeal(entry.meal);
     setShowFoodForm(true);
     setFields({
       calories: String(entry.calories), protein: String(entry.protein),
@@ -215,7 +218,17 @@ function GuestFoodLog() {
       {!editingTargets && showFoodForm ? <Card>
         <Text accessibilityRole="header" style={styles.heading}>{editId ? "Edit food entry" : "Log a food"}</Text>
         <Text style={styles.muted}>Enter the totals for the portion eaten, not per serving unless you ate one serving. Enter 0 only if the listed amount is zero.</Text>
-        {!editId && Platform.OS === "web" ? <BrandedFoodLookup disabled={saving} onApply={(label, amounts) => {
+        <Text style={styles.label}>Logging to {mealLabel(meal)} · {labelGuestDay(date)}</Text>
+        <View style={styles.row}>
+          {diaryMeals.map(({value, label}) => <Pressable key={value} accessibilityRole="button" accessibilityLabel={label}
+            accessibilityState={{ selected: meal === value, disabled: saving }} aria-pressed={meal === value}
+            disabled={saving} onPress={() => { setMeal(meal === value ? undefined : value); setDraftDay(date); }}
+            style={[styles.button, meal === value && styles.primary, saving && styles.disabled]}>
+            <Text style={[styles.label, meal === value && styles.inverse]}>{label}</Text>
+          </Pressable>)}
+        </View>
+        {!editId && Platform.OS === "web" ? <BrandedFoodLookup key={date} disabled={saving}
+          onOpen={() => setDraftDay(date)} onApply={(label, amounts) => {
           changeFood(label, amounts);
           setNotice("Label amounts filled in. Review your portion, then save the food entry.");
         }} /> : null}
@@ -231,6 +244,7 @@ function GuestFoodLog() {
         <Text accessibilityRole="header" style={styles.heading}>Foods logged for this date</Text>
         {day.rows.map((entry) => <View style={styles.entry} key={entry.id}>
           <Text style={styles.label}>{entry.name}</Text>
+          <Text style={styles.muted}>{mealLabel(entry.meal)}</Text>
           <Text>{numberText(entry.calories)} kcal · {numberText(entry.protein)} g protein · {numberText(entry.carbohydrates)} g carbohydrates · {numberText(entry.fat)} g fat</Text>
           <View style={styles.row}>
             <Action label={`Edit ${entry.name}`} disabled={locked} onPress={() => editFood(entry)} />
@@ -286,7 +300,7 @@ const makeStyles = (colors: GuestColors) => StyleSheet.create({
   field: { gap: 4 },
   input: { color: colors.text, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, minHeight: 44, padding: 10 },
   button: { minHeight: 44, paddingHorizontal: 12, paddingVertical: 8, justifyContent: "center", borderRadius: radius.sm, backgroundColor: colors.surfaceMuted },
-  primary: { backgroundColor: colors.accent },
+  primary: { backgroundColor: colors.action },
   inverse: { color: "#fff" },
   disabled: { opacity: 0.45 },
   entry: { borderTopColor: colors.border, borderTopWidth: 1, paddingVertical: 12, gap: 8 }

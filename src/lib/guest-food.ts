@@ -1,3 +1,5 @@
+import { isDiaryMeal, type DiaryMeal } from "./diary-meals";
+
 export const GUEST_FOOD_KEY = "pulsepilot.guest-food-diary.v1";
 
 export const nutrientFields = [
@@ -10,7 +12,7 @@ export type Nutrient = typeof nutrientFields[number]["key"];
 export type FoodNumbers = Record<Nutrient, number>;
 export type FoodTargets = Record<Nutrient, number | null>;
 export type FoodStrings = Record<Nutrient, string>;
-export type FoodEntry = FoodNumbers & { id: string; name: string; date: string };
+export type FoodEntry = FoodNumbers & { id: string; name: string; date: string; meal?: DiaryMeal };
 export type GuestFood = { entries: FoodEntry[]; targets: FoodTargets };
 
 export const EMPTY_FOOD_FIELDS: FoodStrings = { calories: "", protein: "", carbohydrates: "", fat: "" };
@@ -64,6 +66,7 @@ export function readGuestFood(value: string | null): GuestFood {
     !nutrientFields.every(({ key }) => targets[key] === null || quantityValid(targets[key])) ||
     !entries.every((entry) => entry && typeof entry.id === "string" && entry.id &&
       typeof entry.name === "string" && entry.name.trim().length > 0 && validDate(entry.date) &&
+      (entry.meal === undefined || isDiaryMeal(entry.meal)) &&
       nutrientFields.every(({ key }) => quantityValid(entry[key]))) ||
     new Set(entries.map((entry) => entry.id)).size !== entries.length) throw new Error("Invalid guest food log");
   return parsed as GuestFood;

@@ -1,4 +1,4 @@
-import { PropsWithChildren, createContext, useContext, useEffect, useState } from "react";
+import { PropsWithChildren, createContext, useContext, useEffect, useRef, useState } from "react";
 
 import {
   defaultPreferences,
@@ -35,7 +35,8 @@ import {
   saveWeeklyCheckIn
 } from "@/lib/database";
 import { summarizeFitNotesCsv } from "@/lib/fitnotes";
-import { getJson as readJson, setJson as writeJson } from "@/lib/storage";
+import { appStorage, getJson as readJson, setJson as writeJson } from "@/lib/storage";
+import { accountFoodsForDay, isDiaryDay, isDiaryMeal, type DiaryDestination } from "@/lib/diary-meals";
 import { localDiaryDay, ownerAppStateKey } from "@/lib/owner-app-state-key";
 import { useAuth } from "@/providers/AuthProvider";
 import {
@@ -100,14 +101,14 @@ type AppStateContextValue = {
   addFoodLogEntry: (entry: Omit<NutritionFoodEntry, "id">) => Promise<void>;
   removeFoodLogEntry: (entryId: string) => Promise<void>;
   saveCurrentFoodAsFavorite: (entryId: string) => Promise<void>;
-  quickAddSavedFood: (foodId: string) => Promise<void>;
-  quickAddSavedMeal: (mealId: string) => Promise<void>;
-  saveMealFromCurrentFoods: (name: string, meal: NutritionFoodEntry["meal"]) => Promise<void>;
+  quickAddSavedFood: (foodId: string, destination?: DiaryDestination) => Promise<void>;
+  quickAddSavedMeal: (mealId: string, destination?: DiaryDestination) => Promise<void>;
+  saveMealFromCurrentFoods: (name: string, meal: NutritionFoodEntry["meal"], recordedOn?: string) => Promise<void>;
   updateSavedMeal: (mealId: string, name: string) => Promise<void>;
   removeSavedMeal: (mealId: string) => Promise<void>;
-  quickAddRecipe: (recipeId: string, meal?: NutritionFoodEntry["meal"]) => Promise<void>;
+  quickAddRecipe: (recipeId: string, meal?: NutritionFoodEntry["meal"], recordedOn?: string) => Promise<void>;
   saveRecipeFromFoods: (name: string, servings: number, itemIds: string[]) => Promise<void>;
-  scanBarcode: (barcode: string) => Promise<{ matched: boolean; foodName?: string }>;
+  scanBarcode: (barcode: string, destination?: DiaryDestination) => Promise<{ matched: boolean; foodName?: string }>;
   updateNutritionTargets: (next: NutritionTargets) => Promise<void>;
   logWeight: (weightLb: number, note?: string) => Promise<void>;
   addMealPlanItem: (dayLabel: string, meal: string) => Promise<void>;
@@ -201,6 +202,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const [goalSettings, setGoalSettings] = useState<GoalSettingsMap>(defaultGoalSettings);
   const [vitals, setVitals] = useState<DailyVitals>(mockVitals);
   const [nutrition, setNutrition] = useState<NutritionSnapshot>(mockNutrition);
+  const foodWrite = useRef(Promise.resolve());
   const [foodLog, setFoodLog] = useState<NutritionFoodEntry[]>([]);
   const [weeklyPlan, setWeeklyPlan] = useState<WorkoutDay[]>(mockWeeklyPlan);
   const [dailyMealPlan, setDailyMealPlan] = useState<NutritionDayPlan[]>(mockDailyMealPlan);
@@ -342,7 +344,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         carbsGrams: nextNutrition.carbsGrams,
         fatGrams: nextNutrition.fatGrams
       };
-      const derivedNutrition = buildNutritionFromFoodLog(nextFoodLog, nutritionWithTargets);
+      const derivedNutrition = buildNutritionFromFoodLog(accountFoodsForDay(nextFoodLog, localDiaryDay(new Date())), nutritionWithTargets);
       nextDailyMealPlan = buildDailyMealPlan(nextProfile.goal);
 
       if (!active) return;
@@ -612,55 +614,48 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     await persistWeeklyPlan(next);
   }
 
+  function writeFoodLog(change: (latest: NutritionFoodEntry[]) => NutritionFoodEntry[]) {
+    if (!ownerId || loading) return Promise.reject(new Error("Nutrition diary unavailable"));
+    const key = ownerAppStateKey(ownerId, FOOD_LOG_KEY);
+    async function apply() {
+      const raw = await appStorage.getItem(key);
+      const latest: unknown = raw === null ? [] : JSON.parse(raw);
+      if (!Array.isArray(latest) || latest.some((row) => !row || typeof row.id !== "string"))
+        throw new Error("Could not read existing food entries");
+      const next = change(latest);
+      await appStorage.setItem(key, JSON.stringify(next));
+      setFoodLog(next);
+      setNutrition((current) => buildNutritionFromFoodLog(accountFoodsForDay(next, localDiaryDay(new Date())), {
+        ...current, caloriesConsumed: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0
+      }));
+    }
+    const result = foodWrite.current.then(async () => {
+      if (typeof navigator !== "undefined" && navigator.locks) await navigator.locks.request(key, apply);
+      else await apply();
+    });
+    foodWrite.current = result.catch(() => {});
+    return result;
+  }
+
+  async function addFoodLogEntries(entries: Omit<NutritionFoodEntry, "id">[]) {
+    if (!entries.length) return;
+    const today = localDiaryDay(new Date());
+    const added = entries.map((entry) => {
+      const recordedOn = entry.recordedOn ?? today;
+      if (!isDiaryDay(recordedOn, today) || !isDiaryMeal(entry.meal)) throw new Error("Invalid food destination");
+      if (!entry.name.trim() || [entry.calories, entry.proteinGrams, entry.carbsGrams, entry.fatGrams]
+        .some((n) => !Number.isFinite(n) || n < 0 || n > 1_000_000)) throw new Error("Invalid food amounts");
+      return { ...entry, recordedOn, id: globalThis.crypto?.randomUUID?.() ?? `food-${Date.now()}-${Math.random().toString(36).slice(2)}` };
+    });
+    await writeFoodLog((latest) => [...added, ...latest]);
+  }
+
   async function addFoodLogEntry(entry: Omit<NutritionFoodEntry, "id">) {
-    const next = [
-      {
-        ...entry,
-        id: globalThis.crypto?.randomUUID?.() ?? `food-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        recordedOn: localDiaryDay(new Date())
-      },
-      ...foodLog
-    ];
-    setFoodLog(next);
-    await setJson(FOOD_LOG_KEY, next);
-    const macroTargets = nutritionTargets.calories
-      ? nutritionTargets
-      : getNutritionTargetsForGoal(
-          profile.goal,
-          profile.currentWeightLb,
-          profile.age,
-          goalSettings[profile.goal],
-          profile.heightInches,
-          profile.biologicalSex
-        );
-    setNutrition(
-      buildNutritionFromFoodLog(next, {
-        ...nutrition,
-        caloriesTarget: macroTargets.calories
-      })
-    );
+    await addFoodLogEntries([entry]);
   }
 
   async function removeFoodLogEntry(entryId: string) {
-    const next = foodLog.filter((entry) => entry.id !== entryId);
-    setFoodLog(next);
-    await setJson(FOOD_LOG_KEY, next);
-    const macroTargets = nutritionTargets.calories
-      ? nutritionTargets
-      : getNutritionTargetsForGoal(
-          profile.goal,
-          profile.currentWeightLb,
-          profile.age,
-          goalSettings[profile.goal],
-          profile.heightInches,
-          profile.biologicalSex
-        );
-    setNutrition(
-      buildNutritionFromFoodLog(next, {
-        ...nutrition,
-        caloriesTarget: macroTargets.calories
-      })
-    );
+    await writeFoodLog((latest) => latest.filter((entry) => entry.id !== entryId));
   }
 
   async function saveCurrentFoodAsFavorite(entryId: string) {
@@ -685,7 +680,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     await setJson(SAVED_FOODS_KEY, next);
   }
 
-  async function quickAddSavedFood(foodId: string) {
+  async function quickAddSavedFood(foodId: string, destination?: DiaryDestination) {
     const food = savedFoods.find((item) => item.id === foodId);
     if (!food) {
       return;
@@ -693,7 +688,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
 
     await addFoodLogEntry({
       name: food.name,
-      meal: food.defaultMeal,
+      meal: destination?.meal ?? food.defaultMeal,
+      recordedOn: destination?.recordedOn,
       calories: food.calories,
       proteinGrams: food.proteinGrams,
       carbsGrams: food.carbsGrams,
@@ -701,26 +697,25 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     });
   }
 
-  async function quickAddSavedMeal(mealId: string) {
+  async function quickAddSavedMeal(mealId: string, destination?: DiaryDestination) {
     const meal = savedMeals.find((item) => item.id === mealId);
     if (!meal) {
       return;
     }
 
-    for (const item of meal.items) {
-      await addFoodLogEntry({
-        name: item.name,
-        meal: meal.meal,
-        calories: item.calories,
-        proteinGrams: item.proteinGrams,
-        carbsGrams: item.carbsGrams,
-        fatGrams: item.fatGrams
-      });
-    }
+    await addFoodLogEntries(meal.items.map((item) => ({
+      name: item.name,
+      meal: destination?.meal ?? meal.meal,
+      recordedOn: destination?.recordedOn,
+      calories: item.calories,
+      proteinGrams: item.proteinGrams,
+      carbsGrams: item.carbsGrams,
+      fatGrams: item.fatGrams
+    })));
   }
 
-  async function saveMealFromCurrentFoods(name: string, meal: NutritionFoodEntry["meal"]) {
-    const items = foodLog.filter((entry) => entry.meal === meal);
+  async function saveMealFromCurrentFoods(name: string, meal: NutritionFoodEntry["meal"], recordedOn = localDiaryDay(new Date())) {
+    const items = accountFoodsForDay(foodLog, recordedOn).filter((entry) => entry.meal === meal);
     if (!items.length || !name.trim()) {
       return;
     }
@@ -750,22 +745,21 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     await setJson(SAVED_MEALS_KEY, next);
   }
 
-  async function quickAddRecipe(recipeId: string, meal?: NutritionFoodEntry["meal"]) {
+  async function quickAddRecipe(recipeId: string, meal?: NutritionFoodEntry["meal"], recordedOn?: string) {
     const recipe = recipes.find((item) => item.id === recipeId);
     if (!recipe) {
       return;
     }
 
-    for (const item of recipe.items) {
-      await addFoodLogEntry({
-        name: item.name,
-        meal: meal ?? item.meal,
-        calories: Math.round(item.calories / Math.max(recipe.servings, 1)),
-        proteinGrams: Math.round(item.proteinGrams / Math.max(recipe.servings, 1)),
-        carbsGrams: Math.round(item.carbsGrams / Math.max(recipe.servings, 1)),
-        fatGrams: Math.round(item.fatGrams / Math.max(recipe.servings, 1))
-      });
-    }
+    await addFoodLogEntries(recipe.items.map((item) => ({
+      name: item.name,
+      meal: meal ?? item.meal,
+      recordedOn,
+      calories: Math.round(item.calories / Math.max(recipe.servings, 1)),
+      proteinGrams: Math.round(item.proteinGrams / Math.max(recipe.servings, 1)),
+      carbsGrams: Math.round(item.carbsGrams / Math.max(recipe.servings, 1)),
+      fatGrams: Math.round(item.fatGrams / Math.max(recipe.servings, 1))
+    })));
   }
 
   async function saveRecipeFromFoods(name: string, servings: number, itemIds: string[]) {
@@ -787,13 +781,13 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     await setJson(RECIPES_KEY, next);
   }
 
-  async function scanBarcode(barcode: string) {
+  async function scanBarcode(barcode: string, destination?: DiaryDestination) {
     const found = barcodeLibrary.find((entry) => entry.barcode === barcode.trim());
     if (!found) {
       return { matched: false };
     }
 
-    await addFoodLogEntry(found.food);
+    await addFoodLogEntry({ ...found.food, recordedOn: destination?.recordedOn, meal: destination?.meal ?? found.food.meal });
     return { matched: true, foodName: found.food.name };
   }
 
