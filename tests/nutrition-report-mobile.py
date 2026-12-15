@@ -2,6 +2,9 @@
 import base64
 import datetime
 import json
+import io
+import zipfile
+from runpy import run_path
 import os
 import sys
 import threading
@@ -363,3 +366,90 @@ with sync_playwright() as p:
     open_import("unsupported.unknown","bad bytes","")
     expect(tab.get_by_text("format isn’t supported",exact=False)).to_be_visible()
     print("PASS: one Settings picker, original strength dates, intentional repeated sets, no preview writes, guarded meal totals, dated weight and guest/account separation")
+
+    csv_date = (today-datetime.timedelta(days=6)).isoformat()
+    later = (today-datetime.timedelta(days=5)).isoformat()
+    csv_old = (today-datetime.timedelta(days=3)).isoformat()
+    def archive(entries):
+        output=io.BytesIO()
+        with zipfile.ZipFile(output,"w",zipfile.ZIP_DEFLATED) as handle:
+            for name,content in entries: handle.writestr(name,content)
+        return output.getvalue()
+    bundle=archive([
+       ("report1.csv",f"Date,Meal,Calories,Fat (g),Carbohydrates (g),Protein (g),Note\n{csv_date},Lunch,320,9,33,20,not stored\n{csv_old},Dinner,999,10,61,40,existing slot\n"),
+       ("report2.csv",f"Date,Weight (lb),Neck (in)\n{csv_date},191.5,18\n"),
+       ("report3.csv",f"Date,Exercise,Exercise Minutes,Steps\n{csv_date},Cycling,45,200\n{later},Fitbit Calorie Adjustment,30,8000\n"),
+       ("Nutrition-Misleading-name.csv",f"Date,Vendor metric\n{csv_date},5\n"),
+    ])
+    def upload_archive(data,kind):
+        chooser=tab.get_by_label("Choose history file",exact=True)
+        expect(chooser).to_have_count(1)
+        chooser.set_input_files({"name":"report-export.zip","mimeType":"application/zip","buffer":data})
+        tab.get_by_label("ZIP history type",exact=True).select_option(kind)
+    def review_report(label,member):
+        btn(f"Review {label}: {member}.csv").click()
+    go("/guest-settings")
+    upload_archive(b"broken ZIP","reports")
+    expect(tab.get_by_text("Unsupported or damaged history ZIP",exact=False)).to_be_visible()
+    apple=run_path(str(Path(__file__).with_name("completed-activity-fixtures.py")))
+    upload_archive(apple["apple_zip"](),"apple")
+    expect(tab.get_by_text("1 new Apple Health sessions",exact=False)).to_be_visible()
+    upload_archive(bundle,"reports")
+    expect(tab.get_by_text("Nutrition-Misleading-name.csv · Unrecognized",exact=False)).to_be_visible()
+    expect(words("Columns not imported: Note")).to_be_visible()
+    expect(words("Columns not imported: Neck (in)")).to_be_visible()
+    expect(words("Columns not imported: Steps")).to_be_visible()
+    g_before=stored(guest)
+    a_before=stored(owner_a)
+    b_before=stored(owner_b)
+    review_report("meal totals","report1")
+    tab.get_by_label("Meal CSV date format").select_option("iso")
+    btn("Preview meal totals").click()
+    # The historical date with an unlabeled guest food is skipped conservatively.
+    expect(words("1 meal totals ready to add; 1 already logged and skipped.")).to_be_visible()
+    assert stored(guest)==g_before
+    # Cancel by switching reports; previews must never persist.
+    review_report("weigh-ins","report2")
+    assert stored(guest)==g_before and stored(owner_a)==a_before and stored(owner_b)==b_before
+    review_report("meal totals","report1")
+    tab.get_by_label("Meal CSV date format").select_option("iso");btn("Preview meal totals").click()
+    btn("Import 1 meal totals").click()
+    expect(words("Imported 1 meal totals on their original dates.")).to_be_visible()
+    assert stored(guest)["entries"][0]["date"]==csv_date
+    assert stored(guest)["entries"][1:]==g_before["entries"]
+    btn("Preview meal totals").click()
+    expect(words("0 meal totals ready to add; 2 already logged and skipped.")).to_be_visible()
+    assert stored(owner_a)==a_before and stored(owner_b)==b_before
+
+    signin("a")
+    go("/settings")
+    upload_archive(bundle,"reports")
+    review_report("weigh-ins","report2")
+    tab.get_by_label("Weight CSV date format").select_option("iso")
+    tab.get_by_label("Weight CSV unit").select_option("lb")
+    btn("Preview weight history").click();btn("Import 1 weigh-ins").click()
+    expect(words("Imported 1 weigh-ins on their original dates.")).to_be_visible()
+    review_report("exercise summaries","report3")
+    tab.get_by_label("Exercise CSV date format").select_option("iso")
+    btn("Preview exercise summaries").click()
+    expect(words("1 exercises ready; 0 already imported; 1 invalid or missing a dated activity and duration.")).to_be_visible()
+    btn("Import 1 exercise summaries").click()
+    expect(words("Imported 1 exercise summaries on their original dates.")).to_be_visible()
+    owner_a_activity = "pulsepilot.account.v1."+ids["a"]+".pulsepilot.exercise-report-history.v1"
+    assert [(r["date"],r["sport"],r["seconds"]) for r in stored(owner_a_activity)]==[(csv_date,"Cycling",2700)]
+    btn("Preview exercise summaries").click()
+    expect(btn("Import 0 exercise summaries")).to_be_disabled()
+    go("/training?date="+csv_date)
+    expect(tab.get_by_text("Cycling · 45 min",exact=False)).to_be_visible()
+    tab.reload()
+    expect(tab.get_by_text("Cycling · 45 min",exact=False)).to_be_visible()
+    go("/insights")
+    expect(tab.get_by_text("· 191.5 lb",exact=False)).to_be_visible()
+    btn("Account settings").click();words("Sign out").click();tab.get_by_placeholder("you@example.com").wait_for()
+    signin("b")
+    go("/training?date="+csv_date)
+    expect(tab.get_by_text("Cycling · 45 min",exact=False)).to_have_count(0)
+    go("/insights")
+    expect(tab.get_by_text("· 191.5 lb",exact=False)).to_have_count(0)
+    assert stored(owner_b)==b_before and stored(owner_a)==a_before
+    print("PASS: ZIP workspace destinations, no preview writes, malformed and unknown files, Apple ZIP, separate confirmations, persisted original dates, and owner isolation")

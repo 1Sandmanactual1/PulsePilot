@@ -1,3 +1,4 @@
+import {loadReportActivities} from "./exercise-report-import";
 import {readGuestApple,guestAppleKey} from "@/lib/guest-apple";
 import {readGuestFit,guestFitKey} from "@/lib/guest-fit";
 import {decodeGuestTcx,guestTcxKey} from "@/lib/guest-tcx";
@@ -5,7 +6,7 @@ import {ownerAppStateKey} from "@/lib/owner-app-state-key";
 import {appStorage} from "@/lib/storage";
 import {validWorkoutDate} from "@/lib/account-training-days";
 
-type Source="Apple Health"|"FIT"|"TCX";
+type Source="Apple Health"|"FIT"|"TCX"|"Exercise CSV";
 type Activity={key:string;date:string;sport:string;seconds:number;meters:number|null;source:Source;timeBasis:string};
 
 export function activityStorageKey(ownerId:string|undefined,guestKey:string){
@@ -28,7 +29,8 @@ async function loadActivities(ownerId:string|undefined):Promise<{rows:Activity[]
   const result=await Promise.allSettled([
     appStorage.getItem(activityStorageKey(ownerId,guestAppleKey)).then(readGuestApple).then(rows=>rows.map(r=>({...r,source:"Apple Health" as const,timeBasis:"File date (UTC"+r.sourceOffset+")"}))),
     appStorage.getItem(activityStorageKey(ownerId,guestFitKey)).then(readGuestFit).then(rows=>rows.map(r=>({...r,source:"FIT" as const,timeBasis:formatFitOffset(r.offsetMinutes)}))),
-    appStorage.getItem(activityStorageKey(ownerId,guestTcxKey)).then(decodeGuestTcx).then(rows=>rows.map(r=>({...r,source:"TCX" as const,timeBasis:r.sourceOffset==="Z"?"UTC date":"File date (UTC"+r.sourceOffset+")"})))
+    appStorage.getItem(activityStorageKey(ownerId,guestTcxKey)).then(decodeGuestTcx).then(rows=>rows.map(r=>({...r,source:"TCX" as const,timeBasis:r.sourceOffset==="Z"?"UTC date":"File date (UTC"+r.sourceOffset+")"}))),
+    loadReportActivities(ownerId).then(rows=>rows.map(r=>({...r,meters:null,source:"Exercise CSV" as const,timeBasis:"Date in the report"})))
   ]);
   return {
     incomplete:result.some(x=>x.status==="rejected"),
