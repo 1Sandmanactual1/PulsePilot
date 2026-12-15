@@ -771,3 +771,31 @@ with sync_playwright() as p:
   expect(page.get_by_text("Couldn’t save this routine.",exact=False)).to_be_visible()
   assert current_work()==after
  print("PASS: guest and signed-in Log All review, selection/validation, same-date save, blank plan, cancel and no duplicate")
+
+ # Root routine picker follows the documented in-session selection flow without moving the workout date.
+ pick_date=(datetime.date.fromisoformat(date)-datetime.timedelta(days=50)).isoformat()
+ second={**review_book[0],"id":"other-routine","name":"Other Pattern"}
+ page.evaluate("([a,b,v])=>{localStorage.setItem(a,JSON.stringify(v));localStorage.setItem(b,JSON.stringify(v));}",[routine_signed,routine_guest,[*review_book,second]])
+ for path in ("/training?date="+pick_date,"/guest?day="+pick_date):
+  go(path)
+  btn("Add Exercise").click();btn("Choose exercise list or routine").click();btn("Routine: Fixture Ordering").click()
+  expect(btn("Log Fixture Push as planned")).to_be_visible()
+  btn("Choose exercise list or routine").click();btn("Routine: Other Pattern").click()
+  expect(btn("Back from Other Pattern")).to_be_visible()
+  btn("Choose exercise list or routine").click();btn("Create New Routine").click()
+  btn("Back from New Routine").click();expect(btn("Back from Other Pattern")).to_be_visible()
+  btn("Back from Other Pattern").click();expect(btn("Choose exercise list or routine")).to_be_visible()
+  # Explicit All Exercises is a choice, not an incidental effect of Back.
+  btn("Choose exercise list or routine").click();btn("Routine: Other Pattern").click()
+  btn("Choose exercise list or routine").click();btn("All Exercises").click()
+  expect(btn("Choose exercise list or routine")).to_be_visible()
+  btn("Choose exercise list or routine").click();btn("Create New Routine").click()
+  page.get_by_role("textbox",name="Routine name",exact=True).fill("Created Pattern");btn("Save Routine").click()
+  expect(btn("Back from Created Pattern")).to_be_visible();btn("Back from Created Pattern").click()
+  # Both picker variants expose a Back control to the dated workout.
+  (btn("Back from exercise library") if path.startswith("/training") else btn("Back to workout log")).click()
+  btn("Add Exercise").click();expect(btn("Back from Created Pattern")).to_be_visible()
+  expected_day=datetime.date.fromisoformat(pick_date)
+  month=expected_day.strftime("%B" if path.startswith("/training") else "%b")
+  expect(page.get_by_text("Choose one routine day for",exact=False)).to_contain_text(re.compile(rf"{month} {expected_day.day}\b",re.I))
+ print("PASS: routine chooser switching, All Exercises, bounded Back, newly created routine auto-selection and day continuity")

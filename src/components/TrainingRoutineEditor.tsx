@@ -13,8 +13,8 @@ type Choice=Pick<RoutineExercise,"name"|"id"|"category">;
 type Panel="list"|"edit"|"picker"|"sets"|"run";
 const uuid=()=>globalThis.crypto?.randomUUID?.()??`routine-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const fresh=():Routine=>({id:uuid(),name:"",days:[{id:uuid(),name:"Day 1",exercises:[]}]});
-type Props={scope:string;dateLabel:string;choices:readonly Choice[];initial?:string;onBack:()=>void;onSaved?:(id:string)=>void;onApply:(day:RoutineDay)=>Promise<boolean>;legacy?:ReactNode};
-export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,onSaved,onApply,legacy}:Props){
+type Props={scope:string;dateLabel:string;choices:readonly Choice[];initial?:string;onBack:()=>void;onAllExercises:()=>void;onSelect:(id:string)=>void;onApply:(day:RoutineDay)=>Promise<boolean>;legacy?:ReactNode};
+export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,onAllExercises,onSelect,onApply,legacy}:Props){
  const {colors}=useGuestAppearance(),[book,setBook]=useState<Routine[]>([]),[panel,setPanel]=useState<Panel>("list");
  const [status,setStatus]=useState<"loading"|"ready"|"error">("loading"),[notice,setNotice]=useState("");
  const [draft,setDraft]=useState<Routine|null>(null),[source,setSource]=useState<Routine|null>(null),[dayId,setDayId]=useState("");
@@ -38,12 +38,13 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
    });
  }
  const gate=useRef(false);
+ const returnFromNew=useRef<Routine|null>(null);
  useEffect(()=>{
   let active=true;
   void appStorage.getItem(routineStorageKey(scope)).then(readRoutineBook).then(records=>{
    if(!active)return;setBook(records);setStatus("ready");
    if(initial==="new"){setDraft(fresh());setPanel("edit");}
-   else if(initial){const selected=records.find(r=>r.id===initial);if(selected){setDraft(selected);setPanel("run");}}
+   else if(initial){const selected=records.find(r=>r.id===initial);if(selected){setDraft(selected);setPanel("run");onSelect(selected.id);}else onAllExercises();}
   }).catch(()=>{if(active){setStatus("error");setNotice("Saved routines couldn’t be read. No routine was changed.");}});
   return ()=>{active=false;};
  },[scope,initial]);
@@ -57,7 +58,7 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
   accessibilityLabel={label} placeholder={label} placeholderTextColor={colors.muted} editable={!busy}
   value={value} onChangeText={change} maxLength={numeric?18:90} keyboardType={numeric?"decimal-pad":"default"}
   style={[s.input,{color:colors.text,borderColor:colors.border}]}/>;
- function edit(r:Routine|null){setSource(r);setDraft(r??fresh());setNotice("");setPanel("edit");}
+ function edit(r:Routine|null){returnFromNew.current=!r&&panel==="run"?draft:null;setSource(r);setDraft(r??fresh());setNotice("");setPanel("edit");}
  function pick(d:RoutineDay){setDayId(d.id);setQuery("");setCategory("");setLimit(45);setNotice("");setPanel("picker");}
  function sets(e:RoutineExercise){setEntry(e);setSetFields(e.sets.map(v=>({weight:v.weightLb===undefined?"":String(v.weightLb),reps:v.reps===undefined?"":String(v.reps)})));setNotice("");setPanel("sets");}
  function saveExercise(skip=false){
@@ -74,7 +75,7 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
   gate.current=true;setBusy(true);setNotice("");
   try{
    const record={...draft,name:draft.name.trim(),days:draft.days.map(d=>({...d,name:d.name.trim()}))};
-   const next=await saveRoutine(appStorage,scope,record,source);setBook(next);setDraft(record);setSource(null);setPanel("run");onSaved?.(record.id);
+   const next=await saveRoutine(appStorage,scope,record,source);setBook(next);setDraft(record);setSource(null);returnFromNew.current=null;setPanel("run");onSelect(record.id);
   }catch(e){setNotice(e instanceof Error?e.message:"Routine not saved.");}
   finally{gate.current=false;setBusy(false);}
  }
@@ -82,7 +83,7 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
   if(busy)return;setNotice("");
   if(panel==="list")onBack();
   else if(panel==="sets"||panel==="picker")setPanel("edit");
-  else if(panel==="edit"&&source){setDraft(source);setPanel("run");}
+  else if(panel==="edit"&&(source||returnFromNew.current)){setDraft(source??returnFromNew.current);returnFromNew.current=null;setPanel("run");}
   else if(initial)onBack();
   else setPanel("list");
  }
@@ -94,6 +95,9 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
  }
  return <View style={[s.page,{backgroundColor:colors.card}]}>
   <FitPickerHeader title={label} back={{label:"Back from "+label,icon:"chevron-back",disabled:busy,action:back}}
+   onRoutine={panel==="run"&&!busy?()=>{setNotice("");setPanel("list");}:undefined}
+   routineItems={panel==="run"?[{label:"All Exercises",action:onAllExercises},{label:"Create New Routine",icon:"add",action:()=>edit(null)},
+    ...book.map(r=>({label:"Routine: "+r.name,action:()=>{setSource(null);setDraft(r);setNotice("");onSelect(r.id);}}))]:[]}
    addLabel={panel==="run"?"Edit Routine":"Create routine"}
    addIcon={panel==="run"?"create-outline":"add"}
    onAdd={status!=="ready"||busy?undefined:panel==="list"?()=>edit(null):panel==="run"&&draft?()=>edit(draft):undefined}/>
@@ -101,7 +105,7 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
   {status==="loading"?<Text style={{color:colors.muted}}>Loading routines…</Text>:null}
   {panel==="list"&&status==="ready"?<>
    <FitListRow name="Create New Routine" icon="add" onPress={()=>edit(null)}/>
-   {book.map(r=><FitListRow key={r.id} name={r.name} sub={`${r.days.length} ${r.days.length===1?"day":"days"}`} onPress={()=>{setDraft(r);setPanel("run");}}/>)}
+   {book.map(r=><FitListRow key={r.id} name={r.name} sub={`${r.days.length} ${r.days.length===1?"day":"days"}`} onPress={()=>{setSource(null);setDraft(r);setPanel("run");onSelect(r.id);}}/>)}
    {legacy}
   </>:null}
   {(panel==="edit"||panel==="sets")&&draft?<>

@@ -1229,6 +1229,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
             if(!dateWrites.current)setMode(libraryReturn);
           }}} onRoutine={()=>openRoutines()} onAdd={()=>setMode("new-exercise")}
             routineItems={[
+              {label:"All Exercises",action:()=>{setActiveRoutine(undefined);setLibrarySearch("");}},
               {label:"Create New Routine",icon:"add",action:()=>openRoutines("new")},
               ...routineChoices.map(entry=>({label:`Routine: ${entry.name}`,action:()=>openRoutines(entry.id)}))
             ]}/>
@@ -1269,7 +1270,8 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   function renderRoutines(){
     return <ScreenContainer><Card>
       <TrainingRoutineEditor scope={"account:"+ownerId} dateLabel={formatHistoryLabel(selectedDateIso)} choices={allExercises} initial={routineInitial}
-        onSaved={setActiveRoutine} onBack={()=>{setActiveRoutine(undefined);setRoutineInitial(undefined);setMode(routineReturnTo);}}
+        onSelect={setActiveRoutine} onBack={()=>{setRoutineInitial(undefined);setMode(routineReturnTo);}}
+        onAllExercises={()=>{setActiveRoutine(undefined);setRoutineInitial(undefined);setLibrarySearch("");setMode("categories");}}
         onApply={applyRoutineDay} legacy={routines.some(r=>r.days.length)?<>
           <Text style={styles.cardTitle}>Existing weekly plan</Text>
           {routines.flatMap(r=>r.days).map(day=><FitListRow key={day.id} name={`Apply ${day.dayLabel} to this date`} disabled={dateBusy||!diaryReady}

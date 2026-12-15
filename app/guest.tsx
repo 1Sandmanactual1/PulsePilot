@@ -686,6 +686,7 @@ function GuestScreen() {
           label:category?"All categories":libraryReturn==="exercise"?"Back to Track":"Back to workout log",
           icon:"chevron-back",disabled:dateLocked,action:()=>{if(category){setCategory(null);setQuery("");}else go(libraryReturn);}
         }} onRoutine={()=>openRoutines()} routineItems={[
+          {label:"All Exercises",action:()=>{setActiveRoutine(undefined);setQuery("");setCategory(null);}},
           {label:"Create New Routine",icon:"add",action:()=>openRoutines("new")},
           ...routineChoices.map(item=>({label:`Routine: ${item.name}`,action:()=>openRoutines(item.id)}))
         ]}/>
@@ -715,7 +716,8 @@ function GuestScreen() {
 
       {mode === "routines" ? <Card>
         <TrainingRoutineEditor scope="guest" dateLabel={labelGuestDay(date)} choices={catalog} initial={routineInitial}
-          onSaved={setActiveRoutine} onBack={()=>{setActiveRoutine(undefined);setRoutineInitial(undefined);go(routineReturnTo);}}
+          onSelect={setActiveRoutine} onBack={()=>{setRoutineInitial(undefined);go(routineReturnTo);}}
+          onAllExercises={()=>{setActiveRoutine(undefined);setRoutineInitial(undefined);go("library");}}
           onApply={applyRoutineDay} legacy={training.routines.length?<View>
             <Text accessibilityRole="header" style={styles.heading}>Existing routines</Text>
             {training.routines.map(r=><FitListRow key={r.id} name={`Apply ${r.name} to this date`} disabled={layoutDisabled}
