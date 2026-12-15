@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AppState, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 
 import { BrandedFoodLookup } from "@/components/BrandedFoodLookup";
 import { GuestFrame, GuestCard as Card, GuestText as Text } from "@/components/GuestFrame";
@@ -25,6 +25,7 @@ export default function GuestFoodLogRoute() {
 function GuestFoodLog() {
   const { colors } = useGuestAppearance();
   const styles = makeStyles(colors);
+  const router = useRouter();
   const { entry, day: requestedDay } = useLocalSearchParams<{ entry?: string; day?: string }>();
   const [showFoodForm, setShowFoodForm] = useState(() => entry === "food");
   const [today, setToday] = useState(() => localDay());
@@ -185,6 +186,8 @@ function GuestFoodLog() {
       </View>
       {locked && !saving ? <Text style={styles.muted}>Save or cancel your changes before leaving this date.</Text> : null}
     </Card>
+
+    <Action label="View nutrition report" disabled={locked} onPress={() => router.push({ pathname: "/progress", params: { day: date } })} />
 
     {failedRead ? <Text accessibilityRole="alert">Food log could not be read. Nothing was changed. Reload to try again.</Text> : null}
     {!diary && !failedRead ? <Text>Loading the food log…</Text> : null}

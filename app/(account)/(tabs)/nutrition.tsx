@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
@@ -48,6 +48,7 @@ const emptyForm: FoodForm = {
 };
 
 export default function NutritionScreen() {
+  const router = useRouter();
   const { quick } = useLocalSearchParams<{quick?:string}>();
   const quickHandled = useRef<string | undefined>(undefined);
   const nameInput = useRef<TextInput>(null);
@@ -219,6 +220,10 @@ export default function NutritionScreen() {
         title="PulsePilot nutrition engine"
         description="PulsePilot now owns the nutrition workflow directly: goals, targets, food logging, barcode entry, recipes, saved foods, saved meals, and weight tracking."
       />
+
+      <Pressable accessibilityRole="button" accessibilityLabel="View nutrition report" onPress={() => router.push("/insights")} style={styles.reportLink}>
+        <Text style={styles.reportLinkText}>View nutrition report</Text>
+      </Pressable>
 
       <Card>
         <Text style={styles.cardTitle}>Goal selection</Text>
@@ -741,6 +746,8 @@ function MacroBar({
 }
 
 const styles = StyleSheet.create({
+  reportLink: { borderColor: "#435477", borderWidth: 1, borderRadius: 10, minHeight: 44, paddingHorizontal: 12, paddingVertical: 10, justifyContent: "center", backgroundColor: "#1B2A49" },
+  reportLinkText: { color: "#EEF3FF", fontWeight: "800", fontSize: 14 },
   cardTitle: {
     color: colors.text,
     fontSize: 18,

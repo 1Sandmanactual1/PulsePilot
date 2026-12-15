@@ -1,5 +1,9 @@
+import { useMemo } from "react";
 import { StyleSheet, Text } from "react-native";
 
+import { NutritionReport } from "@/components/NutritionReport";
+import { accountReportRows } from "@/lib/nutrition-report";
+import { darkGuestColors } from "@/theme/guest-theme";
 import { Card } from "@/components/Card";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
@@ -9,7 +13,8 @@ import { colors } from "@/theme/theme";
 import { getGoalLabel, getVitalAverages } from "@/lib/coaching";
 
 export default function InsightsScreen() {
-  const { vitals, nutrition, currentFeeling, preferences, fitNotesSummary, vitalHistory, vitalsStatus, profile } = useAppState();
+  const { vitals, foodLog, loading, currentFeeling, preferences, fitNotesSummary, vitalHistory, vitalsStatus, profile } = useAppState();
+  const reportRows = useMemo(() => loading ? undefined : accountReportRows(foodLog),[foodLog,loading]);
   const averages = getVitalAverages(vitalHistory);
 
   return (
@@ -19,6 +24,8 @@ export default function InsightsScreen() {
         title="Your trends"
         description="See your logged progress and where each reading comes from."
       />
+
+      <NutritionReport rows={reportRows} colors={darkGuestColors} />
 
       <Card>
         <Text style={styles.cardTitle}>Vital averages</Text>
@@ -39,9 +46,9 @@ export default function InsightsScreen() {
       </Card>
 
       <Card>
-        <Text style={styles.cardTitle}>Recovery + nutrition summary</Text>
+        <Text style={styles.cardTitle}>Recovery summary</Text>
         <Text style={styles.body}>
-          Goal: {getGoalLabel(profile.goal)}. {vitalsStatus === "live" ? `Latest Garmin reading: ${vitals.sleepHours}h sleep, body battery ${vitals.bodyBattery}.` : "No current Garmin readings."} Calories: {nutrition.caloriesConsumed} of {nutrition.caloriesTarget}.
+          Goal: {getGoalLabel(profile.goal)}. {vitalsStatus === "live" ? `Latest Garmin reading: ${vitals.sleepHours}h sleep, body battery ${vitals.bodyBattery}.` : "No current Garmin readings."}
         </Text>
         <Text style={styles.body}>Current weekly strength feeling: {currentFeeling ?? "not answered yet"}.</Text>
       </Card>

@@ -1,8 +1,11 @@
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useMemo } from "react";
 import { StyleSheet, View, type DimensionValue } from "react-native";
 
+import { NutritionReport } from "@/components/NutritionReport";
+import { guestReportRows } from "@/lib/nutrition-report";
 import { GuestAction, GuestCard, GuestFrame, GuestText as Text } from "@/components/GuestFrame";
-import { guestNumber, useGuestOverview, weekOverview } from "@/lib/guest-overview";
+import { useGuestOverview, weekOverview } from "@/lib/guest-overview";
 import { labelGuestDay } from "@/lib/guest-workout";
 import { radius, type GuestColors } from "@/theme/guest-theme";
 import { GuestAppearance, useGuestAppearance } from "@/components/GuestAppearance";
@@ -15,13 +18,15 @@ function GuestProgress() {
   const { colors } = useGuestAppearance();
   const styles = makeStyles(colors);
   const router = useRouter();
+  const { day } = useLocalSearchParams<{day?:string}>();
   const { date, food, workouts } = useGuestOverview();
+  const foodRows = useMemo(() => food ? guestReportRows(food.entries) : undefined,[food]);
   const days = weekOverview(date, food, workouts);
   const workoutsLogged = days.filter((day) => (day.completed ?? 0) > 0);
-  const diaryDays = days.filter((day) => day.calories !== null);
   const totalSets = workoutsLogged.reduce((sum, day) => sum + (day.completed ?? 0), 0);
   const max = Math.max(1, ...workoutsLogged.map((day) => day.completed ?? 0));
-  return <GuestFrame tab="progress" title="Progress" subtitle={`Last 7 days · ending ${labelGuestDay(date)}`}>
+  return <GuestFrame tab="progress" title="Progress" subtitle="Nutrition and training from your own logs">
+    <NutritionReport key={day ?? "today"} rows={foodRows} colors={colors} unavailable={food === null} initialDay={day} />
     <GuestCard>
       <Text accessibilityRole="header" style={styles.heading}>Training activity</Text>
       {workouts === null ? <Text style={styles.muted}>Your saved workouts couldn’t be read.</Text> : workouts === undefined ? <Text style={styles.muted}>Loading workouts…</Text> : <>
@@ -38,16 +43,6 @@ function GuestProgress() {
         </> : <Text style={styles.muted}>Complete a logged set in Training to see your activity here.</Text>}
       </>}
       <View style={styles.quick}><GuestAction label="Open Training" icon="barbell-outline" secondary onPress={() => router.replace("/guest")} /></View>
-    </GuestCard>
-    <GuestCard>
-      <Text accessibilityRole="header" style={styles.heading}>Food logging</Text>
-      {food === null ? <Text style={styles.muted}>Your saved food diary couldn’t be read.</Text> : food === undefined ? <Text style={styles.muted}>Loading diary…</Text> : diaryDays.length ? <>
-        <Text style={styles.muted}>Only days with entries are shown. A logged day may be partial.</Text>
-        {diaryDays.map((day) => <View key={day.date} style={styles.record}>
-          <Text>{labelGuestDay(day.date)} · {guestNumber.format(day.calories ?? 0)} kcal logged</Text>
-        </View>)}
-      </> : <Text style={styles.muted}>No food entries in this period. Log what you eat in Diary to start a history.</Text>}
-      <View style={styles.quick}><GuestAction label="Open Diary" icon="book-outline" secondary onPress={() => router.replace("/food-log")} /></View>
     </GuestCard>
   </GuestFrame>;
 }
