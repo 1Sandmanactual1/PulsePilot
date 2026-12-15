@@ -189,7 +189,7 @@ function GuestScreen() {
   const importedSelectedDay=useMemo(()=>extraRows.filter(r=>r.date===date),[extraRows,date]);
   const browseRows=useMemo<BrowseSet[]>(()=>[...rows.map(row=>{
     const known=byId.get(row.exerciseId);
-    return {date:row.date,name:known?.name??row.exerciseName??row.exerciseId,category:known?.category,
+    return {date:row.date,name:known?.name??row.exerciseName??row.exerciseId,exerciseIdentity:known?.id,category:known?.category,
       weight:row.weight,unit:row.unit,reps:row.reps,completed:row.completed,detail:row.notes,historySetId:row.id,historySetKind:"strength" as const};
   }),...Object.entries(timedHistory).flatMap(([key,sets])=>sets.map(set=>({
     date:key.slice(0,10),name:key.slice(12),category:"Cardio",completed:set.complete,

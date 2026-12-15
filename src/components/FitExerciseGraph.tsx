@@ -1,3 +1,4 @@
+import {graphModes as modes,type FitGraphMode as Mode} from "@/lib/fit-graph-default";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {Modal,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
 import Svg,{Circle,Line,Path,Text as SvgText} from "react-native-svg";
@@ -8,8 +9,6 @@ import {labelGuestDay} from "@/lib/guest-workout";
 import {civilDate,firstDateForMonths,type BrowseSet} from "@/lib/workout-browse";
 
 type Day={date:string;exercise:{items:BrowseSet[]}};
-type Mode="estimate"|"weight"|"maxReps"|"maxVolume"|"weightForReps"|"volume"|"reps"|"records"|"maxDistance"|"maxTime"|"speed"|"pace"|"distance"|"time";
-const modes:Record<Mode,string>={estimate:"Estimated 1RM",weight:"Max Weight",maxReps:"Max Reps",maxVolume:"Max Volume",weightForReps:"Max Weight for Reps",volume:"Workout Volume",reps:"Workout Reps",records:"Personal Records",maxDistance:"Max Distance",maxTime:"Max Time",speed:"Max Speed",pace:"Max Pace",distance:"Total Distance",time:"Total Time"};
 const weighted=new Set<Mode>(["estimate","weight","maxVolume","weightForReps","volume","records"]);
 const graphDate=(day:string)=>Date.parse(day+"T12:00:00Z");
 const n=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
@@ -44,12 +43,17 @@ function suffix(mode:Mode,unit:"lb"|"kg"){
  return mode==="volume"||mode==="maxVolume"?unit+" × reps":weighted.has(mode)?unit:
   mode==="reps"||mode==="maxReps"?"reps":mode==="maxDistance"||mode==="distance"?"km":mode==="speed"?"km/h":mode==="pace"?"min/km":"min";
 }
+export function availableFitGraphs(series:Day[],unit:"lb"|"kg"="lb",repCount=1){
+ return (Object.keys(modes) as Mode[]).filter(mode=>series.some(d=>
+  mode==="records"||mode==="weightForReps"?d.exercise.items.some(r=>!r.summaryOnly&&r.completed!==false&&has(r.weight)&&r.unit&&has(r.reps)&&r.reps>=1):
+   measurement(d.exercise.items,mode,unit,repCount)!==null));
+}
 const X0=51,X1=341,Y0=18,Y1=208;
 
 export type FitGraphView={metric:Mode;range:number;unit:"lb"|"kg";repCount:number;dots:boolean;trend:boolean;zero:boolean;picked:string|null;custom:{from:string;to:string}|null};
-export function FitExerciseGraph({series,onViewDay,view,remember}:{series:Day[];onViewDay:(day:string)=>void;view?:FitGraphView;remember?:(state:FitGraphView)=>void}){
+export function FitExerciseGraph({series,onViewDay,view,remember,defaultMetric}:{series:Day[];onViewDay:(day:string)=>void;view?:FitGraphView;defaultMetric?:Mode;remember?:(state:FitGraphView)=>void}){
  const {colors}=useGuestAppearance();
- const [metric,setMetric]=useState<Mode>(view?.metric??"estimate");
+ const [metric,setMetric]=useState<Mode>(view?.metric??defaultMetric??"estimate");
  const [panel,setPanel]=useState<null|"metric"|"options"|"dates"|"reps">(null);
  const metricAnchor=useRef<View>(null),optionsAnchor=useRef<View>(null);
  const windowSize=useWindowDimensions();
@@ -74,9 +78,7 @@ export function FitExerciseGraph({series,onViewDay,view,remember}:{series:Day[];
  const [repDraft,setRepDraft]=useState("1");
  const [note,setNote]=useState("");
  useEffect(()=>{remember?.({metric,range,unit,repCount,dots,trend,zero,picked,custom});},[remember,metric,range,unit,repCount,dots,trend,zero,picked,custom]);
- const choices=useMemo(()=>(Object.keys(modes) as Mode[]).filter(mode=>series.some(d=>
-  mode==="records"||mode==="weightForReps"?d.exercise.items.some(r=>has(r.weight)&&r.unit&&has(r.reps)&&r.reps>=1):
-   measurement(d.exercise.items,mode,unit,repCount)!==null)),[series,unit,repCount]);
+ const choices=useMemo(()=>availableFitGraphs(series,unit,repCount),[series,unit,repCount]);
  const current=choices.includes(metric)?metric:choices[0]??"weight";
  const newest=series[0]?.date;
  const from=custom?.from??(range&&newest?firstDateForMonths(newest,range):"");

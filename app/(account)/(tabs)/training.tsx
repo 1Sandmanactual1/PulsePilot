@@ -361,8 +361,9 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const browseRows=useMemo<BrowseSet[]>(()=>{
     const manual=Object.entries(trackSets).flatMap(([key,sets])=>{
       const [date,name]=splitSessionKey(key);
-      const category=journal[date]?.find(e=>exerciseKey(e.exerciseName)===exerciseKey(name))?.category??getExerciseDefinition(allExercises,name)?.category;
-      return sets.map(set=>({date,name,category,completed:set.completed,weight:set.weightLb,unit:"lb" as const,reps:set.reps,detail:set.comment,historySetId:set.id,historySetKind:"strength" as const}));
+      const exercise=journal[date]?.find(e=>exerciseKey(e.exerciseName)===exerciseKey(name));
+      const category=exercise?.category??getExerciseDefinition(allExercises,name)?.category;
+      return sets.map(set=>({date,name,category,exerciseIdentity:exercise?.exerciseId,completed:set.completed,weight:set.weightLb,unit:"lb" as const,reps:set.reps,detail:set.comment,historySetId:set.id,historySetKind:"strength" as const}));
     });
     const summaries=(fitNotesSummary?.recentSessions??[]).flatMap(entry=>{
       const date=entry.date.slice(0,10);

@@ -1,3 +1,6 @@
+import {FitDefaultGraphNotes} from "@/components/FitDefaultGraphNotes";
+import {safeDefaultGraphKey,readDefaultGraph,type FitGraphMode} from "@/lib/fit-graph-default";
+import {exerciseLibrary} from "@/data/exercise-library";
 import {formatWorkoutTime,readWorkoutClock,workoutClockKey,workoutTimeSeconds} from "@/lib/fit-workout-timer";
 import {FitCopyWorkout} from "@/components/FitCopyWorkout";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
@@ -8,7 +11,7 @@ import {Modal,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from "react-n
 import {FitTrackTabs} from "@/components/FitTrainingShell";
 import {FitImportedTrack} from "@/components/FitImportedTrack";
 import type {NativeStrengthChange} from "@/lib/fitnotes-native-browser";
-import {FitExerciseGraph,type FitGraphView} from "@/components/FitExerciseGraph";
+import {availableFitGraphs,FitExerciseGraph,type FitGraphView} from "@/components/FitExerciseGraph";
 import {Card} from "@/components/Card";
 import {useGuestAppearance} from "@/components/GuestAppearance";
 import {radius,type GuestColors} from "@/theme/guest-theme";
@@ -151,6 +154,26 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
     return()=>{current=false;};
   },[timeDay,goalScope]);
   const series=route.page==="exercise"?exerciseDays(days,route.key):[];
+  const stableExercise=route.page==="exercise"?exerciseLibrary.filter(e=>e.name.trim().toLocaleLowerCase("en-US")===route.key):[];
+  const matchingCatalog=stableExercise.length===1&&series.every(d=>d.exercise.category===stableExercise[0].category)?stableExercise[0].id:undefined;
+  const seriesRows=series.flatMap(day=>day.exercise.items);
+  const identities=[...new Set(seriesRows.flatMap(r=>r.exerciseIdentity?[r.exerciseIdentity]:[]))];
+  // Historical name-only rows may use a single catalog match. An explicit
+  // different ID must never inherit that catalog preference onto a namesake.
+  const identity=identities.length===0?matchingCatalog:identities.length===1&&
+    (identities[0]===matchingCatalog||seriesRows.every(r=>r.exerciseIdentity===identities[0]))?identities[0]:undefined;
+  const scopedGraph=safeDefaultGraphKey(goalScope,identity);
+  const graphMemoryKey=route.page==="exercise"?JSON.stringify([goalScope,scopedGraph,route.key]):"";
+  const [graphStored,setGraphStored]=useState<{key:string;mode:FitGraphMode|null;error?:true}|null>(null);
+  const [exerciseNotes,setExerciseNotes]=useState<string|null>(null);
+  useEffect(()=>{
+    if(!scopedGraph)return;
+    let active=true;
+    void appStorage.getItem(scopedGraph).then(readDefaultGraph).then(mode=>{if(active)setGraphStored({key:scopedGraph,mode});})
+      .catch(()=>{if(active)setGraphStored({key:scopedGraph,mode:null,error:true});});
+    return ()=>{active=false;};
+  },[scopedGraph]);
+  const graphState=graphStored?.key===scopedGraph?graphStored:null;
   const title=route.page==="calendar"?(onCopySource?"Choose a workout to copy":"Workout calendar")
     :route.page==="day"?labelGuestDay(route.date):series[0]?.exercise.name??"Exercise history";
   const newest=series[0]?.date;
@@ -297,8 +320,15 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           })():null}
           {series.length>historyLimit?<Button label="Show more history" action={()=>setHistoryLimit(historyLimit+15)}/>:null}
         </>:null}
-        {route.tab==="Graph"?<FitExerciseGraph key={route.key} series={series} view={graphMemory.current[route.key]}
-          remember={view=>{graphMemory.current[route.key]=view;}} onViewDay={date=>push({page:"day",date})}/>:null}
+        {scopedGraph?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
+        {scopedGraph&&exerciseNotes===scopedGraph&&graphState?<FitDefaultGraphNotes key={scopedGraph} storageKey={scopedGraph} choices={availableFitGraphs(series)}
+          stored={graphState.mode} unreadable={!!graphState.error} done={()=>setExerciseNotes(null)} onSaved={mode=>{
+           delete graphMemory.current[graphMemoryKey];
+           setGraphStored({key:scopedGraph,mode});
+          }}/>:null}
+        {route.tab==="Graph"&&(!scopedGraph||graphState)?<FitExerciseGraph key={graphMemoryKey+":"+(graphState?.mode??"automatic")} series={series} view={graphMemory.current[graphMemoryKey]}
+          defaultMetric={graphState?.mode??undefined}
+          remember={view=>{graphMemory.current[graphMemoryKey]=view;}} onViewDay={date=>push({page:"day",date})}/>:null}
         {route.tab==="Records"?<>
           <View style={s.row}><Button label="Actual" active={recordType==="actual"} action={()=>setRecordType("actual")}/><Button label="Estimated" active={recordType==="estimated"} action={()=>setRecordType("estimated")}/></View>
           {recordType==="actual"?(records.size?[...records].sort(([a],[b])=>a-b).map(([rep,r])=><Button key={rep}

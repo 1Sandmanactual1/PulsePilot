@@ -576,3 +576,59 @@ with sync_playwright() as p:
  expect(page.get_by_role("heading",name="Share Workout",exact=True)).to_be_visible()
  expect(page.get_by_role("checkbox",name="Barbell Bench Press",exact=True)).to_be_visible();btn("Cancel").click()
  print("PASS: share picker cancel, checked-set selection, optional totals, guest wiring and exact fictional download")
+ # Only the explicit Exercise Notes default persists; graph viewing selections do not.
+ def exercise_graph(path,name):
+  go(path)
+  page.get_by_role("button",name=name,exact=True).click()
+  btn("Graph").click()
+ def configure_graph(label):
+  btn("Exercise Notes").click()
+  expect(page.get_by_role("heading",name="Exercise Notes",exact=True)).to_be_visible()
+  btn("Default Graph").click();btn(label).click();btn("Done").click()
+ signed_path="/training?date="+date
+ exercise_graph(signed_path,exercise)
+ configure_graph("Max Reps")
+ expect(btn("Graph metric: Max Reps")).to_be_visible()
+ btn("Graph metric: Max Reps").click();btn("Max Weight").click()
+ expect(btn("Graph metric: Max Weight")).to_be_visible()
+ exercise_graph(signed_path,exercise)
+ expect(btn("Graph metric: Max Reps")).to_be_visible()
+ exercise_graph(signed_path,"Running (Outdoor)")
+ expect(btn("Graph metric: Max Reps")).to_have_count(0)
+ guest_path="/guest?day="+date
+ page.evaluate("""(day)=>{const k='pulsepilot.guest-workouts.v1';const r=JSON.parse(localStorage.getItem(k));r.push({id:'guest-canonical-graph',exerciseId:'flat-barbell-bench-press',date:day,weight:95,unit:'lb',reps:8,completed:true});localStorage.setItem(k,JSON.stringify(r));}""",date)
+ exercise_graph(guest_path,exercise)
+ expect(btn("Graph metric: Estimated 1RM")).to_be_visible()
+ configure_graph("Max Weight")
+ exercise_graph(guest_path,exercise)
+ expect(btn("Graph metric: Max Weight")).to_be_visible()
+ exercise_graph(signed_path,exercise)
+ expect(btn("Graph metric: Max Reps")).to_be_visible()
+ print("PASS: explicit Default Graph persistence, temporary selection, unrelated exercise and guest/account separation")
+ # Same browser storage, different signed-in owner. Give B the same catalog
+ # exercise and prove A's preference isn't adopted.
+ page.evaluate("""([owner,day,label])=>{
+  for(const k of Object.keys(localStorage))if(/^sb-.*-auth-token$/.test(k))localStorage.removeItem(k);
+  localStorage.setItem('pulsepilot.training-days.v1.'+owner,JSON.stringify({[day]:[{id:'b-plan',exerciseName:label,category:'Chest',sets:1,reps:'8',weightLb:85,exerciseId:'flat-barbell-bench-press'}]}));
+  localStorage.setItem('pulsepilot.manual-sets.v1.'+owner,JSON.stringify({[day+'::'+label]:[{id:'b-set',weightLb:85,reps:8,completed:true}]}));
+ }""",[ids["b"],date,exercise])
+ go("/sign-in")
+ page.get_by_placeholder("you@example.com").fill("b@example.invalid")
+ page.get_by_placeholder("At least 8 characters").fill("fictional-local-only")
+ page.get_by_text("Sign in to PulsePilot",exact=True).click()
+ btn("Account menu").wait_for()
+ exercise_graph(signed_path,exercise)
+ expect(btn("Graph metric: Estimated 1RM")).to_be_visible()
+ print("PASS: second authenticated owner on the same browser does not inherit default graph")
+ # Same signed-in owner with a legacy ID containing a colon. History and
+ # temporary Graph remain usable, but don't expose a preference for that ID.
+ page.evaluate("""([owner,day,label])=>{
+   const k='pulsepilot.training-days.v1.'+owner;const j=JSON.parse(localStorage.getItem(k));
+   j[day][0].exerciseId='legacy:unvalidated';localStorage.setItem(k,JSON.stringify(j));
+ }""",[ids["b"],date,exercise])
+ exercise_graph(signed_path,exercise)
+ expect(btn("Graph metric: Estimated 1RM")).to_be_visible()
+ expect(btn("Exercise Notes")).to_have_count(0)
+ btn("History").click()
+ expect(btn("History")).to_have_attribute("aria-selected","true")
+ print("PASS: legacy malformed ID keeps History/Graph and disables only persistent configuration")
