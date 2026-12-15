@@ -1,4 +1,4 @@
-import { CoachAction, CoachMessage, DailyVitals, NutritionDayPlan, NutritionTargets, UserProfile, WorkoutDay } from "@/types/domain";
+import type { CoachAction, CoachMessage, DailyVitals, NutritionDayPlan, NutritionTargets, UserProfile, WorkoutDay } from "@/types/domain";
 
 type CoachReplyContext = {
   message: string;
@@ -59,6 +59,34 @@ function extractMealText(message: string) {
   return cleaned ? cleaned[0].toUpperCase() + cleaned.slice(1) : "";
 }
 
+const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+export function workoutMoveSignature(source: WorkoutDay, target?: WorkoutDay) {
+  return JSON.stringify([source, target ?? null]);
+}
+
+export function movePlannedWorkout(plan: WorkoutDay[], sourceId: string, targetLabel: string, expected: string) {
+  const source = plan.find(day => day.id === sourceId);
+  const target = plan.find(day => day.dayLabel === targetLabel);
+  if (!source?.exercises.length || source.dayLabel === targetLabel || !weekdays.includes(targetLabel) ||
+      workoutMoveSignature(source, target) !== expected) return undefined;
+  const next = plan.map(day => {
+    if (day.id === sourceId) return { ...day, exercises: [] };
+    if (day.id === target?.id) return {
+      ...day,
+      focus: day.exercises.length ? day.focus : source.focus,
+      exercises: [...day.exercises, ...source.exercises]
+    };
+    return day;
+  });
+  return target ? next : [...next, {
+    id: targetLabel.slice(0, 3).toLowerCase(),
+    dayLabel: targetLabel,
+    focus: source.focus,
+    exercises: source.exercises
+  }];
+}
+
 export function buildCoachReply(context: CoachReplyContext): CoachReply {
   const message = context.message.trim();
   const lowered = message.toLowerCase();
@@ -68,6 +96,30 @@ export function buildCoachReply(context: CoachReplyContext): CoachReply {
     return {
       text: "Ask me about your calories, workout, meal plan, or tell me to add or remove something and I can tee up the change for you.",
       topics: ["coach"]
+    };
+  }
+
+  if (/\b(move|reschedule)\b/.test(lowered) && /\bworkout\b/.test(lowered)) {
+    const match = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:['’]s)?(?:\s+workout)?\s+to\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.exec(message);
+    const topics = ["workout"];
+    if (!match || match[1].toLowerCase() === match[2].toLowerCase()) {
+      return { text: "To preview a move, name two different days, such as ‘Move my workout from Monday to Tuesday.’ Nothing changed.", topics };
+    }
+    const source = context.weeklyPlan.find(day => day.dayLabel.toLowerCase() === match[1].toLowerCase());
+    const targetLabel = weekdays.find(day => day.toLowerCase() === match[2].toLowerCase())!;
+    const target = context.weeklyPlan.find(day => day.dayLabel === targetLabel);
+    if (!source?.exercises.length) {
+      return { text: `There are no planned exercises on ${match[1]} to move. Completed workouts aren’t changed by this editor.`, topics };
+    }
+    const names = source.exercises.map(exercise => exercise.exerciseName).join(", ");
+    return {
+      text: `Preview: Move ${names} from ${source.dayLabel} to ${targetLabel} with their existing sets, reps, and weights. ${target?.exercises.length ? `${targetLabel}’s current exercises stay in place.` : ""} Completed workout logs won’t change.`.replace(/  +/g, " "),
+      pendingAction: {
+        id: `coach-${Date.now()}`, type: "move-workout",
+        label: `Move planned workout to ${targetLabel}`,
+        payload: { sourceId: source.id, targetLabel, expected: workoutMoveSignature(source, target) }
+      },
+      topics
     };
   }
 

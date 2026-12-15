@@ -1,5 +1,5 @@
-import { useLocalSearchParams, useRouter } from "expo-router";
-import { createElement, useEffect, useMemo, useRef, useState } from "react";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { BrandedFoodLookup } from "@/components/BrandedFoodLookup";
@@ -52,7 +52,8 @@ const emptyForm: FoodForm = {
 
 export default function NutritionScreen() {
   const router = useRouter();
-  const { quick, day } = useLocalSearchParams<{quick?:string; day?:string}>();
+  const { quick, day, visit } = useLocalSearchParams<{quick?:string; day?:string;visit?:string}>();
+  const handledVisit = useRef<string | undefined>(undefined);
   const quickHandled = useRef<string | undefined>(undefined);
   const nameInput = useRef<TextInput>(null);
   useEffect(() => {
@@ -96,10 +97,22 @@ export default function NutritionScreen() {
   const [saving, setSaving] = useState(false);
   const [foodNotice, setFoodNotice] = useState("");
   const [showUndated, setShowUndated] = useState(false);
+  const [diaryTools, setDiaryTools] = useState<"saved" | "targets" | "progress" | "plan">();
   const [lookupKey, setLookupKey] = useState(0);
   const pendingWrite = useRef(false);
   const date = draftDay || selectedDay || today;
   const dateLocked = Boolean(draftDay) || saving;
+  useFocusEffect(useCallback(() => {
+    if (!visit || handledVisit.current === visit || dateLocked) return;
+    const current = localDay();
+    if (!isDiaryDay(day, current)) return;
+    handledVisit.current = visit;
+    setToday(current);
+    setSelectedDay(day === current ? "" : day);
+    setFoodNotice("");
+    setBarcodeMessage(null);
+  }, [day, visit, dateLocked]));
+
   const dayFoods = useMemo(() => accountFoodsForDay(foodLog, date), [foodLog, date]);
   const undatedFoods = useMemo(() => foodLog.filter((item) => !isDiaryDay(item.recordedOn, today)), [foodLog, today]);
   const dayTotals = useMemo(() => dayFoods.reduce((sum, item) => ({
@@ -297,8 +310,8 @@ export default function NutritionScreen() {
     <ScreenContainer>
       <SectionHeader
         eyebrow="Nutrition"
-        title="PulsePilot nutrition engine"
-        description="PulsePilot now owns the nutrition workflow directly: goals, targets, food logging, barcode entry, recipes, saved foods, saved meals, and weight tracking."
+        title="Food diary"
+        description="Choose a day and meal, then log what you ate."
       />
 
       <Card>
@@ -481,6 +494,24 @@ export default function NutritionScreen() {
         </> : null}
       </Card> : null}
 
+      <Card>
+        <Text accessibilityRole="header" style={styles.cardTitle}>More diary tools</Text>
+        <View style={styles.goalRow}>
+          {([
+            ["saved", "Saved foods, meals & recipes"],
+            ["targets", "Goals & nutrition targets"],
+            ["progress", "Weight log"],
+            ["plan", "Meal plan"]
+          ] as const).map(([key, label]) => (
+            <Pressable key={key} accessibilityRole="button" accessibilityState={{ expanded: diaryTools === key }}
+              style={styles.smallAction} onPress={() => setDiaryTools((current) => current === key ? undefined : key)}>
+              <Text style={styles.smallActionText}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </Card>
+
+      {diaryTools === "targets" ? <>
       <Card>
         <Text style={styles.cardTitle}>Goal selection</Text>
         <Text style={styles.body}>
@@ -705,6 +736,9 @@ export default function NutritionScreen() {
         </Pressable>
       </Card>
 
+      </> : null}
+
+      {diaryTools === "saved" ? <>
       <Card>
         <Text style={styles.cardTitle}>Saved foods</Text>
         <Text style={styles.body}>Adds go to {mealLabel(form.meal)} on {labelGuestDay(date)}.</Text>
@@ -806,6 +840,9 @@ export default function NutritionScreen() {
         ))}
       </Card>
 
+      </> : null}
+
+      {diaryTools === "progress" ? <>
       <Card>
         <Text style={styles.cardTitle}>Weight logging and trend</Text>
         <Text style={styles.body}>PulsePilot now owns the weight log directly and uses it for nutrition coaching.</Text>
@@ -837,6 +874,9 @@ export default function NutritionScreen() {
         </View>
       </Card>
 
+      </> : null}
+
+      {diaryTools === "plan" ? <>
       <Card>
         <Text style={styles.cardTitle}>Day-by-day meal plan</Text>
         {dailyMealPlan.map((day) => (
@@ -852,6 +892,7 @@ export default function NutritionScreen() {
           </View>
         ))}
       </Card>
+      </> : null}
     </ScreenContainer>
   );
 }

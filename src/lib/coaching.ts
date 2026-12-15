@@ -1,4 +1,4 @@
-import {
+import type {
   ActivityLevel,
   BiologicalSex,
   CoachingSuggestion,
@@ -106,20 +106,27 @@ export function getGoalSummary(goal: FitnessGoal) {
   return lookup[goal];
 }
 
-export function getHydrationGuidance(currentOz: number, targetOz: number, reminderTime: string) {
-  const remaining = Math.max(targetOz - currentOz, 0);
-  const status = currentOz >= targetOz / 2 ? "on-pace" : "behind";
-
-  if (status === "on-pace") {
-    return `You are on pace. Finish the remaining ${remaining} oz by 8:30 PM and keep sipping steadily through the afternoon.`;
+export function getHydrationGuidance(currentOz: number | undefined, targetOz: number, reminderTime: string, now = new Date()) {
+  if (currentOz === undefined || !(currentOz > 0)) {
+    return "No water is logged today. Log a drink to see your progress.";
   }
-
-  return `You are behind pace at ${reminderTime}. Drink ${Math.ceil(remaining / 2)} oz over the next 4 hours, then re-check intake and finish the rest by tonight.`;
+  if (!(targetOz > 0)) return `You’ve logged ${currentOz} oz today.`;
+  const remaining = Math.max(targetOz - currentOz, 0);
+  if (!remaining) return "You reached your water goal today.";
+  const parts = /^(\d{1,2}):(\d{2})$/.exec(reminderTime);
+  const hour = parts ? Number(parts[1]) : -1;
+  const minute = parts ? Number(parts[2]) : -1;
+  const reachedReminder = hour >= 0 && hour < 24 && minute >= 0 && minute < 60 &&
+    now.getHours() * 60 + now.getMinutes() >= hour * 60 + minute;
+  if (reachedReminder && currentOz < targetOz / 2) {
+    return `Your reminder time has passed and your log is below half your water goal. ${remaining} oz remain.`;
+  }
+  return `You’ve logged ${currentOz} oz today. ${remaining} oz remain toward your goal.`;
 }
 
 export function getWeeklyCheckInGuidance(
   feeling: WeeklyStrengthFeeling,
-  vitals: DailyVitals,
+  vitals: DailyVitals | undefined,
   nutrition: NutritionSnapshot
 ) {
   if (feeling === "stronger") {
@@ -129,6 +136,8 @@ export function getWeeklyCheckInGuidance(
   if (feeling === "same") {
     return "You feel about the same. Review weekly volume, exercise order, and progression targets before making one moderate tweak.";
   }
+
+  if (!vitals) return "You feel weaker. There’s no device recovery data to explain why. Review recent training, rest, and your own recovery notes before adjusting the plan.";
 
   const calorieGap = nutrition.caloriesTarget - nutrition.caloriesConsumed;
   const recoveryFlag = vitals.bodyBattery < 60 || vitals.sleepHours < 7;

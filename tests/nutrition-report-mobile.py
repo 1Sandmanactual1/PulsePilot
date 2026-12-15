@@ -48,7 +48,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"user_id":ids[k]} if k else {},200 if k else 401)
         if p.startswith("/rest/v1/"): return self.send_json([])
         if p=="/api/owner-coach": return self.send_json({"enabled":False})
-        if p in ("/sign-in","/today","/food-log","/progress","/settings","/nutrition","/insights","/guest","/guest-settings","/training"):
+        if p in ("/sign-in","/today","/food-log","/progress","/settings","/nutrition","/insights","/guest","/guest-settings","/training","/check-ins"):
             self.path=p+".html"
         return super().do_GET()
     def do_POST(self):
@@ -228,6 +228,8 @@ with sync_playwright() as p:
         tab.get_by_label(field,exact=True).fill(value)
     btn("Add food entry").click()
     expect(tab.get_by_text("Saved to Dinner on",exact=False)).to_be_visible()
+    expect(btn("Add saved meal: Fixture batch meal")).to_have_count(0)
+    btn("Saved foods, meals & recipes").click()
     btn("Add saved meal: Fixture batch meal").click()
     tab.wait_for_function("([k,date])=>JSON.parse(localStorage.getItem(k)).filter(row=>row.recordedOn===date).length===4",arg=[owner_a,target])
     actual=stored(owner_a)
@@ -255,6 +257,55 @@ with sync_playwright() as p:
     expect(words(names[0])).to_have_count(0)
     assert stored(owner_b)==seed[owner_b] and stored(guest)["entries"][0]["date"]==target
     print("PASS: guest and owner date/meal retained through name lookup, 1.5-serving preview and save; no unintended date writes; atomic template batch; reload and account separation")
+
+    # Today shortcuts must reset stale destination dates on every tap. A locked entry keeps its original date.
+    def dock(name): return tab.get_by_role("tab",name=name,exact=True)
+    current = today.isoformat()
+    for _ in range(2):
+        dock("Diary").click()
+        diary_date=tab.get_by_label("Choose diary date")
+        diary_date.fill(target)
+        expect(diary_date).to_have_value(target)
+        dock("Today").click()
+        btn("Open food diary").click()
+        expect(diary_date).to_have_value(current)
+        expect(btn("Saved foods, meals & recipes")).to_be_visible()
+    dock("Training").click()
+    btn("Previous workout date").click()
+    expect(btn("Return to today’s workout")).not_to_have_text("TODAY")
+    dock("Today").click()
+    btn("Open training").click()
+    expect(btn("Return to today’s workout")).to_have_text("TODAY")
+    btn("Previous workout date").click()
+    dock("Today").click()
+    btn("Open training").click()
+    expect(btn("Return to today’s workout")).to_have_text("TODAY")
+    btn("Account settings").click()
+    words("Sign out").click()
+    tab.get_by_placeholder("you@example.com").wait_for()
+    go("/")
+    btn("Log food").click()
+    expect(tab.get_by_text("Today · ",exact=False)).to_be_visible()
+    btn("Previous day").click()
+    expect(tab.get_by_text("Today · ",exact=False)).to_have_count(0)
+    dock("Today").click()
+    btn("Log food").click()
+    expect(tab.get_by_text("Today · ",exact=False)).to_be_visible()
+    btn("Lunch").click()
+    expect(dock("Today")).to_be_disabled()
+    btn("Clear food inputs").click()
+    dock("Today").click()
+    btn("Log exercise").click()
+    btn("Back to workout log").click()
+    expect(btn("Return to today’s workout")).to_have_text("Today")
+    btn("Previous day").click()
+    expect(btn("Return to today’s workout")).not_to_have_text("Today")
+    dock("Today").click()
+    btn("Log exercise").click()
+    btn("Back to workout log").click()
+    expect(btn("Return to today’s workout")).to_have_text("Today")
+    print("PASS: Today opens correct diary/training dates repeatedly in both modes; guest date lock, one-tap signed diary tools")
+    signin("b")
 
     # Settings is the single upload location in both modes.
     guest_sets = "pulsepilot.guest-workouts.v1"
@@ -353,6 +404,7 @@ with sync_playwright() as p:
     tab.get_by_placeholder("you@example.com").wait_for()
 
     go("/guest-settings")
+    expect(tab.get_by_text("Live device sync is unavailable.",exact=False)).to_be_visible()
     import_strength(guest_sets,None)
     assert len(stored(owner_b_sets))==2 and stored(owner_a_sets) is None
     go("/guest?day="+csv_date)
@@ -452,4 +504,37 @@ with sync_playwright() as p:
     go("/insights")
     expect(tab.get_by_text("· 191.5 lb",exact=False)).to_have_count(0)
     assert stored(owner_b)==b_before and stored(owner_a)==a_before
+    go("/check-ins")
+    expect(words("No weekly strength check-in has been recorded yet.")).to_be_visible()
+    expect(tab.get_by_text("You feel about the same.",exact=False)).to_have_count(0)
+    save_check = tab.get_by_text("Save weekly check-in",exact=True).locator("..")
+    expect(save_check).to_be_disabled()
+    go("/settings")
+    expect(tab.get_by_text("Live device sync is unavailable.",exact=False)).to_be_visible()
+    expect(tab.get_by_text("Write-back supported",exact=False)).to_have_count(0)
+    btn("View device availability").click()
+    expect(btn("Garmin Connect")).to_be_visible()
+    expect(words("Live sync unavailable")).to_be_visible()
+    go("/today")
+    expect(words("No water is logged today. Log a drink to see your progress.")).to_be_visible()
+    expect(words("No water logged")).to_be_visible()
+    expect(tab.get_by_text("Coach in the center of the bottom bar.",exact=False)).to_be_visible()
+    plan_key="pulsepilot.account.v1."+ids["b"]+".pulsepilot.weekly-plan"
+    prior_plan=stored(plan_key)
+    tab.get_by_placeholder("Ask a question or request a change...").fill("Move Monday's workout to Tuesday")
+    words("Preview plan change").click()
+    expect(tab.get_by_text("Preview: Move",exact=False)).to_be_visible()
+    assert stored(plan_key)==prior_plan
+    words("Not now").click()
+    expect(words("No problem. I left everything unchanged.")).to_be_visible()
+    assert stored(plan_key)==prior_plan
+    tab.get_by_placeholder("Ask a question or request a change...").fill("Move Monday's workout to Tuesday")
+    words("Preview plan change").click()
+    words("Make this change now").click()
+    expect(words("Done. I made this change: Move planned workout to Tuesday.")).to_be_visible()
+    moved = stored(plan_key)
+    assert not next(day for day in moved if day["id"] == "mon")["exercises"]
+    assert next(day for day in moved if day["id"] == "tue")["exercises"]
+    assert stored("pulsepilot.account.v1."+ids["a"]+".pulsepilot.weekly-plan") is None
+    print("PASS: guest and signed-in device states, unanswered check-ins, no invented hydration, preview does not write, confirmed move persists only for owner")
     print("PASS: ZIP workspace destinations, no preview writes, malformed and unknown files, Apple ZIP, separate confirmations, persisted original dates, and owner isolation")

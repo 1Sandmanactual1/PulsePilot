@@ -70,7 +70,7 @@ export const mockNutrition: NutritionSnapshot = {
   proteinGrams: 0,
   carbsGrams: 0,
   fatGrams: 0,
-  waterOz: 0
+  waterOz: undefined
 };
 
 export const mockFoodLog: NutritionFoodEntry[] = [];

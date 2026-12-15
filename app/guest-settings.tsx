@@ -7,6 +7,7 @@ import { HealthHistoryImport } from "@/components/HealthHistoryImport";
 export default function GuestSettings() {
   const router = useRouter();
   return <GuestAppearance><GuestFrame tab="training" title="Settings" subtitle="Guest · this browser only">
+    <GuestCard><GuestText>Live device sync is unavailable. You can import supported files below without connecting a device or app.</GuestText></GuestCard>
     <GuestCard><HealthHistoryImport /></GuestCard>
     <Pressable accessibilityRole="button" style={{ padding: 12 }} onPress={() => router.replace("/guest")}>
       <GuestText>View logged workouts in Training</GuestText>

@@ -28,7 +28,8 @@ function GuestFoodLog() {
   const { colors } = useGuestAppearance();
   const styles = makeStyles(colors);
   const router = useRouter();
-  const { entry, day: requestedDay } = useLocalSearchParams<{ entry?: string; day?: string }>();
+  const { entry, day: requestedDay, visit } = useLocalSearchParams<{ entry?: string; day?: string; visit?: string }>();
+  const handledVisit = useRef<string | undefined>(undefined);
   const [showFoodForm, setShowFoodForm] = useState(() => entry === "food");
   const [today, setToday] = useState(() => localDay());
   const [selectedDay, setSelectedDay] = useState<string | null>(() => guestDayParameter(requestedDay));
@@ -47,6 +48,19 @@ function GuestFoodLog() {
   const savingRef = useRef(false);
   const date = draftDay ?? selectedDay ?? today;
   const locked = saving || draftDay !== null || editingTargets;
+  useFocusEffect(useCallback(() => {
+    if (!visit || handledVisit.current === visit || locked || savingRef.current) return;
+    const current = localDay();
+    const requested = requestedDay === current ? current : guestDayParameter(requestedDay, current);
+    if (!requested) return;
+    handledVisit.current = visit;
+    setToday(current);
+    setSelectedDay(requested === current ? null : requested);
+    setRemoveId(null);
+    setNotice("");
+    if (entry === "food") setShowFoodForm(true);
+  }, [entry, requestedDay, visit, locked]));
+
   const day = diary ? foodForDay(diary.entries, date) : null;
 
   useEffect(() => {
@@ -202,29 +216,9 @@ function GuestFoodLog() {
       {locked && !saving ? <Text style={styles.muted}>Save or cancel your changes before leaving this date.</Text> : null}
     </Card>
 
-    <Action label="View nutrition report" disabled={locked} onPress={() => router.push({ pathname: "/progress", params: { day: date } })} />
-
     {failedRead ? <Text accessibilityRole="alert">Food log could not be read. Nothing was changed. Reload to try again.</Text> : null}
     {!diary && !failedRead ? <Text>Loading the food log…</Text> : null}
     {diary && day ? <>
-      <Card>
-        <View style={styles.sectionBar}>
-          <Ionicons name="restaurant-outline" size={22} color={colors.accentDark} />
-          <Text accessibilityRole="header" style={styles.heading}>Logged intake vs daily targets</Text>
-        </View>
-        {day.rows.length === 0 ? <Text>No food logged for this date. Unlogged intake is unknown.</Text> : null}
-        {nutrientFields.map(({ key, label, unit }) => <View key={key} style={styles.row}>
-          <Text style={styles.label}>{label}</Text>
-          <Text>{numberText(day.total[key])} {unit} logged</Text>
-          <Text style={styles.muted}>{diary.targets[key] === null ? "No target set" : `Target: ${numberText(diary.targets[key])} ${unit}`}</Text>
-        </View>)}
-        {editingTargets ? <>
-          <Text>Enter only the daily targets you want displayed. Leave any target blank to remove it. Targets are your own and apply to the comparison on all dates.</Text>
-          <Nutrients prefix="Daily target" values={targetFields} onChange={(key, value) => setTargetFields((current) => ({ ...current, [key]: value }))} saving={saving} />
-          <Action label="Save daily targets" primary disabled={saving} onPress={saveTargets} />
-          <Action label="Cancel target changes" disabled={saving} onPress={() => { setEditingTargets(false); setNotice(""); }} />
-        </> : <Action label="Set or edit daily targets" disabled={locked} onPress={editTargets} />}
-      </Card>
       {notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
       {!editingTargets && !showFoodForm ? <Action label="Log a food" primary onPress={() => { setShowFoodForm(true); setNotice(""); }} /> : null}
       {!editingTargets && showFoodForm ? <Card>
@@ -252,6 +246,19 @@ function GuestFoodLog() {
         <Action label={editId ? "Cancel food edit" : draftDay ? "Clear food inputs" : "Cancel food entry"} disabled={saving}
           onPress={() => { clearFood(); setShowFoodForm(false); setNotice(""); }} />
       </Card> : null}
+      <Card>
+        <View style={styles.sectionBar}>
+          <Ionicons name="restaurant-outline" size={22} color={colors.accentDark} />
+          <Text accessibilityRole="header" style={styles.heading}>Logged intake vs daily targets</Text>
+        </View>
+        {day.rows.length === 0 ? <Text>No food logged for this date. Unlogged intake is unknown.</Text> : null}
+        {nutrientFields.map(({ key, label, unit }) => <View key={key} style={styles.row}>
+          <Text style={styles.label}>{label}</Text>
+          <Text>{numberText(day.total[key])} {unit} logged</Text>
+          <Text style={styles.muted}>{diary.targets[key] === null ? "No target set" : `Target: ${numberText(diary.targets[key])} ${unit}`}</Text>
+        </View>)}
+
+      </Card>
       {day.rows.length ? <Card>
         <Text accessibilityRole="header" style={styles.heading}>Foods logged for this date</Text>
         {day.rows.map((entry) => <View style={styles.entry} key={entry.id}>
@@ -271,6 +278,16 @@ function GuestFoodLog() {
           </View> : null}
         </View>)}
       </Card> : null}
+      <Card>
+        <Text accessibilityRole="header" style={styles.heading}>More diary tools</Text>
+        {editingTargets ? <>
+          <Text>Enter only the daily targets you want displayed. Leave any target blank to remove it. Targets are your own and apply to the comparison on all dates.</Text>
+          <Nutrients prefix="Daily target" values={targetFields} onChange={(key, value) => setTargetFields((current) => ({ ...current, [key]: value }))} saving={saving} />
+          <Action label="Save daily targets" primary disabled={saving} onPress={saveTargets} />
+          <Action label="Cancel target changes" disabled={saving} onPress={() => { setEditingTargets(false); setNotice(""); }} />
+        </> : <Action label="Set or edit daily targets" disabled={locked} onPress={editTargets} />}
+        <Action label="View nutrition report" disabled={locked} onPress={() => router.push({ pathname: "/progress", params: { day: date } })} />
+      </Card>
     </> : null}
   </GuestFrame>;
 }

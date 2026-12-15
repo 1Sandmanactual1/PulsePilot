@@ -70,15 +70,16 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
   if(panel==="list")onBack();
   else if(panel==="sets"||panel==="picker")setPanel("edit");
   else if(panel==="edit"&&source){setDraft(source);setPanel("run");}
+  else if(initial)onBack();
   else setPanel("list");
  }
  const label=panel==="list"?"Routines":panel==="edit"?(source?"Edit Routine":"New Routine"):
   panel==="picker"?(category||"Select Exercise"):panel==="sets"?"Predefined Sets":draft?.name||"Routine";
  return <View style={[s.page,{backgroundColor:colors.card}]}>
   <FitPickerHeader title={label} back={{label:"Back from "+label,icon:"chevron-back",disabled:busy,action:back}}
-   addLabel={panel==="edit"?"Save routine from toolbar":panel==="run"?"Edit Routine":"Create routine"}
-   addIcon={panel==="edit"?"checkmark":panel==="run"?"create-outline":"add"}
-   onAdd={status!=="ready"||busy?undefined:panel==="list"?()=>edit(null):panel==="edit"?()=>void persist():panel==="run"&&draft?()=>edit(draft):undefined}/>
+   addLabel={panel==="run"?"Edit Routine":"Create routine"}
+   addIcon={panel==="run"?"create-outline":"add"}
+   onAdd={status!=="ready"||busy?undefined:panel==="list"?()=>edit(null):panel==="run"&&draft?()=>edit(draft):undefined}/>
   {notice?<Text accessibilityLiveRegion="polite" style={[s.description,{color:colors.text}]}>{notice}</Text>:null}
   {status==="loading"?<Text style={{color:colors.muted}}>Loading routines…</Text>:null}
   {panel==="list"&&status==="ready"?<>

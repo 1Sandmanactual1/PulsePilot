@@ -1,9 +1,9 @@
+import { movePlannedWorkout } from "@/lib/coach";
 import { PropsWithChildren, createContext, useContext, useEffect, useRef, useState } from "react";
 
 import {
   defaultPreferences,
   defaultGoalSettings,
-  mockCheckIns,
   mockDailyMealPlan,
   defaultNutritionTargets,
   defaultRecipes,
@@ -94,6 +94,7 @@ type AppStateContextValue = {
   submitWeeklyCheckIn: (feeling: WeeklyStrengthFeeling, phase: "start" | "end", notes?: string) => Promise<void>;
   markIntegrationConnected: (key: keyof AppPreferences["integrations"], detail: string) => Promise<void>;
   recordFitNotesImport: (fileName: string, text: string) => Promise<void>;
+  moveWorkout: (sourceId: string, targetLabel: string, expected: string) => Promise<boolean>;
   addWorkoutExercise: (dayId: string, exerciseName: string, category?: string) => Promise<void>;
   addWorkoutExercises: (dayId: string, exercises: Array<{ exerciseName: string; category?: string }>) => Promise<void>;
   updateWorkoutExercise: (dayId: string, exerciseId: string, next: Partial<WorkoutDay["exercises"][number]>) => Promise<void>;
@@ -221,10 +222,10 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const [vitalHistory, setVitalHistory] = useState<VitalHistoryPoint[]>(mockVitalHistory);
   const [vitalsStatus, setVitalsStatus] = useState<VitalSyncStatus>("demo");
   const [preferences, setPreferences] = useState<AppPreferences>(defaultPreferences);
-  const [checkIns, setCheckIns] = useState<WeeklyCheckIn[]>(mockCheckIns);
+  const [checkIns, setCheckIns] = useState<WeeklyCheckIn[]>([]);
   const [fitNotesImports, setFitNotesImports] = useState<FitNotesImportRecord[]>([]);
   const [fitNotesSummary, setFitNotesSummary] = useState<FitNotesImportSummary | null>(null);
-  const [currentFeeling, setCurrentFeeling] = useState<WeeklyStrengthFeeling | undefined>(mockCheckIns.at(-1)?.feeling);
+  const [currentFeeling, setCurrentFeeling] = useState<WeeklyStrengthFeeling | undefined>();
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -233,7 +234,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       const storedProfile = await getJson(PROFILE_KEY, mockProfile);
       const storedGoalSettings = await getJson(GOAL_SETTINGS_KEY, defaultGoalSettings);
       const storedPrefs = await getJson(PREFERENCES_KEY, defaultPreferences);
-      const storedCheckIns = await getJson(CHECK_INS_KEY, mockCheckIns);
+      const storedCheckIns = await getJson<WeeklyCheckIn[]>(CHECK_INS_KEY, []);
       const storedFitNotesSummary = await getJson<FitNotesImportSummary | null>(FITNOTES_SUMMARY_KEY, null);
       const storedWeeklyPlan = await getJson(WEEKLY_PLAN_KEY, mockWeeklyPlan);
       const storedFoodLog = await getJson<NutritionFoodEntry[]>(FOOD_LOG_KEY, []);
@@ -510,6 +511,15 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   async function persistWeeklyPlan(next: WorkoutDay[]) {
     setWeeklyPlan(next);
     await setJson(WEEKLY_PLAN_KEY, next);
+  }
+
+  async function moveWorkout(sourceId: string, targetLabel: string, expected: string) {
+    const stored = await getJson(WEEKLY_PLAN_KEY, weeklyPlan);
+    const next = movePlannedWorkout(stored, sourceId, targetLabel, expected);
+    if (!next || new Set(next.map(day => day.id)).size !== next.length) return false;
+    await setJson(WEEKLY_PLAN_KEY, next);
+    setWeeklyPlan(next);
+    return true;
   }
 
   async function addWorkoutExercise(dayId: string, exerciseName: string, category = "Custom") {
@@ -890,6 +900,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         submitWeeklyCheckIn,
         markIntegrationConnected,
         recordFitNotesImport,
+        moveWorkout,
         addWorkoutExercise,
         addWorkoutExercises,
       updateWorkoutExercise,

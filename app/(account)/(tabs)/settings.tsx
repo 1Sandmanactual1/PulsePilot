@@ -4,7 +4,6 @@ import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-nativ
 
 import { HealthHistoryImport } from "@/components/HealthHistoryImport";
 import { Card } from "@/components/Card";
-import { Pill } from "@/components/Pill";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
 import { ToggleRow } from "@/components/ToggleRow";
@@ -22,22 +21,12 @@ const providerContent = {
     nextSteps: [],
     status: "Not connected · Live sync unavailable"
   },
-  myfitnesspal: {
-    title: "PulsePilot nutrition is built in",
-    body: "PulsePilot now owns food logging, macro targets, saved foods, saved meals, and weight tracking directly. External MyFitnessPal sync is no longer required for the core nutrition workflow.",
-    nextSteps: [
-      "Use the Nutrition tab to log foods and edit calorie/macro targets directly.",
-      "Save favorite foods and meals for quick logging.",
-      "Track body weight inside PulsePilot instead of relying on MyFitnessPal.",
-      "Add barcode scan, meal scan, and recipe import as native PulsePilot features next."
-    ],
-    status: "PulsePilot nutrition is active now. No MyFitnessPal sign-in is required."
-  }
+
 } as const;
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { preferences, updatePreferences, markIntegrationConnected, profile, updateProfile, fitNotesImports, refreshFoodLog } = useAppState();
+  const { preferences, updatePreferences, profile, updateProfile, fitNotesImports, refreshFoodLog } = useAppState();
   const { signOut, session } = useAuth();
   const [hydrationTime, setHydrationTime] = useState(preferences.hydration.reminderTime);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -46,7 +35,7 @@ export default function SettingsScreen() {
   const [age, setAge] = useState(String(profile.age));
   const [weight, setWeight] = useState(String(profile.currentWeightLb));
   const [deviceOptions,setDeviceOptions]=useState(false);
-  const [providerModal, setProviderModal] = useState<null | "garmin" | "myfitnesspal">(null);
+  const [providerModal, setProviderModal] = useState<null | "garmin">(null);
   const profileInFlight=useRef(false);
   const profileDirty=useRef(false);
   const [profileSaving,setProfileSaving]=useState(false);
@@ -95,12 +84,6 @@ export default function SettingsScreen() {
     await updatePreferences(next);
   }
 
-  async function handleMyFitnessPalConnect() {
-    setStatusTone("success");
-    setStatusMessage("PulsePilot nutrition is already active. Use the Nutrition tab for food logging, targets, saved foods, saved meals, and weight tracking.");
-    await markIntegrationConnected("myfitnesspal", "PulsePilot nutrition is active now. No MyFitnessPal sign-in is required.");
-  }
-
   async function handleSaveProfile() {
     if(profileInFlight.current)return;
     const cleanName=fullName.trim(), a=age.trim(), w=weight.trim();
@@ -138,11 +121,6 @@ export default function SettingsScreen() {
                 : null}
             </View>
             <View style={styles.modalActions}>
-              {providerModal==="myfitnesspal"?<Pressable
-                onPress={async()=>{await handleMyFitnessPalConnect();setProviderModal(null);}}
-                style={styles.integrationAction}>
-                <Text style={styles.integrationActionText}>Got it</Text>
-              </Pressable>:null}
               <Pressable onPress={() => setProviderModal(null)} style={styles.secondaryAction}>
                 <Text style={styles.secondaryActionText}>Close</Text>
               </Pressable>
@@ -161,7 +139,7 @@ export default function SettingsScreen() {
       <SectionHeader
         eyebrow="Settings"
         title="Prompt controls, reminders, and account session"
-        description="Prompts can be fully off, in-app only, or shown as popup notifications when the app is not open. PulsePilot is designed to be your main hub, then sync matching updates into connected apps where provider support allows it."
+        description="Prompts can be fully off, in-app only, or shown as popup notifications when the app is not open. These settings apply to PulsePilot only."
       />
 
       <Card>
@@ -210,10 +188,10 @@ export default function SettingsScreen() {
 
       <Card>
         <Text accessibilityRole="header" style={styles.cardTitle}>Apps &amp; Devices</Text>
-        <Text style={styles.helper}>Manage optional connections here. To bring in workout files, use Import health & fitness history below.</Text>
+        <Text style={styles.helper}>Live device sync is unavailable. To bring in supported files from another app or watch, use Import health & fitness history below.</Text>
         <Pressable accessibilityRole="button" accessibilityState={{expanded:deviceOptions}}
           onPress={()=>setDeviceOptions(!deviceOptions)} style={styles.integrationAction}>
-          <Text style={styles.integrationActionText}>{deviceOptions?"Hide device options":"Connect a device"}</Text>
+          <Text style={styles.integrationActionText}>{deviceOptions?"Hide device details":"View device availability"}</Text>
         </Pressable>
         {deviceOptions?<View style={styles.integrationCard}>
           <Pressable accessibilityRole="button" onPress={()=>setProviderModal("garmin")} style={styles.secondaryAction}>
@@ -221,63 +199,7 @@ export default function SettingsScreen() {
           </Pressable>
           <Text style={styles.helper}>Live sync unavailable</Text>
         </View>:null}
-        {Object.values(preferences.integrations).filter(i=>i.key!=="fitnotes"&&i.key!=="garmin").map((integration) => (
-          <View key={integration.key} style={styles.integrationCard}>
-            <Text style={styles.integrationTitle}>{integration.label}</Text>
-            <Pill
-              label={
-                integration.status === "partner-required"
-                  ? "Partner/API setup needed"
-                  : integration.status === "needs-import"
-                    ? "Import-based setup"
-                    : integration.status
-              }
-              tone={integration.status === "connected" ? "success" : "accent"}
-            />
-            <Text style={styles.helper}>{integration.description}</Text>
-            <Text style={styles.integrationDetail}>{integration.detail}</Text>
-            {integration.key === "myfitnesspal" ? (
-              <Pressable onPress={() => setProviderModal("myfitnesspal")} style={styles.integrationAction}>
-                <Text style={styles.integrationActionText}>View nutrition hub plan</Text>
-              </Pressable>
-            ) : null}
-          </View>
-        ))}
-      </Card>
-
-      <Card>
-        <Text style={styles.cardTitle}>Sync rules</Text>
-        <Text style={styles.helper}>These rules define which app is authoritative for each kind of data and whether PulsePilot can write changes back out.</Text>
-        {preferences.syncRules.map((rule) => (
-          <View key={rule.id} style={styles.integrationCard}>
-            <Text style={styles.integrationTitle}>{rule.fieldLabel}</Text>
-            <View style={styles.rulePills}>
-              <Pill
-                label={
-                  rule.authority === "pulsepilot"
-                    ? "PulsePilot owned"
-                    : rule.authority === "provider"
-                      ? "Provider owned"
-                      : rule.authority === "two-way"
-                        ? "Two-way"
-                        : "Import-first"
-                }
-                tone={rule.authority === "provider" ? "accent" : "success"}
-              />
-              <Pill
-                label={
-                  rule.writeback === "supported"
-                    ? "Write-back supported"
-                    : rule.writeback === "planned"
-                      ? "Write-back planned"
-                      : "Read-only from provider"
-                }
-              />
-            </View>
-            <Text style={styles.helper}>{rule.pulsePilotBehavior}</Text>
-            <Text style={styles.integrationDetail}>{rule.providerBehavior}</Text>
-          </View>
-        ))}
+        <Text style={styles.helper}>Food and nutrition tracking are built in. No external account is connected. PulsePilot does not send changes back to other apps.</Text>
       </Card>
 
       {session ? <Card><HealthHistoryImport key={session.user.id} ownerId={session.user.id} onOwnerFoods={() => { void refreshFoodLog(); }}/></Card> : null}

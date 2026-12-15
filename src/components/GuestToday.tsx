@@ -7,7 +7,7 @@ import { GuestAction, GuestCard, GuestFrame, GuestText as Text } from "@/compone
 import { useGuestAppearance } from "@/components/GuestAppearance";
 import { foodForDay } from "@/lib/guest-food";
 import { guestNumber, useGuestOverview } from "@/lib/guest-overview";
-import { labelGuestDay, stepGuestDay } from "@/lib/guest-workout";
+import { labelGuestDay, localDay, stepGuestDay } from "@/lib/guest-workout";
 import { radius, type GuestColors } from "@/theme/guest-theme";
 
 function weekday(day: string) {
@@ -79,8 +79,8 @@ export function GuestToday() {
       </> : null}
     </View>
     <View style={styles.quick}>
-      <GuestAction label="Log food" icon="add-circle-outline" onPress={() => router.push({ pathname: "/food-log", params: { entry: "food", ...(date !== today ? { day: date } : {}) } })} />
-      <GuestAction label="Log exercise" icon="barbell-outline" secondary onPress={() => router.push({ pathname: "/guest", params: { start: "exercise", ...(date !== today ? { day: date } : {}) } })} />
+      <GuestAction label="Log food" icon="add-circle-outline" onPress={() => router.push({ pathname: "/food-log", params: { entry: "food", day: chosenDay ?? localDay(), visit: String(Date.now()) } })} />
+      <GuestAction label="Log exercise" icon="barbell-outline" secondary onPress={() => router.push({ pathname: "/guest", params: { start: "exercise", day: chosenDay ?? localDay(), visit: String(Date.now()) } })} />
     </View>
     <GuestCard>
       <View style={styles.sectionTitle}>

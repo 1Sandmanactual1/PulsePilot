@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { Card } from "@/components/Card";
@@ -8,6 +8,7 @@ import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
 import { buildCoachConfirmationMessage, buildCoachReply } from "@/lib/coach";
 import { StatRow } from "@/components/StatRow";
+import { localDay } from "@/lib/guest-workout";
 import { useAppState } from "@/providers/AppStateProvider";
 import { getGoalLabel, getGoalSummary, getHydrationGuidance, getVitalAverages } from "@/lib/coaching";
 import { CoachAction, CoachMessage, FitnessGoal } from "@/types/domain";
@@ -24,6 +25,14 @@ const goalOptions: FitnessGoal[] = [
 
 export default function TodayScreen() {
   const router = useRouter();
+  const shortcutSequence = useRef(0);
+  function openDashboardTab(path: "/training" | "/nutrition" | "/insights") {
+    if (path === "/insights") { router.push(path); return; }
+    const day = localDay();
+    const visit = `${Date.now()}-${++shortcutSequence.current}`;
+    if (path === "/training") router.push({ pathname: path, params: { date: day, visit } });
+    else router.push({ pathname: path, params: { day, visit } });
+  }
   const {
     profile,
     vitals,
@@ -35,6 +44,7 @@ export default function TodayScreen() {
     weeklyPlan,
     dailyMealPlan,
     nutritionTargets,
+    moveWorkout,
     addWorkoutExercise,
     removeWorkoutExercise,
     addMealPlanItem,
@@ -53,8 +63,9 @@ export default function TodayScreen() {
   ]);
   const [pendingAction, setPendingAction] = useState<CoachAction | undefined>();
   const goalSummary = getGoalSummary(profile.goal);
+  const waterOzToday = nutrition.waterLoggedOn === localDay() ? nutrition.waterOz : undefined;
   const hydrationGuidance = getHydrationGuidance(
-    nutrition.waterOz,
+    waterOzToday,
     preferences.hydration.targetOz,
     preferences.hydration.reminderTime
   );
@@ -114,6 +125,20 @@ export default function TodayScreen() {
       return;
     }
 
+    if (action.type === "move-workout") {
+      setPendingAction(undefined);
+      const { sourceId, targetLabel, expected } = action.payload;
+      const moved = await moveWorkout(sourceId, targetLabel, expected).catch(() => false);
+      if (!moved) {
+        setCoachMessages(current => [...current, {
+          id: `assistant-move-failed-${Date.now()}`, role: "assistant",
+          text: "That move was not saved. Your plan may have changed since the preview. Reopen the preview and try again.",
+          createdAt: new Date().toISOString()
+        }]);
+        return;
+      }
+    }
+
     if (action.type === "add-workout-exercise") {
       await addWorkoutExercise(action.payload.dayId, action.payload.exerciseName, action.payload.category);
     }
@@ -166,21 +191,21 @@ export default function TodayScreen() {
       <Card>
         <View style={styles.goalRow}>
           {([{label:"Open training",path:"/training"},{label:"Open food diary",path:"/nutrition"},{label:"View progress",path:"/insights"}] as const).map(item =>
-            <Pressable key={item.path} accessibilityRole="button" onPress={() => router.push(item.path)} style={styles.goalButton}>
+            <Pressable key={item.path} accessibilityRole="button" onPress={() => openDashboardTab(item.path)} style={styles.goalButton}>
               <Text style={styles.goalButtonText}>{item.label}</Text>
             </Pressable>)}
         </View>
       </Card>
 
       <Card>
-        <Text style={styles.cardTitle}>Garmin sync status</Text>
+        <Text style={styles.cardTitle}>Device data</Text>
         <Text style={styles.body}>
           {liveGarmin
-            ? "Live Garmin daily metrics are connected. PulsePilot is reading your latest saved Garmin snapshot."
-            : "Garmin isn’t connected. Connect a supported device to see your readings."}
+            ? "PulsePilot is showing your latest saved Garmin snapshot."
+            : "No device readings are available. Live device sync is not available here."}
         </Text>
         <View style={styles.pillRow}>
-          <Pill label={liveGarmin ? "Live Garmin data" : "Garmin not connected"} tone={liveGarmin ? "success" : "accent"} />
+          <Pill label={liveGarmin ? "Saved Garmin data" : "Live sync unavailable"} tone={liveGarmin ? "success" : "accent"} />
           <Pill label={`Goal: ${getGoalLabel(profile.goal)}`} />
         </View>
       </Card>
@@ -190,10 +215,10 @@ export default function TodayScreen() {
         <Text style={styles.scoreValue}>{liveGarmin ? vitals.bodyBattery : "--"}</Text>
         <View style={styles.pillRow}>
           {liveGarmin ? <Pill label={`${vitals.sleepHours}h sleep`} tone="success" /> : null}
-          <Pill label={`${nutrition.waterOz} / ${preferences.hydration.targetOz} oz water`} tone="accent" />
+          <Pill label={waterOzToday !== undefined ? `${waterOzToday} / ${preferences.hydration.targetOz} oz water` : "No water logged"} tone="accent" />
           {liveGarmin ? <Pill label={`${vitals.steps.toLocaleString()} steps`} /> : null}
         </View>
-        {!liveGarmin ? <Text style={styles.helper}>Connect Garmin to replace the planning baseline with real wearable readings.</Text> : null}
+        {!liveGarmin ? <Text style={styles.helper}>No recovery score is shown without recorded device data.</Text> : null}
       </Card>
 
       <Card>
@@ -221,10 +246,10 @@ export default function TodayScreen() {
 
       <Card>
         <Text style={styles.cardTitle}>Latest recovery read</Text>
-        <StatRow label="Heart rate" value={liveGarmin ? `${vitals.restingHeartRate} bpm` : "Waiting for Garmin sync"} />
-        <StatRow label="Stress" value={liveGarmin ? vitals.stressLevel : "Waiting for Garmin sync"} />
-        <StatRow label="Pulse ox" value={liveGarmin ? `${vitals.pulseOx}%` : "Waiting for Garmin sync"} />
-        <StatRow label="Calories burned" value={liveGarmin ? `${vitals.caloriesBurned}` : "Waiting for Garmin sync"} />
+        <StatRow label="Heart rate" value={liveGarmin ? `${vitals.restingHeartRate} bpm` : "No device data"} />
+        <StatRow label="Stress" value={liveGarmin ? vitals.stressLevel : "No device data"} />
+        <StatRow label="Pulse ox" value={liveGarmin ? `${vitals.pulseOx}%` : "No device data"} />
+        <StatRow label="Calories burned" value={liveGarmin ? `${vitals.caloriesBurned}` : "No device data"} />
       </Card>
 
       <Card>
@@ -237,7 +262,7 @@ export default function TodayScreen() {
             <StatRow label="Weekly average steps" value={averages.weekly.steps.toLocaleString()} />
           </>
         ) : (
-          <Text style={styles.body}>PulsePilot will show averages here once Garmin history is flowing in.</Text>
+          <Text style={styles.body}>No device history is available. Live device sync is not available here.</Text>
         )}
       </Card>
 
@@ -252,7 +277,7 @@ export default function TodayScreen() {
       <Card>
         <Text style={styles.cardTitle}>Plan editor</Text>
         <Text style={styles.body}>
-          Preview a workout or meal-plan change before saving it. Use the floating chat button for the AI coach.
+          Preview a workout or meal-plan change before saving it. For separate coaching questions, tap Coach in the center of the bottom bar.
         </Text>
         <View style={styles.pillRow}>
           <Pill label={`Accepted changes: ${coachMemory.acceptedActionCount}`} />

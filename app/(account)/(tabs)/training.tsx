@@ -181,10 +181,12 @@ export default function TrainingScreen() {
 function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const { fitNotesSummary, weeklyPlan } = useAppState();
 
-  const { quick, date } = useLocalSearchParams<{quick?:string;date?:string}>();
+  const { quick, date, visit } = useLocalSearchParams<{quick?:string;date?:string;visit?:string}>();
+  const handledVisit = useRef<string | undefined>(undefined);
   const handledQuick = useRef<string | undefined>(undefined);
   const [mode, setMode] = useState<ScreenMode>("log");
   const [routineInitial,setRoutineInitial]=useState<string>();
+  const [routineReturnTo,setRoutineReturnTo]=useState<ScreenMode>("log");
   const [activeRoutine,setActiveRoutine]=useState<string>();
   const [routineChoices,setRoutineChoices]=useState<Array<{id:string;name:string}>>([]);
   useEffect(()=>{
@@ -270,6 +272,17 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const [newExerciseType, setNewExerciseType] = useState("Weight and Reps");
   const [newExerciseUnit, setNewExerciseUnit] = useState("Default (lbs)");
   const [exerciseMenuOpen, setExerciseMenuOpen] = useState(false);
+
+  useFocusEffect(useCallback(() => {
+    if (!visit || handledVisit.current === visit || !validWorkoutDate(date) || dateBusy || manualSetBusy) return;
+    if (dateWrites.current || busy.current) return;
+    handledVisit.current = visit;
+    setCopyOpen(false); setBrowseCopy(false); setJumpOpen(false); setDiaryMessage("");
+    setSelectedDateIso(date); setWorkoutSelection([]); setSelectedExerciseId(null);
+    setReplaceTargetExerciseId(null); setLibrarySelection([]); setMode("log");
+    // Set drafts are keyed to their original date and exercise. Navigation does not clear them.
+  }, [date, visit, dateBusy, manualSetBusy]));
+
 
   const selectedDate = useMemo(() => new Date(`${selectedDateIso}T12:00:00`), [selectedDateIso]);
   const normalizedWeeklyPlan = ensureWorkoutDays(weeklyPlan);
@@ -363,7 +376,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     setMode("categories");
   }
 
-  function openRoutines(id?:string){setRoutineInitial(id);setMode("routines");}
+  function openRoutines(id?:string){setRoutineReturnTo(mode==="categories"?"categories":"log");setRoutineInitial(id);setMode("routines");}
   function seedDraftForExercise(exercise: WorkoutExercise) {
     const sessionKey = makeSessionKey(selectedDateIso, exercise.exerciseName);
     const existingSets = trackSets[sessionKey] ?? [];
@@ -717,7 +730,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           calendar={{label:"Calendar",icon:"calendar-outline",action:()=>openBrowser()}}
           add={{label:"Add Exercise",icon:"add",action:()=>openLibrary(),disabled:dateBusy||manualSetBusy}}
           menu={[
-            {label:"Copy workout from another date",icon:"copy-outline",action:()=>{setSourceDate(toIsoDate(previousDate));setCopyOpen(true);}},
+            ...(!copyOpen?[{label:"Copy workout from another date",icon:"copy-outline" as const,action:()=>openBrowser("log",{copy:true}),disabled:dateBusy}]:[]),
             {label:"Routines",icon:"list-outline",action:()=>openRoutines()},
             {label:"Jump to date",icon:"calendar-number-outline",action:()=>setJumpOpen(!jumpOpen)},
             ...(Platform.OS==="web"?[{label:"Imported backup history",action:()=>setMode("native-history" as const)}]:[])
@@ -727,14 +740,8 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
         </FitDayBar>
         {diaryMessage?<Text style={styles.placeholderText} accessibilityLiveRegion="polite">{diaryMessage}</Text>:null}
           {copyOpen?<Card style={styles.modeBodySpacing}>
-            <Text style={styles.cardTitle}>Copy to {formatHistoryLabel(selectedDateIso)}</Text>
-            <Text style={styles.placeholderText}>Choose the original workout date. The copy is planned, not completed, and won’t overwrite an existing workout.</Text>
-            <Pressable accessibilityRole="button" onPress={()=>openBrowser("log",{copy:true})} style={styles.secondaryActionButton}>
-              <Text style={styles.secondaryActionButtonText}>Browse previous workouts</Text>
-            </Pressable>
-            {Platform.OS==="web"?createElement("input",{type:"date","aria-label":"Copy workout source date",value:sourceDate,
-              onChange:(e:{currentTarget:HTMLInputElement})=>setSourceDate(e.currentTarget.value)}):
-               <TextInput accessibilityLabel="Copy workout source date" placeholder="YYYY-MM-DD" value={sourceDate} onChangeText={setSourceDate} style={styles.searchInput}/>}
+            <Text style={styles.cardTitle}>Copy {formatHistoryLabel(sourceDate)} to {formatHistoryLabel(selectedDateIso)}</Text>
+            <Text style={styles.placeholderText}>Copied sets are planned, not completed. Existing workouts won’t be overwritten.</Text>
             <Pressable accessibilityRole="button" disabled={dateBusy||!diaryReady} onPress={()=>void copyWorkout()} style={styles.addSetButton}><Text style={styles.addSetButtonText}>Copy to selected date</Text></Pressable>
             <Pressable accessibilityRole="button" onPress={()=>setCopyOpen(false)} style={styles.linkButton}><Text style={styles.linkButtonText}>Cancel copy</Text></Pressable>
           </Card>:null}
@@ -814,9 +821,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
         {!selectedDay.exercises.length ? (
           !selectedNative.length&&!strengthSetsForDay.length&&!exactLegacy&&!selectedActivities.length?<FitEmpty
             start={{label:"Start New Workout",icon:"add",action:()=>openLibrary(),disabled:!diaryReady||dateBusy}}
-            copy={{label:"Copy Previous Workout",icon:"copy-outline",action:()=>{
-              setSourceDate(toIsoDate(previousDate));setCopyOpen(true);openBrowser("log",{copy:true});
-            },disabled:dateBusy}}/>:null
+            copy={copyOpen?undefined:{label:"Copy Previous Workout",icon:"copy-outline",action:()=>openBrowser("log",{copy:true}),disabled:dateBusy}}/>:null
         ) : (
           <>
             {selectedSupersets.length ? (
@@ -1161,7 +1166,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   function renderRoutines(){
     return <ScreenContainer><Card>
       <TrainingRoutineEditor scope={"account:"+ownerId} dateLabel={formatHistoryLabel(selectedDateIso)} choices={allExercises} initial={routineInitial}
-        onSaved={setActiveRoutine} onBack={()=>{setActiveRoutine(undefined);setRoutineInitial(undefined);setMode("categories");}}
+        onSaved={setActiveRoutine} onBack={()=>{setActiveRoutine(undefined);setRoutineInitial(undefined);setMode(routineReturnTo);}}
         onApply={applyRoutineDay} legacy={routines.some(r=>r.days.length)?<>
           <Text style={styles.cardTitle}>Existing weekly plan</Text>
           {routines.flatMap(r=>r.days).map(day=><FitListRow key={day.id} name={`Apply ${day.dayLabel} to this date`} disabled={dateBusy||!diaryReady}
@@ -1177,7 +1182,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       <ScreenContainer>
         <Card>
           <View style={styles.simpleTopBar}>
-            <Pressable onPress={() => setMode("categories")} style={styles.iconButton}>
+            <Pressable accessibilityRole="button" accessibilityLabel="Back to Add Exercise" onPress={() => setMode("categories")} style={styles.iconButton}>
               <Text style={styles.iconButtonText}>{"\u2039"}</Text>
             </Pressable>
             <Text style={styles.simpleTopBarTitle}>New Exercise</Text>
@@ -1198,7 +1203,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           <Text style={styles.fieldLabel}>Category</Text>
           <View style={styles.filterChipRow}>
             {exerciseCategoryOrder.map((category) => (
-              <Pressable key={category} onPress={() => setNewExerciseCategory(category)} style={[styles.rangeChip, newExerciseCategory === category && styles.rangeChipActive]}>
+              <Pressable key={category} accessibilityRole="button" accessibilityState={{selected:newExerciseCategory === category}} onPress={() => setNewExerciseCategory(category)} style={[styles.rangeChip, newExerciseCategory === category && styles.rangeChipActive]}>
                 <Text style={[styles.rangeChipText, newExerciseCategory === category && styles.rangeChipTextActive]}>{category}</Text>
               </Pressable>
             ))}
@@ -1206,7 +1211,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           <Text style={styles.fieldLabel}>Type</Text>
           <View style={styles.filterChipRow}>
             {["Weight and Reps", "Distance and Time"].map((option) => (
-              <Pressable key={option} onPress={() => setNewExerciseType(option)} style={[styles.rangeChip, newExerciseType === option && styles.rangeChipActive]}>
+              <Pressable key={option} accessibilityRole="button" accessibilityState={{selected:newExerciseType === option}} onPress={() => setNewExerciseType(option)} style={[styles.rangeChip, newExerciseType === option && styles.rangeChipActive]}>
                 <Text style={[styles.rangeChipText, newExerciseType === option && styles.rangeChipTextActive]}>{option}</Text>
               </Pressable>
             ))}
@@ -1214,7 +1219,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           <Text style={styles.fieldLabel}>Weight Unit</Text>
           <View style={styles.filterChipRow}>
             {["Default (lbs)", "Metric (kgs)", "Imperial (lbs)"].map((unit) => (
-              <Pressable key={unit} onPress={() => setNewExerciseUnit(unit)} style={[styles.rangeChip, newExerciseUnit === unit && styles.rangeChipActive]}>
+              <Pressable key={unit} accessibilityRole="button" accessibilityState={{selected:newExerciseUnit === unit}} onPress={() => setNewExerciseUnit(unit)} style={[styles.rangeChip, newExerciseUnit === unit && styles.rangeChipActive]}>
                 <Text style={[styles.rangeChipText, newExerciseUnit === unit && styles.rangeChipTextActive]}>{unit}</Text>
               </Pressable>
             ))}
@@ -1643,7 +1648,7 @@ const styles = StyleSheet.create({
     fontWeight: "700"
   },
   rangeChipTextActive: {
-    color: colors.surface
+    color: "#FFFFFF"
   },
   graph: {
     minHeight: 180,

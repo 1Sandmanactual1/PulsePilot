@@ -52,7 +52,8 @@ function GuestScreen() {
   const { colors } = useGuestAppearance();
   const styles = makeStyles(colors);
   const router=useRouter();
-  const { start, day } = useLocalSearchParams<{ start?: string; day?: string }>();
+  const { start, day, visit } = useLocalSearchParams<{ start?: string; day?: string; visit?: string }>();
+  const handledVisit = useRef<string | undefined>(undefined);
   const [mode, setMode] = useState<Mode>(() => start === "exercise" ? "library" : "log");
   const [exerciseTab, setExerciseTab] = useState<ExerciseTab>("Track");
   const [graphMetric, setGraphMetric] = useState<GuestGraphMetric>("weight");
@@ -83,6 +84,7 @@ function GuestScreen() {
   const [rows, setRows] = useState<GuestSet[]>([]);
   const [training, setTraining] = useState<GuestTraining>(emptyGuestTraining);
   const [routineInitial,setRoutineInitial]=useState<string>();
+  const [routineReturnTo,setRoutineReturnTo]=useState<Mode>("log");
   const [activeRoutine,setActiveRoutine]=useState<string>();
   const [routineChoices,setRoutineChoices]=useState<Array<{id:string;name:string}>>([]);
   useEffect(()=>{
@@ -132,6 +134,19 @@ function GuestScreen() {
   const editingRow = editing ? rows.find((row) => row.id === editing) : undefined;
   const date = editingRow?.date ?? draftDay ?? chosenDay ?? today;
   const dateLocked = saving || Boolean(draftDay || editing);
+  useFocusEffect(useCallback(() => {
+    if (!visit || handledVisit.current === visit || dateLocked || savingRef.current) return;
+    const current = localDay();
+    const requested = day === current ? current : guestDayParameter(day, current);
+    if (!requested) return;
+    handledVisit.current = visit;
+    setToday(current);
+    setChosenDay(requested === current ? null : requested);
+    setNotice("");
+    setCopySource(undefined);
+    setMode(start === "exercise" ? "library" : "log");
+  }, [day, visit, dateLocked, start]));
+
   const dayRows = guestRowsForDay(rows, date);
   const exerciseOrder = guestExerciseOrder(training, date, rows);
   const activeSelection = groupOnDay === date ? groupSelection : null;
@@ -370,7 +385,7 @@ function GuestScreen() {
     </View>;
   }
 
-  function openRoutines(id?:string){setRoutineInitial(id);go("routines");}
+  function openRoutines(id?:string){setRoutineReturnTo(mode==="library"?"library":"log");setRoutineInitial(id);go("routines");}
   function enterExerciseLibrary(){
     setLibraryReturn("log");
     if(activeRoutine&&!exerciseOrder.length&&!importedSelectedDay.length){openRoutines(activeRoutine);return;}
@@ -423,7 +438,7 @@ function GuestScreen() {
           calendar={{label:"Calendar",icon:"calendar-outline",action:()=>go("calendar"),disabled:dateLocked}}
           add={{label:"Add Exercise",icon:"add",action:enterExerciseLibrary,disabled:layoutDisabled}}
           menu={[
-            {label:"Copy workout from another date",icon:"copy-outline",action:startCopy,disabled:saveDisabled||dateLocked},
+            ...(!copySource?[{label:"Copy workout from another date",icon:"copy-outline" as const,action:startCopy,disabled:saveDisabled||dateLocked}]:[]),
             {label:"Routines",icon:"list-outline",action:()=>openRoutines()},
             {label:"Imported workout history",action:()=>setShowImportedHistory(!showImportedHistory),disabled:dateLocked},
             {label:"Settings",icon:"settings-outline",action:()=>router.push("/guest-settings"),disabled:dateLocked}
@@ -502,7 +517,7 @@ function GuestScreen() {
 
       {mode === "routines" ? <Card>
         <TrainingRoutineEditor scope="guest" dateLabel={labelGuestDay(date)} choices={catalog} initial={routineInitial}
-          onSaved={setActiveRoutine} onBack={()=>{setActiveRoutine(undefined);setRoutineInitial(undefined);go("library");}}
+          onSaved={setActiveRoutine} onBack={()=>{setActiveRoutine(undefined);setRoutineInitial(undefined);go(routineReturnTo);}}
           onApply={applyRoutineDay} legacy={training.routines.length?<View>
             <Text accessibilityRole="header" style={styles.heading}>Existing routines</Text>
             {training.routines.map(r=><FitListRow key={r.id} name={`Apply ${r.name} to this date`} disabled={layoutDisabled}

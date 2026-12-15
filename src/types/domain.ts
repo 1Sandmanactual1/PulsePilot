@@ -96,6 +96,7 @@ export type FatLossGoalDetails = {
 export type CoachRole = "user" | "assistant";
 
 export type CoachActionType =
+  | "move-workout"
   | "add-workout-exercise"
   | "remove-workout-exercise"
   | "change-goal"
@@ -161,7 +162,8 @@ export type NutritionSnapshot = {
   proteinGrams: number;
   carbsGrams: number;
   fatGrams: number;
-  waterOz: number;
+  waterOz?: number;
+  waterLoggedOn?: string;
 };
 
 export type NutritionFoodEntry = {

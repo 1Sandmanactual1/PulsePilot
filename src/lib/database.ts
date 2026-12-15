@@ -1,4 +1,4 @@
-import { defaultPreferences, mockCheckIns, mockNutrition, mockProfile, mockVitals } from "@/data/mock-data";
+import { defaultPreferences, mockNutrition, mockProfile, mockVitals } from "@/data/mock-data";
 import { getAccountClient } from "@/lib/supabase";
 import { AppPreferences, DailyVitals, NutritionSnapshot, UserProfile, VitalHistoryPoint, WeeklyCheckIn } from "@/types/domain";
 
@@ -158,7 +158,7 @@ export async function savePreferences(userId: string, preferences: AppPreference
 export async function loadWeeklyCheckIns(userId: string) {
   const client = getClient();
   if (!client) {
-    return mockCheckIns;
+    return [];
   }
 
   const { data, error } = await client
@@ -300,7 +300,8 @@ export async function loadNutrition(userId: string) {
     proteinGrams: data.protein_grams ?? mockNutrition.proteinGrams,
     carbsGrams: data.carbs_grams ?? mockNutrition.carbsGrams,
     fatGrams: data.fat_grams ?? mockNutrition.fatGrams,
-    waterOz: data.water_oz ?? mockNutrition.waterOz
+    waterOz: typeof data.water_oz === "number" && data.water_oz > 0 ? data.water_oz : undefined,
+    waterLoggedOn: typeof data.snapshot_date === "string" ? data.snapshot_date : undefined
   } satisfies NutritionSnapshot;
 }
 

@@ -10,15 +10,19 @@ import { WeeklyStrengthFeeling } from "@/types/domain";
 import { colors, radius, spacing } from "@/theme/theme";
 
 export default function CheckInsScreen() {
-  const { checkIns, currentFeeling, submitWeeklyCheckIn, nutrition, preferences, vitals } = useAppState();
+  const { checkIns, currentFeeling, submitWeeklyCheckIn, nutrition, preferences, vitals, vitalsStatus } = useAppState();
   const [phase, setPhase] = useState<"start" | "end">("start");
-  const [selected, setSelected] = useState<WeeklyStrengthFeeling>("same");
+  const [selected, setSelected] = useState<WeeklyStrengthFeeling>();
   const [note, setNote] = useState("");
 
-  const guidance = getWeeklyCheckInGuidance(currentFeeling ?? "same", vitals, nutrition);
+  const guidance = currentFeeling
+    ? getWeeklyCheckInGuidance(currentFeeling, vitalsStatus === "live" ? vitals : undefined, nutrition)
+    : "No weekly strength check-in has been recorded yet.";
 
   async function handleSubmit() {
+    if (!selected) return;
     await submitWeeklyCheckIn(selected, phase, note.trim() || undefined);
+    setSelected(undefined);
     setNote("");
   }
 
@@ -27,7 +31,7 @@ export default function CheckInsScreen() {
       <SectionHeader
         eyebrow="Check-Ins"
         title="Start and end each week with a strength pulse"
-        description="Your answer becomes part of the recommendation engine, alongside Garmin recovery and workout trend data."
+        description="Record how your training feels to get guidance based on your check-in. Live device data is not available."
       />
 
       <Card>
@@ -56,7 +60,7 @@ export default function CheckInsScreen() {
           style={styles.input}
           value={note}
         />
-        <Pressable onPress={handleSubmit} style={styles.submit}>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: !selected }} disabled={!selected} onPress={handleSubmit} style={[styles.submit, !selected && { opacity: 0.5 }]}>
           <Text style={styles.submitText}>Save weekly check-in</Text>
         </Pressable>
       </Card>

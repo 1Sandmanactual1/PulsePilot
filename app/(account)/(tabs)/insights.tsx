@@ -44,10 +44,10 @@ export default function InsightsScreen() {
             <StatRow label="Weekly avg sleep" value={`${averages.weekly.sleepHours} h`} />
           </>
         ) : (
-          <Text style={styles.body}>No Garmin history is available yet.</Text>
+          <Text style={styles.body}>No device history is available.</Text>
         )}
         <Text style={styles.helper}>
-          Source status: {vitalsStatus === "live" ? "live Garmin snapshot" : "Garmin not connected"}.
+          Source status: {vitalsStatus === "live" ? "Saved Garmin snapshot" : "Live sync unavailable"}.
         </Text>
       </Card>
 
@@ -61,7 +61,7 @@ export default function InsightsScreen() {
 
       <Card>
         <Text style={styles.cardTitle}>Decision model</Text>
-        <Text style={styles.body}>1. Garmin recovery status once live sync is approved and connected.</Text>
+        <Text style={styles.body}>1. Recovery metrics are shown only when device data is available.</Text>
         <Text style={styles.body}>2. Food intake, macro targets, saved meals, and weight logs entered directly in PulsePilot.</Text>
         <Text style={styles.body}>3. FitNotes workout history and the edits you make directly in PulsePilot.</Text>
         <Text style={styles.body}>4. Your weekly check-ins about getting stronger, staying the same, or getting weaker.</Text>
