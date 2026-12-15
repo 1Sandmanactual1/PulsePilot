@@ -31,6 +31,34 @@ export async function previewNativeBackup(file:File):Promise<NativePreview>{
 }
 export const displayLoad=(storedKg:number,unit:"kg"|"lb")=>new Intl.NumberFormat(undefined,{maximumFractionDigits:3}).format(storedKg/(unit==="lb"?0.45359237:1));
 export type NativeJournal={files:string[];rows:NativeRow[];workoutNotes:NativeHistory["workoutNotes"]};
+export type NativeStrengthChange={sourceSetId:number;date:string;exercise:string;expected:{storedKg:number;reps:number;complete:boolean};patch:{
+ storedKg?:number;reps?:number;complete?:boolean
+}};
+type StrengthEdit=NativeStrengthChange["patch"];
+type EditLedger=Record<string,StrengthEdit>;
+const validKg=(v:unknown):v is number=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=100000;
+const validReps=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=1&&v<=100000;
+function validStrengthEdit(edit:unknown):edit is StrengthEdit{
+ if(!edit||typeof edit!=="object"||Array.isArray(edit))return false;
+ const value=edit as StrengthEdit;
+ const fields=Object.keys(value);
+ return fields.length>0&&fields.every(k=>k==="storedKg"||k==="reps"||k==="complete")
+  &&(value.storedKg===undefined||validKg(value.storedKg))&&(value.reps===undefined||validReps(value.reps))
+  &&(value.complete===undefined||typeof value.complete==="boolean");
+}
+function parseEdits(raw:string|null):EditLedger{
+ if(raw===null)return {};
+ const value:unknown=JSON.parse(raw);
+ if(!value||typeof value!=="object"||Array.isArray(value)||
+  Object.entries(value).some(([id,edit])=>!/^\d+$/.test(id)||!validStrengthEdit(edit)))throw Error("Couldn’t read saved set edits. The original workout data was not changed.");
+ return value as EditLedger;
+}
+function applyEdits(journal:NativeJournal,edits:EditLedger):NativeJournal{
+ if(!Object.keys(edits).length)return journal;
+ const rows=journal.rows.map(row=>row.kind==="strength"&&edits[row.sourceSetId]?{...row,...edits[row.sourceSetId]}:row);
+ // Workout notes and the original file IDs are unchanged. Completion metrics are derived from rows.
+ return {...journal,rows};
+}
 type Adapter={
  storage:{getItem:(key:string)=>Promise<string|null>;setItem:(key:string,value:string)=>Promise<void>};
  withLock:<T>(key:string,action:()=>Promise<T>)=>Promise<T>;
@@ -55,7 +83,28 @@ function nativeFitNotesStore(deps:Adapter, mode:"guest"|"owner"){
   return ledger;
  }
  return {
-  async load(accountId:string){return read(await key(accountId));},
+  async loadOriginal(accountId:string){return read(await key(accountId));},
+  async load(accountId:string){
+   const k=await key(accountId);
+   const [journal,edits]=await Promise.all([read(k),deps.storage.getItem(k+".strength-edits.v1").then(parseEdits)]);
+   return applyEdits(journal,edits);
+  },
+  async saveStrengthEdit(accountId:string,change:NativeStrengthChange){
+   if(!Number.isSafeInteger(change.sourceSetId)||change.sourceSetId<=0||!validStrengthEdit(change.patch))throw Error("Enter valid set details.");
+   const k=await key(accountId);
+   const editKey=k+".strength-edits.v1";
+   return deps.withLock(k,async()=>{
+    const raw=await read(k);
+    const ledger=parseEdits(await deps.storage.getItem(editKey));
+    const original=raw.rows.find(row=>row.sourceSetId===change.sourceSetId);
+    if(!original||original.kind!=="strength"||original.date!==change.date||original.exercise!==change.exercise)throw Error("This original set can’t be found. Reload before editing.");
+    const current={...original,...ledger[change.sourceSetId]};
+    if(current.storedKg!==change.expected.storedKg||current.reps!==change.expected.reps||current.complete!==change.expected.complete)throw Error("The set changed in another tab. Reload before editing.");
+    const next={...ledger,[change.sourceSetId]:{...ledger[change.sourceSetId],...change.patch}};
+    await deps.storage.setItem(editKey,JSON.stringify(next));
+    return applyEdits(raw,next);
+   });
+  },
   async append(accountId:string,preview:NativePreview){
    const k=await key(accountId);
    return deps.withLock(k,async()=>{

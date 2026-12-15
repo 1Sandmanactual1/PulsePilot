@@ -2,7 +2,7 @@ import type { NativeRow } from "./fitnotes-native-browser";
 export type BrowseSet = {
   date: string; name: string; category?: string; completed?: boolean;
   weight?: number; unit?: "lb" | "kg"; reps?: number; seconds?: number; meters?: number;
-  source?: string; detail?: string; summaryOnly?: boolean; summaryCount?: number;
+  nativeStrengthId?: number; source?: string; detail?: string; summaryOnly?: boolean; summaryCount?: number;
 };
 export type BrowseExercise = {key:string;name:string;category:string;items:BrowseSet[]};
 export type BrowseDay = {date:string;exercises:BrowseExercise[]};
@@ -85,7 +85,7 @@ export function monthCells(month:string){
 export function nativeBrowseRows(rows:readonly NativeRow[]):BrowseSet[]{
   return rows.map(r=>{
     const base={date:r.date,name:r.exercise,category:r.category??undefined,completed:r.complete,source:"Imported backup",detail:r.notes.join(" · ")||undefined};
-    if(r.kind==="strength")return {...base,weight:r.storedKg,unit:"kg",reps:r.reps};
+    if(r.kind==="strength")return {...base,nativeStrengthId:r.sourceSetId,weight:r.storedKg,unit:"kg",reps:r.reps};
     if(r.kind==="timed"||r.kind==="distance-time-review")return {...base,seconds:r.durationSeconds,
       detail:[base.detail,r.kind==="distance-time-review"?"Distance not verified":null].filter(Boolean).join(" · ")||undefined};
     return {...base,summaryOnly:true,detail:base.detail??"Entry needs review"};

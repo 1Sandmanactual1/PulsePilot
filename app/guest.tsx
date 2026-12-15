@@ -560,6 +560,11 @@ function GuestScreen() {
         incomplete={readStatus!=="ready"||browseIncomplete}
         exerciseShell={returnTo==="exercise"&&reviewExercise?exerciseHeader():undefined}
         onTrack={returnTo==="exercise"?()=>go("exercise"):undefined}
+        onNativeStrengthEdit={async change=>{
+          if(change.date!==date)throw Error("Return to this workout day to edit the set.");
+          const next=await guestNativeStore.saveStrengthEdit("guest",change);
+          setExtraRows(current=>[...nativeBrowseRows(next.rows),...current.filter(row=>row.source!=="Imported backup")]);
+        }}
         onClose={()=>{setCopyMode(false);setMode(returnTo);}} onEditDay={chooseDay}
         onUseSource={copyMode?(source)=>{setCopySource(source);setCopyMode(false);setMode("log");}:undefined}/> : null}
 

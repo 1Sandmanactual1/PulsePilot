@@ -38,7 +38,8 @@ async function planFor(owner:string|undefined, batch:Batch, old:GuestSet[]) {
   const result=planFitNotes(batch,old,catalog);
   if (result.duplicate) return result;
   const manual=owner ? await appStorage.getItem(manualSetsKey(owner)).then(decodeManualSets) : {};
-  const native=await (owner ? ownerNativeStore.load(owner) : guestNativeStore.load("guest"));
+  const store=owner?ownerNativeStore:guestNativeStore;
+  const native=await store.loadOriginal(owner??"guest");
   const exact=new Set<string>();
   for (const [key,sets] of Object.entries(manual)) {
     const [date,exercise]=splitSessionKey(key);

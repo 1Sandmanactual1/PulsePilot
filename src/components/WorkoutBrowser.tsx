@@ -1,7 +1,9 @@
 import {appStorage} from "@/lib/storage";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {Modal,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from "react-native";
-import {FitTrackTabs,FitCompletion} from "@/components/FitTrainingShell";
+import {FitTrackTabs} from "@/components/FitTrainingShell";
+import {FitImportedTrack} from "@/components/FitImportedTrack";
+import type {NativeStrengthChange} from "@/lib/fitnotes-native-browser";
 import {FitExerciseGraph,type FitGraphView} from "@/components/FitExerciseGraph";
 import {Card} from "@/components/Card";
 import {useGuestAppearance} from "@/components/GuestAppearance";
@@ -39,9 +41,9 @@ function Dots({categories}:{categories:string[]}){
   const s=useBrowserStyles();
   return <View style={s.dots}>{categories.slice(0,4).map(x=><View key={x} style={[s.dot,{backgroundColor:categoryColor[x]??colors.action}]}/>)}</View>;
 }
-export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,incomplete=false,initialMode="month",initialExercise,initialReviewDate,goalScope,exerciseShell,onTrack}:{
+export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,incomplete=false,initialMode="month",initialExercise,initialReviewDate,goalScope,exerciseShell,onTrack,onNativeStrengthEdit}:{
   rows:readonly BrowseSet[];initialDate:string;goalScope:string;onClose:()=>void;onEditDay:(date:string)=>void;
-  exerciseShell?:React.ReactNode;onTrack?:()=>void;onUseSource?:(date:string)=>void;incomplete?:boolean;initialMode?:"month"|"list";
+  exerciseShell?:React.ReactNode;onTrack?:()=>void;onNativeStrengthEdit?:(change:NativeStrengthChange)=>Promise<void>;onUseSource?:(date:string)=>void;incomplete?:boolean;initialMode?:"month"|"list";
   initialExercise?:{key:string;tab:Tab};initialReviewDate?:string;
 }){
   const {colors}=useGuestAppearance();
@@ -235,14 +237,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,i
         {!exerciseShell||stack.length>1||route.tab==="Stats"||route.tab==="Goals"?<View style={s.row}>{(["Records","Stats","Goals"] as const).map(t=><Button key={t} label={t} action={()=>setTab(t)} active={route.tab===t}/>)}</View>:null}
         {route.tab==="Track"?(()=>{
           const active=rows.filter(row=>row.date===initialDate&&row.name.trim().toLowerCase()===route.key&&!row.summaryOnly);
-          return <View style={s.section}>
-            <Text accessibilityRole="header" style={s.label}>{labelGuestDay(initialDate)}</Text>
-            <Text style={s.muted}>Saved history is read-only.</Text>
-            {active.map((row,i)=><View key={i} style={s.historySet}>
-              <Text style={s.muted}>{i+1}</Text><Text style={[s.body,{flex:1,textAlign:"right"}]}>{itemLabel(row)}</Text>
-              <FitCompletion number={i+1} complete={row.completed!==false} disabled onPress={()=>{}}/>
-            </View>)}
-          </View>;
+          return <FitImportedTrack key={`${goalScope}:${initialDate}:${route.key}`} date={initialDate} rows={active} save={onNativeStrengthEdit}/>;
         })():null}
         {route.tab==="Records"||route.tab==="Stats"?<>
           <Text style={s.label}>Date range{newest? ` · ending ${labelGuestDay(newest)}`:""}</Text>

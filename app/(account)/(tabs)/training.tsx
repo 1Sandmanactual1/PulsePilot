@@ -1247,6 +1247,11 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
         incomplete={!diaryReady||activities.incomplete}
         exerciseShell={reviewReturn==="exercise"&&reviewExercise?renderExerciseHeader("log"):undefined}
         onTrack={reviewReturn==="exercise"?()=>setMode("exercise"):undefined}
+        onNativeStrengthEdit={async change=>{
+          if(!alive.current||change.date!==selectedDateIso)throw Error("Return to this workout day to edit the set.");
+          const next=await ownerNativeStore.saveStrengthEdit(ownerId,change);
+          if(alive.current)setNativeRows(next.rows);
+        }}
         onClose={()=>setMode(reviewReturn)} onEditDay={openLogDate}
         onUseSource={browseCopy?(day)=>{setSourceDate(day);setCopyOpen(true);setMode("log");}:undefined}/>
     </ScreenContainer>;

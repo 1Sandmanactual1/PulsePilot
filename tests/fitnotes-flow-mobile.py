@@ -162,3 +162,55 @@ with sync_playwright() as p:
  go("/guest?day="+date)
  expect(ring(2)).to_be_visible()
  print("PASS: guest completion and shared Graph and Track navigation")
+ # Native backups: the same exercise card opens editable Track for both account scopes.
+ import sqlite3
+ db=sqlite3.connect(":memory:")
+ db.executescript("""
+  PRAGMA user_version=22;
+  CREATE TABLE training_log(_id INTEGER PRIMARY KEY,exercise_id INTEGER,date TEXT,metric_weight REAL,reps INTEGER,unit INTEGER,is_complete INTEGER,distance REAL,duration_seconds REAL);
+  CREATE TABLE exercise(_id INTEGER PRIMARY KEY,name TEXT,category_id INTEGER,exercise_type_id INTEGER,weight_unit_id INTEGER);
+  CREATE TABLE Category(_id INTEGER PRIMARY KEY,name TEXT);
+  CREATE TABLE Comment(date TEXT,owner_type_id INTEGER,owner_id INTEGER,comment TEXT);
+  CREATE TABLE WorkoutComment(date TEXT,comment TEXT);
+  CREATE TABLE WorkoutTime(workout_date TEXT,start_date_time TEXT,end_date_time TEXT);
+  INSERT INTO Category VALUES(1,'Legs');
+  INSERT INTO exercise VALUES(1,'Fictional Native Squat',1,0,0);
+ """)
+ db.executemany("INSERT INTO training_log VALUES(?,1,?,85,7,0,1,NULL,NULL)",[(101,earlier),(102,earlier)])
+ db.execute("INSERT INTO Comment VALUES(?,1,101,'Original note survives')",(earlier,))
+ db.commit();data=db.serialize();db.close()
+ payload={"name":"synthetic-native.fitnotes","mimeType":"application/octet-stream","buffer":data}
+ def import_native(settings):
+  go(settings)
+  page.get_by_label("Choose history file",exact=True).set_input_files(payload)
+  btn("Import native backup to original dates").click()
+  expect(page.get_by_text("Imported 2 native backup sets on their original dates.",exact=True)).to_be_visible()
+ def read(key):return page.evaluate("(key)=>localStorage.getItem(key)",key)
+ owner_native="pulsepilot.fitnotes-native.v1.owner."+owner
+ guest_native="pulsepilot.fitnotes-native.v1.guest"
+ import_native("/settings"); raw_owner=read(owner_native); assert raw_owner
+ go("/training?date="+earlier);btn("Fictional Native Squat").click()
+ expect(check(1)).to_be_checked();expect(check(2)).to_be_checked()
+ btn("Edit set 2").click();page.get_by_label("Weight",exact=True).fill("87.5")
+ page.get_by_label("Reps",exact=True).fill("8");btn("Update set").click()
+ expect(page.get_by_text("87.5 kg · 8 reps",exact=True)).to_be_visible()
+ expect(check(2)).to_be_checked()
+ check(1).click();expect(check(1)).not_to_be_checked()
+ btn("History").click();expect(page.get_by_text("87.5 kg",exact=True)).to_be_visible()
+ expect(page.get_by_text("85 kg",exact=True)).to_have_count(0)
+ btn("Graph").click();page.get_by_role("button",name=re.compile("^Graph metric:")).click();btn("Max Weight").click()
+ expect(btn("View source workout")).to_contain_text("87.5 kg")
+ go("/training?date="+earlier);btn("Fictional Native Squat").click()
+ expect(check(1)).not_to_be_checked();expect(check(2)).to_be_checked()
+ expect(page.get_by_text("85 kg · 7 reps · Original note survives",exact=True)).to_be_visible()
+ assert read(owner_native)==raw_owner and read(guest_native) is None
+ import_native("/guest-settings");raw_guest=read(guest_native);assert raw_guest
+ go("/guest?day="+earlier);btn("Review imported Fictional Native Squat").click()
+ expect(check(1)).to_be_checked();btn("Edit set 1").click()
+ page.get_by_label("Weight",exact=True).fill("42.25");btn("Update set").click()
+ expect(page.get_by_text("42.25 kg · 7 reps · Original note survives",exact=True)).to_be_visible()
+ assert read(guest_native)==raw_guest and read(owner_native)==raw_owner
+ go("/training?date="+earlier);btn("Fictional Native Squat").click()
+ expect(page.get_by_text("87.5 kg · 8 reps",exact=True)).to_be_visible()
+ expect(page.get_by_text("42.25 kg",exact=False)).to_have_count(0)
+ print("PASS: signed-in and guest native set edits, independent completion, unit and note preservation, effective History and Graph, unmodified backups and account isolation")
