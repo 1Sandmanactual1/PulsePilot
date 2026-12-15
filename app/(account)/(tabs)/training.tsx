@@ -1,3 +1,5 @@
+import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
+import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
 import {FitDayBar,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader} from "@/components/FitTrainingShell";
 import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
@@ -181,6 +183,16 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const { quick, date } = useLocalSearchParams<{quick?:string;date?:string}>();
   const handledQuick = useRef<string | undefined>(undefined);
   const [mode, setMode] = useState<ScreenMode>("log");
+  const [routineInitial,setRoutineInitial]=useState<string>();
+  const [activeRoutine,setActiveRoutine]=useState<string>();
+  const [routineChoices,setRoutineChoices]=useState<Array<{id:string;name:string}>>([]);
+  useEffect(()=>{
+    if(mode!=="categories")return;
+    let active=true;
+    void appStorage.getItem(routineStorageKey("account:"+ownerId)).then(readRoutineBook)
+      .then(rows=>{if(active)setRoutineChoices(rows.map(({id,name})=>({id,name})));}).catch(()=>{if(active)setRoutineChoices([]);});
+    return ()=>{active=false;};
+  },[mode,ownerId]);
   useEffect(() => {
     if (typeof quick === "string" && quick !== handledQuick.current) {
       handledQuick.current = quick;
@@ -341,9 +353,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   function openLibrary(returnTo:"log"|"exercise"="log"){
     if(dateWrites.current||busy.current)return;
     setLibraryReturn(returnTo);setLibrarySelection([]);setLibrarySearch("");
-    setReplaceTargetExerciseId(null);setMode("categories");
+    setReplaceTargetExerciseId(null);
+    if(activeRoutine&&returnTo==="log"&&!selectedDay.exercises.length&&!selectedNative.length&&!selectedActivities.length){openRoutines(activeRoutine);return;}
+    setMode("categories");
   }
 
+  function openRoutines(id?:string){setRoutineInitial(id);setMode("routines");}
   function seedDraftForExercise(exercise: WorkoutExercise) {
     const sessionKey = makeSessionKey(selectedDateIso, exercise.exerciseName);
     const existingSets = trackSets[sessionKey] ?? [];
@@ -351,15 +366,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       .filter((row) => row.dateIso < selectedDateIso)
       .sort((left, right) => right.dateIso.localeCompare(left.dateIso))[0];
 
-    const copied = (exercise as DatedExercise).copiedSets?.[0];
-    const defaultWeight = existingSets.length
-      ? existingSets[existingSets.length - 1].weightLb
-      : copied?.weightLb ?? previousRow?.sets[0]?.weightLb ?? exercise.weightLb;
-    const defaultReps = existingSets.length
-      ? existingSets[existingSets.length - 1].reps
-      : copied?.reps ?? previousRow?.sets[0]?.reps ?? parseReps(exercise.reps);
+    const plans=(exercise as DatedExercise).routineSets??(exercise as DatedExercise).copiedSets;
+    const planned=plans?.[existingSets.length],last=existingSets.at(-1);
+    const defaultWeight=planned?.weightLb??last?.weightLb??previousRow?.sets[0]?.weightLb??exercise.weightLb;
+    const defaultReps=planned?.reps??last?.reps??previousRow?.sets[0]?.reps??parseReps(exercise.reps);
 
-    setDraftWeight((current) => ({ ...current, [sessionKey]: current[sessionKey] ?? (defaultWeight>0?String(Number(defaultWeight.toFixed(2))):"") }));
+    setDraftWeight((current) => ({ ...current, [sessionKey]: current[sessionKey] ?? (defaultWeight>0||planned?.weightLb===0?String(Number(defaultWeight.toFixed(2))):"") }));
     setDraftReps((current) => ({ ...current, [sessionKey]: current[sessionKey] ?? (defaultReps>0?String(defaultReps):"") }));
     setEditingSetId((current) => ({ ...current, [sessionKey]: null }));
   }
@@ -532,10 +544,14 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       setEditingSetId((current) => ({ ...current, [currentSessionKey]: null }));
       setConfirmRemoveSet(false);
       if(!currentEditingSetId){
-        const plan=(selectedExercise as DatedExercise).copiedSets?.[currentSets.length+1];
-        if(plan&&plan.durationSeconds===undefined&&plan.reps>0){
-          setDraftWeight(draft=>({...draft,[currentSessionKey]:String(Number(plan.weightLb.toFixed(2)))}));
-          setDraftReps(draft=>({...draft,[currentSessionKey]:String(plan.reps)}));
+        const exercise=selectedExercise as DatedExercise;
+        const index=currentSets.length+1;
+        const plan=exercise.routineSets?.[index]??exercise.copiedSets?.[index];
+        if(plan&&!("durationSeconds" in plan&&plan.durationSeconds!==undefined)){
+          const preparedWeight=plan.weightLb??previousHistoryRows[0]?.sets[0]?.weightLb;
+          const preparedReps=plan.reps??previousHistoryRows[0]?.sets[0]?.reps;
+          setDraftWeight(draft=>({...draft,[currentSessionKey]:preparedWeight===undefined?"":String(Number(preparedWeight.toFixed(2)))}));
+          setDraftReps(draft=>({...draft,[currentSessionKey]:preparedReps?String(preparedReps):""}));
         }
         advanceSuperset(selectedExercise.id);
       }
@@ -683,7 +699,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           add={{label:"Add Exercise",icon:"add",action:()=>openLibrary(),disabled:dateBusy||manualSetBusy}}
           menu={[
             {label:"Copy workout from another date",icon:"copy-outline",action:()=>{setSourceDate(toIsoDate(previousDate));setCopyOpen(true);}},
-            {label:"Routines",icon:"list-outline",action:()=>setMode("routines")},
+            {label:"Routines",icon:"list-outline",action:()=>openRoutines()},
             {label:"Jump to date",icon:"calendar-number-outline",action:()=>setJumpOpen(!jumpOpen)},
             ...(Platform.OS==="web"?[{label:"Imported backup history",action:()=>setMode("native-history" as const)}]:[])
           ]}>
@@ -815,6 +831,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                       <View style={styles.exerciseCardTextColumn}>
                         <Text style={[styles.exerciseCardTitle,{borderBottomWidth:1,borderBottomColor:"#418bb9",paddingBottom:6}]}>{exercise.exerciseName}</Text>
                       {!sets.length ? (
+                        (exercise as DatedExercise).routineSets?.length?<View>
+                          <Text style={styles.placeholderText}>Planned sets · not logged</Text>
+                          {(exercise as DatedExercise).routineSets?.map((set,i)=><Text key={i} style={styles.setRowText}>
+                            {set.weightLb===undefined?"Use previous weight":`${set.weightLb} lb`} · {set.reps===undefined?"use previous reps":`${set.reps} reps`}
+                          </Text>)}
+                        </View>:
                         exercise && "copiedSets" in exercise && Array.isArray(exercise.copiedSets) && exercise.copiedSets.length ?
                           <View><Text style={styles.placeholderText}>Planned sets · not logged</Text>
                           {(exercise.copiedSets as NonNullable<DatedExercise["copiedSets"]>).map((planned,i)=><Text key={i} style={styles.setRowText}>
@@ -1068,7 +1090,11 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
         <Card>
           <FitPickerHeader title="All Exercises" back={{label:"Back from exercise library",icon:"chevron-back",action:()=>{
             if(!dateWrites.current)setMode(libraryReturn);
-          }}} onRoutine={()=>setMode("routines")} onAdd={()=>setMode("new-exercise")}/>
+          }}} onRoutine={()=>openRoutines()} onAdd={()=>setMode("new-exercise")}
+            routineItems={[
+              {label:"Create New Routine",icon:"add",action:()=>openRoutines("new")},
+              ...routineChoices.map(entry=>({label:`Routine: ${entry.name}`,action:()=>openRoutines(entry.id)}))
+            ]}/>
           <TextInput value={librarySearch} onChangeText={setLibrarySearch} accessibilityLabel="Search all exercises"
             placeholder="Search all exercises" placeholderTextColor={colors.muted} style={styles.searchInput}/>
           {librarySearch.trim()?<>
@@ -1085,39 +1111,36 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     );
   }
 
-  function renderRoutines() {
-    return (
-      <ScreenContainer>
-        <Card>
-          <View style={styles.simpleTopBar}>
-            <Pressable onPress={() => setMode("log")} style={styles.iconButton}>
-              <Text style={styles.iconButtonText}>{"\u2039"}</Text>
-            </Pressable>
-            <Text style={styles.simpleTopBarTitle}>Routines</Text>
-            <View style={styles.simpleTopBarSpacer} />
-          </View>
-          {routines.map((routine) => (
-            <View key={routine.id} style={styles.routineBlock}>
-              <Text style={styles.cardTitle}>{routine.name}</Text>
-              {routine.days.map((day) => (
-                <View key={day.id} style={styles.modeBodySpacing}>
-                  <View style={styles.routineDayRow}>
-                    <Text style={styles.routineDayTitle}>{day.dayLabel}</Text>
-                    <Text style={styles.routineDayCount}>{day.exercises.length} exercises</Text>
-                  </View>
-                  <Pressable accessibilityRole="button" disabled={dateBusy||!diaryReady}
-                    onPress={async()=>{if(await addWorkoutExercises(selectedDateIso,day.exercises.map(exercise=>({
-                      exerciseName:exercise.exerciseName,category:exercise.category,
-                    }))))setMode("log");}} style={styles.secondaryActionButton}>
-                    <Text style={styles.secondaryActionButtonText}>Apply {day.dayLabel} to this date</Text>
-                  </Pressable>
-                </View>
-              ))}
-            </View>
-          ))}
-        </Card>
-      </ScreenContainer>
-    );
+  async function applyRoutineDay(day:RoutineDay){
+    if(!diaryReady||!day.exercises.length||activities.incomplete)return false;
+    const target=selectedDateIso;
+    if(Platform.OS==="web"){
+      try{
+        const [freshNative,freshActivities]=await Promise.all([ownerNativeStore.load(ownerId),loadAccountActivities(ownerId)]);
+        if(freshNative.rows.some(row=>row.date===target)||freshActivities.incomplete||freshActivities.rows.some(row=>row.date===target))return false;
+      }catch{return false;}
+    }
+    const ok=await writeDay(target,(rows,manual)=>{
+      if(datedExercises(target,{[target]:rows},manual).length||
+        fitNotesSummary?.recentSessions.some(recent=>recent.date.slice(0,10)===target))throw Error("This date already has a workout. Nothing was overwritten.");
+      return day.exercises.map(e=>makeDatedExercise(e.name,e.category,{exerciseId:e.id,sets:e.sets.length,routineSets:e.sets}));
+    });
+    if(ok&&alive.current){setDiaryMessage(`${day.name} applied as planned. No sets were marked complete.`);setMode("log");}
+    return ok;
+  }
+
+  function renderRoutines(){
+    return <ScreenContainer><Card>
+      <TrainingRoutineEditor scope={"account:"+ownerId} dateLabel={formatHistoryLabel(selectedDateIso)} choices={allExercises} initial={routineInitial}
+        onSaved={setActiveRoutine} onBack={()=>{setActiveRoutine(undefined);setRoutineInitial(undefined);setMode("categories");}}
+        onApply={applyRoutineDay} legacy={routines.some(r=>r.days.length)?<>
+          <Text style={styles.cardTitle}>Existing weekly plan</Text>
+          {routines.flatMap(r=>r.days).map(day=><FitListRow key={day.id} name={`Apply ${day.dayLabel} to this date`} disabled={dateBusy||!diaryReady}
+            onPress={()=>{void applyRoutineDay({id:day.id,name:day.dayLabel,exercises:day.exercises.map(e=>({
+              id:e.exerciseId??e.id,name:e.exerciseName,category:e.category,sets:[]
+            }))});}}/>)}
+        </>:null}/>
+    </Card></ScreenContainer>;
   }
 
   function renderNewExercise() {

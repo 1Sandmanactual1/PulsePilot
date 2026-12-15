@@ -155,7 +155,7 @@ export function FitSetNote({value="",onSave,disabled=false}:{value?:string;onSav
  </View>;
 }
 
-export function FitPickerHeader({title,back,onRoutine,onAdd}:{title:string;back:Command;onRoutine?:()=>void;onAdd?:()=>void}){
+export function FitPickerHeader({title,back,onRoutine,onAdd,addLabel="New Exercise",addIcon="add",routineItems=[]}:{title:string;back:Command;onRoutine?:()=>void;onAdd?:()=>void;addLabel?:string;addIcon?:IconName;routineItems?:Command[]}){
  const [open,setOpen]=useState(false);const {colors}=useGuestAppearance();
  return <View style={{backgroundColor:colors.card}}>
    <View style={s.bar}>
@@ -165,8 +165,11 @@ export function FitPickerHeader({title,back,onRoutine,onAdd}:{title:string;back:
      <Text style={[s.heading,{color:colors.text,flex:0}]}>{title}</Text>
      <Ionicons name="caret-down" size={13} color={colors.muted}/>
     </Pressable>:<Text style={[s.heading,{color:colors.text}]}>{title}</Text>}
-    {onAdd?<FitCommand small command={{label:"New Exercise",icon:"add",action:onAdd}}/>:null}
+    {onAdd?<FitCommand small command={{label:addLabel,icon:addIcon,action:onAdd}}/>:null}
    </View>
-   {open&&onRoutine?<FitListRow name="Routines" icon="list-outline" onPress={()=>{setOpen(false);onRoutine();}}/>:null}
+   {open&&onRoutine?<View>
+    {routineItems.map(command=><FitListRow key={command.label} name={command.label} icon={command.icon} onPress={()=>{setOpen(false);command.action();}}/>)}
+    <FitListRow name="Routines" icon="list-outline" onPress={()=>{setOpen(false);onRoutine();}}/>
+   </View>:null}
  </View>;
 }

@@ -1,10 +1,11 @@
+import {validRoutineSets,type RoutineSet} from "./training-routines";
 import type { WorkoutExercise } from "@/types/domain";
 import type { NativeRow } from "./fitnotes-native-browser";
 import { manualSetsKey, decodeManualSets, splitSessionKey, type LoggedSetHistory } from "./manual-sets";
 
 type Store = {getItem(key:string):Promise<string|null>;setItem(key:string,value:string):Promise<void>};
 export type PlanSet = {weightLb:number;reps:number;durationSeconds?:number};
-export type DatedExercise = WorkoutExercise & { copiedSets?: PlanSet[] };
+export type DatedExercise = WorkoutExercise & { copiedSets?: PlanSet[]; routineSets?:RoutineSet[] };
 export type Journal = Record<string,DatedExercise[]>;
 export const validWorkoutDate=(s:unknown):s is string=> {
  if(typeof s!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(s) || s<"1900-01-01" || s>"2099-12-31")return false;
@@ -20,8 +21,8 @@ export const dateWorkoutKey=(ownerId:string)=>{
 };
 export function makeDatedExercise(name:string,category:string,fields:Partial<DatedExercise>={}):DatedExercise{
  const id=globalThis.crypto?.randomUUID?.()??`dated-${Date.now()}-${Math.random().toString(36).slice(2)}`;
- const {sets=0,reps="Not set",weightLb=0,copiedSets,exerciseId} = fields;
- return {id,exerciseName:name,category,sets,reps,weightLb,...(exerciseId?{exerciseId}:{}),...(copiedSets?{copiedSets}: {})};
+ const {sets=0,reps="Not set",weightLb=0,copiedSets,routineSets,exerciseId} = fields;
+ return {id,exerciseName:name,category,sets,reps,weightLb,...(exerciseId?{exerciseId}:{}),...(copiedSets?{copiedSets}: {}),...(routineSets?{routineSets}: {})};
 }
 function validExercise(x:unknown):x is DatedExercise{
  if(!x||typeof x!=="object")return false;
@@ -29,6 +30,7 @@ function validExercise(x:unknown):x is DatedExercise{
  return safeText(e.id,150)&&safeText(e.exerciseName,250)&&safeText(e.category,90)&&safeText(e.reps,100)&&
   Number.isSafeInteger(e.sets)&&stableNumber(e.sets,1500)&&stableNumber(e.weightLb)&&
   (e.exerciseId===undefined||safeText(e.exerciseId,150))&&
+  (e.routineSets===undefined||validRoutineSets(e.routineSets))&&
   (e.copiedSets===undefined||(Array.isArray(e.copiedSets)&&e.copiedSets.length<=1500&&e.copiedSets.every(s=>
    !!s&&stableNumber(s.weightLb)&&Number.isSafeInteger(s.reps)&&stableNumber(s.reps,100000)&&
    (s.durationSeconds===undefined||stableNumber(s.durationSeconds,86400)))));

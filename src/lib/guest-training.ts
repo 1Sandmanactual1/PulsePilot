@@ -1,3 +1,4 @@
+import {validRoutineSets,type RoutineSet} from "./training-routines";
 import type { GuestSet } from "./guest-workout";
 
 export const GUEST_TRAINING_KEY = "pulsepilot.guest-training-layout.v1";
@@ -7,6 +8,7 @@ export type GuestTraining = {
   days: Record<string, string[]>;
   routines: GuestRoutine[];
   supersets?: Record<string, GuestSuperset[]>;
+  routinePlans?: Record<string,Record<string,RoutineSet[]>>;
 };
 export const emptyGuestTraining: GuestTraining = { days: {}, routines: [] };
 
@@ -68,7 +70,10 @@ export function readGuestTraining(text: string | null): GuestTraining {
     !Array.isArray(data.routines) || !data.routines.every((r: GuestRoutine | null) => r &&
       typeof r.id === "string" && typeof r.name === "string" && r.name.trim() !== "" && ids(r.exercises)) ||
     new Set(data.routines.map((r) => r.id)).size !== data.routines.length ||
-    (data.supersets !== undefined && !validSupersets(data.supersets))) {
+    (data.supersets !== undefined && !validSupersets(data.supersets)) ||
+    (data.routinePlans!==undefined&&(!data.routinePlans||typeof data.routinePlans!=="object"||Array.isArray(data.routinePlans)||
+      !Object.entries(data.routinePlans).every(([date,plans])=>dayCheck(date)&&plans&&typeof plans==="object"&&!Array.isArray(plans)&&
+        Object.entries(plans).every(([id,sets])=>data.days?.[date]?.includes(id)&&validRoutineSets(sets)))))) {
     throw new Error("Invalid guest training layout");
   }
   return data as GuestTraining;
