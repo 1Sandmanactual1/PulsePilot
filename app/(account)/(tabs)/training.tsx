@@ -1,3 +1,4 @@
+import {formatFitWeight} from "@/lib/fit-weight-display";
 import type {HistoryMeasurements} from "@/components/FitHistoryActions";
 import {historyMeasurementKind} from "@/lib/fit-history-details";
 import {FitWorkoutAnalysis} from "@/components/FitWorkoutAnalysis";
@@ -930,7 +931,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                       {!cardio&&slots.length>0&&!sets.length?<Text style={styles.placeholderText}>Planned sets · not logged</Text>:null}
                       {!cardio&&slots.map((slot,i)=><View key={slot.id} style={styles.setRow}>
                         <Text style={styles.setRowText}>{i+1}</Text>
-                        <Text style={styles.setRowText}>{slot.set?`${slot.set.weightLb.toFixed(1)} lbs`:slot.plan?.durationSeconds!==undefined?`${slot.plan.durationSeconds} seconds`:slot.plan?.weight!==undefined?`${slot.plan.weight} ${slot.plan.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${slot.plan.weightLb} lbs`}</Text>
+                        <Text style={styles.setRowText}>{slot.set?`${slot.set.weightLb.toFixed(1)} lbs`:slot.plan?.durationSeconds!==undefined?`${slot.plan.durationSeconds} seconds`:slot.plan?.weight!==undefined?`${formatFitWeight(slot.plan.weight)} ${slot.plan.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${formatFitWeight(slot.plan.weightLb)} lbs`}</Text>
                         <Text style={styles.setRowText}>{slot.set?`${slot.set.reps} reps`:slot.plan?.durationSeconds!==undefined?"":slot.plan?.reps===undefined?"Use previous reps":`${slot.plan.reps} reps`}</Text>
                       </View>)}
                       </View>

@@ -506,3 +506,19 @@ with sync_playwright() as p:
  go("/training?date="+target)
  expect(page.get_by_text("Workout duration: 00:25:00",exact=True)).to_be_visible()
  print("PASS: workout timer across day changes and reload, manual midnight duration and calendar readback, guest/account separation")
+ # Display precision only: a synthetic imported/persisted load stays byte-for-byte unchanged.
+ weightsDay=(datetime.date.fromisoformat(target)-datetime.timedelta(days=2)).isoformat()
+ journal="pulsepilot.training-days.v1."+owner
+ page.evaluate("""([k,d])=>{
+   const j=JSON.parse(localStorage.getItem(k)||'{}');
+   j[d]=[{id:'fraction-fixture',exerciseName:'Fictional Precision Press',category:'Chest',reps:'5',sets:2,weightLb:250.000034,
+    copiedSets:[{weightLb:250.000034,reps:5},{weightLb:158.0,weight:72.125,unit:'kg',reps:5}]}];
+   localStorage.setItem(k,JSON.stringify(j));
+ }""",[journal,weightsDay])
+ raw_precision=read(journal)
+ go("/training?date="+weightsDay)
+ expect(page.get_by_text("250 lbs",exact=True)).to_be_visible()
+ expect(page.get_by_text("72.13 kg",exact=True)).to_be_visible()
+ expect(page.get_by_text("250.000034 lbs",exact=True)).to_have_count(0)
+ assert read(journal)==raw_precision
+ print("PASS: noisy planned weight and real fractional kg display with unchanged stored history")

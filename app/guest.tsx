@@ -1,3 +1,4 @@
+import {formatFitWeight} from "@/lib/fit-weight-display";
 import type {HistoryMeasurements} from "@/components/FitHistoryActions";
 import {historyMeasurementKind} from "@/lib/fit-history-details";
 import {FitWorkoutAnalysis} from "@/components/FitWorkoutAnalysis";
@@ -430,7 +431,7 @@ function GuestScreen() {
         <Text>{i+1}</Text><Text>{interval.meters===undefined?"":timedDistance(interval.meters,"mi")+" mi"}</Text><Text>{formatTimedDuration(interval.seconds)}</Text>
       </View>):guestSlots(id,date).map((slot,i)=><View key={slot.id} style={{flexDirection:"row",justifyContent:"space-between",gap:16,paddingVertical:5}}>
         <Text>{i+1}</Text>
-        <Text>{slot.set?`${slot.set.weight} ${slot.set.unit}`:slot.plan?.weight!==undefined?`${slot.plan.weight} ${slot.plan.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${slot.plan.weightLb} lb`}</Text>
+        <Text>{slot.set?`${formatFitWeight(slot.set.weight)} ${slot.set.unit}`:slot.plan?.weight!==undefined?`${formatFitWeight(slot.plan.weight)} ${slot.plan.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${formatFitWeight(slot.plan.weightLb)} lb`}</Text>
         <Text>{slot.set?`${slot.set.reps} reps`:slot.plan?.reps===undefined?"Use previous reps":`${slot.plan.reps} reps`}</Text>
       </View>)}
       {!(cardio?intervals.length:guestSlots(id,date).length)?<Text style={styles.muted}>No sets logged.</Text>:null}

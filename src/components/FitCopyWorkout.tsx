@@ -1,3 +1,4 @@
+import {draftFitWeight,formatFitWeight} from "@/lib/fit-weight-display";
 import {useMemo,useRef,useState} from "react";
 import {Pressable,StyleSheet,Text,TextInput,View} from "react-native";
 import {useGuestAppearance} from "@/components/GuestAppearance";
@@ -8,7 +9,7 @@ import type {BrowseSet} from "@/lib/workout-browse";
 
 type Draft={first:string;second:string};
 const keyFor=(e:FitCopyExercise,i:number)=>JSON.stringify([e.key,i]);
-const draftFor=(r:FitCopySet):Draft=>r.kind==="strength"?{first:String(r.weight),second:String(r.reps)}:
+const draftFor=(r:FitCopySet):Draft=>r.kind==="strength"?{first:draftFitWeight(r.weight),second:String(r.reps)}:
   {first:timedDistance(r.meters,"mi"),second:formatTimedDuration(r.seconds)};
 function adjusted(r:FitCopySet,d?:Draft):FitCopySet {
   if(!d)return r;
@@ -17,7 +18,7 @@ function adjusted(r:FitCopySet,d?:Draft):FitCopySet {
     const weight=Number(d.first),reps=Number(d.second);
     if(!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(d.first.trim())||weight>100000||
       !/^\d+$/.test(d.second.trim())||reps<1||reps>100000)throw Error("Enter a valid weight and a positive whole number of reps.");
-    return {...r,weight,reps};
+    return {...r,weight:d.first===initial.first?r.weight:weight,reps};
   }
   const m=readTimedFields({time:d.second,distance:d.first},r.kind,"mi");
   return {...r,...m,meters:d.first===initial.first?r.meters:m.meters};
@@ -81,7 +82,7 @@ export function FitCopyWorkout({rows,source,target,cancel,copy,unavailable}:{
             <Text style={{color:colors.muted,minWidth:20}}>{i+1}.</Text>
             <View style={s.measures}>
               {edit&&on?<>{row.kind!=="time-only"?field("first",first):null}{field("second",second)}</>:
-                <Text style={{color:colors.text}}>{row.kind==="strength"?`${display.first} ${row.unit} × ${display.second} reps`:row.kind==="distance-time"?`${display.first} mi · ${display.second}`:display.second}</Text>}
+                <Text style={{color:colors.text}}>{row.kind==="strength"?`${drafts[k]?display.first:formatFitWeight(row.weight)} ${row.unit} × ${display.second} reps`:row.kind==="distance-time"?`${display.first} mi · ${display.second}`:display.second}</Text>}
               {row.note?<Text style={{color:colors.muted}}>{row.note}</Text>:null}
             </View>
             {box(`${e.name} set ${i+1}`,on,()=>check([k],!on))}
