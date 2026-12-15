@@ -328,3 +328,61 @@ with sync_playwright() as p:
  expect(page.get_by_text("5:00",exact=True)).to_be_visible()
  expect(timed_check(3)).not_to_be_checked()
  print("PASS: timed History speed and pace, editing by stable ID, and unchecked copy to current date")
+ # Whole-workout copy: one dated destination, per-exercise and per-set selections,
+ # optional edits in the copy dialog, and unchanged source on cancel or save.
+ target=(datetime.date.fromisoformat(date)-datetime.timedelta(days=1)).isoformat()
+ def copy_date(source,month=False):
+  label=datetime.date.fromisoformat(source)
+  if not month: btn("List").click()
+  elif source[:7]!=target[:7]: btn("Previous month").click()
+  match=re.compile((r"^View .*" if month else r"^View workout on .*")+label.strftime("%b")+r"\w* "+str(label.day)+(r".*, workout$" if month else r"(?:,|\b)"))
+  page.get_by_role("button",name=match).first.click()
+  expect(page.get_by_role("heading",name="Copy Workout",exact=True)).to_be_visible()
+ def copy_checkbox(name):return page.get_by_role("checkbox",name=name,exact=True)
+ go("/training?date="+target)
+ btn("Copy Previous Workout").click()
+ copy_date(earlier,month=True)
+ expect(copy_checkbox(exercise+" set 1")).to_be_checked()
+ btn("Cancel").click()
+ expect(btn("List")).to_be_visible()
+ btn("Back to Training").click()
+ assert target not in json.loads(read("pulsepilot.training-days.v1."+owner))
+ btn("Copy Previous Workout").click();copy_date(earlier)
+ copy_checkbox("Fictional Native Squat").click()
+ expect(copy_checkbox("Fictional Native Squat set 1")).not_to_be_checked()
+ btn("Edit").click()
+ page.get_by_label(exercise+" set 1 Reps",exact=True).fill("11")
+ page.get_by_label("Running (Outdoor) set 1 Time",exact=True).fill("6:50")
+ btn("Copy").click()
+ expect(page.get_by_text("Workout copied. Sets are not marked complete.",exact=True)).to_be_visible()
+ written=json.loads(read("pulsepilot.training-days.v1."+owner))[target]
+ assert {r["exerciseName"] for r in written}=={exercise,"Running (Outdoor)"},written
+ assert next(r for r in written if r["exerciseName"]==exercise)["copiedSets"][0]["reps"]==11
+ timed=next(r for r in written if r["exerciseName"]=="Running (Outdoor)")["copiedTimed"][0]
+ assert timed["seconds"]==410 and timed["meters"]==1000 and timed["complete"] is False,timed
+ assert json.loads(read(ledger_key))[earlier+"::"+exercise][0]["reps"]==8
+ go("/training?date="+target);btn("Running (Outdoor)").click()
+ expect(page.get_by_text("6:50",exact=True)).to_be_visible()
+ expect(timed_check(1)).not_to_be_checked()
+ timed_check(1).click();expect(timed_check(1)).to_be_checked()
+ go("/training?date="+target);btn("Running (Outdoor)").click();expect(timed_check(1)).to_be_checked()
+ assert read(owner_native)==raw_owner
+ guest_name="Barbell Bench Press"
+ go("/guest?day="+date);btn(guest_name).click()
+ if not check(1).is_checked(): check(1).click()
+ expect(check(1)).to_be_checked()
+ go("/guest?day="+target);btn("Copy Previous Workout").click();copy_date(date)
+ expect(copy_checkbox(guest_name+" set 1")).to_be_checked()
+ expect(copy_checkbox("Running (Outdoor) set 1")).to_be_checked()
+ copy_checkbox(guest_name+" set 1").click()
+ btn("Copy").click()
+ expect(page.get_by_text("Workout copied. Sets are not marked complete.",exact=True)).to_be_visible()
+ guest_copy=json.loads(read("pulsepilot.guest-training-layout.v1"))["copied"][target]
+ assert guest_copy["barbell-bench-press"]["sets"]==[{"weight":105,"unit":"lb","reps":8}],guest_copy
+ guest_run=guest_copy["running-outdoor"]["timed"][0]
+ assert guest_run["seconds"]==960 and guest_run["complete"] is False,guest_run
+ go("/guest?day="+target);btn("Running (Outdoor)").click()
+ expect(page.get_by_text("16:00",exact=True)).to_be_visible()
+ expect(timed_check(1)).not_to_be_checked()
+ assert read(guest_native)==raw_guest
+ print("PASS: Copy Workout calendar, cancel, mixed and selected sets, optional edit, dated persistence, isolation and completion")

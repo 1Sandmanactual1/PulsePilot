@@ -54,7 +54,7 @@ export function timedDistance(meters:number|undefined,unit:DistanceUnit){
  if(!validMeters(meters))return "";
  return String(Number((meters/factor[unit]).toFixed(6)));
 }
-function validSet(row:unknown):row is TimedSet{
+export function validTimedSet(row:unknown):row is TimedSet{
  if(!row||typeof row!=="object")return false;
  const x=row as TimedSet;
  return typeof x.id==="string"&&x.id.length>0&&x.id.length<=200&&typeof x.complete==="boolean"&&
@@ -68,7 +68,7 @@ export function decodeTimedHistory(raw:string|null):TimedHistory{
  for(const [key,sets] of Object.entries(rawHistory)){
   const i=key.indexOf("::");
   if(i!==10||timedSetKey(key.slice(0,i),key.slice(i+2))!==key||!Array.isArray(sets)||
-   !sets.every(validSet)||new Set(sets.map(x=>x.id)).size!==sets.length)throw Error("Workout history could not be read.");
+   !sets.every(validTimedSet)||new Set(sets.map(x=>x.id)).size!==sets.length)throw Error("Workout history could not be read.");
  }
  return rawHistory as TimedHistory;
 }
@@ -95,7 +95,7 @@ export function applyTimedChange(history:TimedHistory,key:string,change:TimedCha
   return change.sets.reduce((h,set)=>applyTimedChange(h,key,{type:"add",set}),history);
  }
  if(change.type==="add"){
-  if(!validSet(change.set)||rows.some(s=>s.id===change.set.id))throw Error("Could not add this set.");
+  if(!validTimedSet(change.set)||rows.some(s=>s.id===change.set.id))throw Error("Could not add this set.");
   next[key]=[...rows,{...change.set}];
   return next;
  }
@@ -110,7 +110,7 @@ export function applyTimedChange(history:TimedHistory,key:string,change:TimedCha
  const saved:TimedSet=change.type==="toggle"?{...old,complete:!old.complete}
   :change.type==="note"?{...old,note:change.note.trim()||undefined}
   :{...old,seconds:change.seconds,meters:change.meters};
- if(!validSet(saved)||(old.meters===undefined)!==(saved.meters===undefined))throw Error("Enter valid measurements for this set.");
+ if(!validTimedSet(saved)||(old.meters===undefined)!==(saved.meters===undefined))throw Error("Enter valid measurements for this set.");
  next[key]=rows.map(s=>s.id===old.id?saved:s);
  return next;
 }

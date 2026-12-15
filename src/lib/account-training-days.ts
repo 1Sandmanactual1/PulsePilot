@@ -1,12 +1,12 @@
 import {validRoutineSets,type RoutineSet} from "./training-routines";
 import type { WorkoutExercise } from "@/types/domain";
-import type {TimedMode} from "./fit-timed-sets";
+import {validTimedSet,type TimedMode,type TimedSet} from "./fit-timed-sets";
 import type { NativeRow } from "./fitnotes-native-browser";
 import { manualSetsKey, decodeManualSets, splitSessionKey, type LoggedSetHistory } from "./manual-sets";
 
 type Store = {getItem(key:string):Promise<string|null>;setItem(key:string,value:string):Promise<void>};
-export type PlanSet = {weightLb:number;reps:number;durationSeconds?:number};
-export type DatedExercise = WorkoutExercise & { copiedSets?: PlanSet[]; routineSets?:RoutineSet[]; timedMode?:TimedMode };
+export type PlanSet = {weightLb:number;reps:number;durationSeconds?:number;note?:string;weight?:number;unit?:"lb"|"kg"};
+export type DatedExercise = WorkoutExercise & { copiedSets?: PlanSet[]; routineSets?:RoutineSet[]; timedMode?:TimedMode; copiedTimed?:TimedSet[] };
 export type Journal = Record<string,DatedExercise[]>;
 export const validWorkoutDate=(s:unknown):s is string=> {
  if(typeof s!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(s) || s<"1900-01-01" || s>"2099-12-31")return false;
@@ -22,8 +22,8 @@ export const dateWorkoutKey=(ownerId:string)=>{
 };
 export function makeDatedExercise(name:string,category:string,fields:Partial<DatedExercise>={}):DatedExercise{
  const id=globalThis.crypto?.randomUUID?.()??`dated-${Date.now()}-${Math.random().toString(36).slice(2)}`;
- const {sets=0,reps="Not set",weightLb=0,copiedSets,routineSets,exerciseId,timedMode} = fields;
- return {id,exerciseName:name,category,sets,reps,weightLb,...(exerciseId?{exerciseId}:{}),...(timedMode?{timedMode}:{}),...(copiedSets?{copiedSets}: {}),...(routineSets?{routineSets}: {})};
+ const {sets=0,reps="Not set",weightLb=0,copiedSets,routineSets,exerciseId,timedMode,copiedTimed} = fields;
+ return {id,exerciseName:name,category,sets,reps,weightLb,...(exerciseId?{exerciseId}:{}),...(timedMode?{timedMode}:{}),...(copiedTimed?{copiedTimed}:{}),...(copiedSets?{copiedSets}: {}),...(routineSets?{routineSets}: {})};
 }
 function validExercise(x:unknown):x is DatedExercise{
  if(!x||typeof x!=="object")return false;
@@ -33,9 +33,11 @@ function validExercise(x:unknown):x is DatedExercise{
   (e.exerciseId===undefined||safeText(e.exerciseId,150))&&
   (e.timedMode===undefined||e.timedMode==="time-only"||e.timedMode==="distance-time")&&
   (e.routineSets===undefined||validRoutineSets(e.routineSets))&&
+  (e.copiedTimed===undefined||(!!e.timedMode&&Array.isArray(e.copiedTimed)&&e.copiedTimed.length<=1500&&e.copiedTimed.every(r=>validTimedSet(r)&&(r.meters!==undefined)===(e.timedMode==="distance-time"))&&new Set(e.copiedTimed.map(r=>r.id)).size===e.copiedTimed.length))&&
   (e.copiedSets===undefined||(Array.isArray(e.copiedSets)&&e.copiedSets.length<=1500&&e.copiedSets.every(s=>
    !!s&&stableNumber(s.weightLb)&&Number.isSafeInteger(s.reps)&&stableNumber(s.reps,100000)&&
-   (s.durationSeconds===undefined||stableNumber(s.durationSeconds,86400)))));
+   (s.durationSeconds===undefined||stableNumber(s.durationSeconds,86400))&&(s.note===undefined||typeof s.note==="string"&&s.note.length<=500)&&
+   (s.weight===undefined||stableNumber(s.weight))&&(s.unit===undefined||s.unit==="lb"||s.unit==="kg"))));
 }
 export function readDatedJournal(raw:string|null):Journal{
  if(raw===null)return {};

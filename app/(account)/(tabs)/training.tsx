@@ -1,7 +1,8 @@
 import type {HistoryMeasurements} from "@/components/FitHistoryActions";
 import {historyMeasurementKind} from "@/lib/fit-history-details";
+import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import {FitTimedTrack} from "@/components/FitTimedTrack";
-import {decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,type TimedHistory} from "@/lib/fit-timed-sets";
+import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,type TimedChange,type TimedHistory} from "@/lib/fit-timed-sets";
 import { importedStrengthBrowse, loadImportedStrength } from "@/lib/strength-history-import";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
@@ -22,7 +23,7 @@ import { ownerNativeStore, displayLoad, type NativeRow } from "@/lib/fitnotes-na
 import { MuscleMap } from "@/components/MuscleMap";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { exerciseCategoryOrder, exerciseLibrary } from "@/data/exercise-library";
-import { copyDayPlan, dateWorkoutKey, datedExercises, exactCompletedNative, makeDatedExercise, readDatedJournal, saveDatedWorkout, validWorkoutDate, type DatedExercise, type Journal } from "@/lib/account-training-days";
+import { dateWorkoutKey, datedExercises, exactCompletedNative, makeDatedExercise, readDatedJournal, saveDatedWorkout, validWorkoutDate, type DatedExercise, type Journal } from "@/lib/account-training-days";
 import { useAppState } from "@/providers/AppStateProvider";
 import { useAuth } from "@/providers/AuthProvider";
 import { appStorage } from "@/lib/storage";
@@ -235,12 +236,10 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const [diaryReady,setDiaryReady]=useState(false);
   const [diaryMessage,setDiaryMessage]=useState("");
   const [jumpOpen,setJumpOpen]=useState(false);
-  const [copyOpen,setCopyOpen]=useState(false);
   const [browseCopy,setBrowseCopy]=useState(false);
   const [reviewDate,setReviewDate]=useState<string>();
   const [reviewExercise,setReviewExercise]=useState<{key:string;tab:"Track"|"History"|"Graph"|"Records"|"Stats"|"Goals"}>();
   const [reviewReturn,setReviewReturn]=useState<ScreenMode>("log");
-  const [sourceDate,setSourceDate]=useState("");
   const dateWrites=useRef(false);
   const [dateBusy,setDateBusy]=useState(false);
   const alive=useRef(false);
@@ -294,7 +293,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     if (!visit || handledVisit.current === visit || !validWorkoutDate(date) || dateBusy || manualSetBusy) return;
     if (dateWrites.current || busy.current) return;
     handledVisit.current = visit;
-    setCopyOpen(false); setBrowseCopy(false); setJumpOpen(false); setDiaryMessage("");
+     setBrowseCopy(false); setJumpOpen(false); setDiaryMessage("");
     setSelectedDateIso(date); setWorkoutSelection([]); setSelectedExerciseId(null);
     setReplaceTargetExerciseId(null); setLibrarySelection([]); setMode("log");
     // Set drafts are keyed to their original date and exercise. Navigation does not clear them.
@@ -320,9 +319,9 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const currentSessionKey = selectedExercise ? makeSessionKey(selectedDateIso, selectedExercise.exerciseName) : null;
   const currentSets = currentSessionKey ? trackSets[currentSessionKey] ?? [] : [];
   const currentTimedMode=(selectedExercise as DatedExercise|null)?.timedMode;
-  const currentTimedSets=currentSessionKey?timedHistory[currentSessionKey]??[]:[];
+  const currentTimedSets=currentSessionKey?[...((selectedExercise as DatedExercise|null)?.copiedTimed??[]),...(timedHistory[currentSessionKey]??[])]:[];
   const currentPlan=(selectedExercise as DatedExercise|null)?.routineSets??(selectedExercise as DatedExercise|null)?.copiedSets??[];
-  const currentSlots=fitPlanSlots(currentPlan,currentSets);
+  const currentSlots=fitPlanSlots(currentPlan,currentSets,undefined,Boolean((selectedExercise as DatedExercise|null)?.copiedSets?.some(r=>r.unit)));
 
   const allHistoryRows = useMemo(() => {
     if (!selectedExercise) return [];
@@ -371,7 +370,10 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       const category=journal[date]?.find(e=>e.exerciseName===name)?.category??"Cardio";
       return sets.map(set=>({date,name,category,completed:set.complete,seconds:set.seconds,meters:set.meters,detail:set.note,historySetId:set.id,historySetKind:"timed" as const}));
     });
-    return [...manual,...timed,...nativeBrowseRows(nativeRows),...importedStrength,...summaries,...activities.rows.map(row=>({
+    const timedCopies=Object.entries(journal).flatMap(([date,exercises])=>exercises.flatMap(e=>(e.copiedTimed??[]).map(set=>({
+      date,name:e.exerciseName,category:e.category,completed:set.complete,seconds:set.seconds,meters:set.meters,detail:set.note,historySetId:set.id,historySetKind:"timed" as const
+    }))));
+    return [...manual,...timed,...timedCopies,...nativeBrowseRows(nativeRows),...importedStrength,...summaries,...activities.rows.map(row=>({
       date:row.date,name:row.sport.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/_/g," "),category:"Cardio",
       seconds:row.seconds,meters:row.meters??undefined,source:row.source,detail:row.timeBasis
     }))];
@@ -421,7 +423,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       .sort((left, right) => right.dateIso.localeCompare(left.dateIso))[0];
 
     const plans=(exercise as DatedExercise).routineSets??(exercise as DatedExercise).copiedSets;
-    const planned=fitPlanSlots(plans??[],existingSets).find(slot=>!slot.set)?.plan,last=existingSets.at(-1);
+    const planned=fitPlanSlots(plans??[],existingSets,undefined,Boolean((exercise as DatedExercise).copiedSets?.some(r=>r.unit))).find(slot=>!slot.set)?.plan,last=existingSets.at(-1);
     const defaultWeight=planned?.weightLb??last?.weightLb??previousRow?.sets[0]?.weightLb??exercise.weightLb;
     const defaultReps=planned?.reps??last?.reps??previousRow?.sets[0]?.reps??parseReps(exercise.reps);
 
@@ -453,7 +455,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
 
   function openLogDate(day:string){
     if(!validWorkoutDate(day)||dateWrites.current||busy.current)return;
-    setCopyOpen(false);setDiaryMessage("");
+    setDiaryMessage("");
     setSelectedDateIso(day);setWorkoutSelection([]);setSelectedExerciseId(null);
     setReplaceTargetExerciseId(null);setLibrarySelection([]);setMode("log");
   }
@@ -501,37 +503,44 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       return rows.filter(r=>r.id!==id);
     });
   }
-  async function copyWorkout(){
-    if(!validWorkoutDate(sourceDate)||sourceDate===selectedDateIso){setDiaryMessage("Choose a different source date.");return;}
-    const source=sourceDate,target=selectedDateIso;
-    const copied=await writeDay(target,(rows,manual)=>{
-      if(datedExercises(target,{[target]:rows},manual).length || nativeRows.some(r=>r.date===target) || importedStrength.some(r=>r.date===target) ||
-        fitNotesSummary?.recentSessions.some(entry=>entry.date.slice(0,10)===target))
-        throw Error("This date already has a workout. Pick an empty date so nothing gets overwritten.");
-      const plan=copyDayPlan(source,journal,manual,nativeRows);
-      if(!plan.length){
-        // Older CSV summary rows preserve names only; no fabricated set counts or weights.
-        const mapped = importedStrength.filter((row) => row.date === source);
-        if(mapped.length) {
-          const grouped = new Map<string, { name: string; category: string; sets: {weightLb:number;reps:number}[] }>();
-          for(const row of mapped) {
-            if(row.weight === undefined || row.reps === undefined || !row.unit) continue;
-            const name = exerciseKey(row.name);
-            const group = grouped.get(name) ?? { name: row.name, category: row.category ?? "Custom", sets: [] };
-            group.sets.push({ weightLb: row.unit === "kg" ? row.weight / 0.45359237 : row.weight, reps: row.reps });
-            grouped.set(name,group);
-          }
-          if(grouped.size) return [...grouped.values()].map(({name,category,sets}) => makeDatedExercise(name, category, {
-            sets: sets.length, reps: String(sets[0].reps), weightLb: sets[0].weightLb, copiedSets: sets
-          }));
-        }
-        const old=fitNotesSummary?.recentSessions.find(e=>e.date.slice(0,10)===source);
-        if(old?.exercises.length)return old.exercises.map(e=>makeDatedExercise(e.exerciseName,e.category));
-        throw Error("No workout was found on that source date.");
-      }
-      return plan;
+  async function copyWorkout(source:string,items:readonly FitCopyExercise[]){
+    const target=selectedDateIso;
+    if(!validWorkoutDate(source)||source===target||!items.length)throw Error("Choose a different workout with selected sets.");
+    const newId=()=>globalThis.crypto?.randomUUID?.()??Date.now().toString(36)+Math.random().toString(36).slice(2);
+    const planned=items.map(({name,category,sets})=>{
+      const first=sets[0];
+      if(first.kind!=="strength")return makeDatedExercise(name,category,{sets:sets.length,timedMode:first.kind,
+        copiedTimed:sets.flatMap(r=>r.kind==="strength"?[]:[{id:newId(),seconds:r.seconds,meters:r.meters,complete:false,note:r.note}])});
+      const copiedSets=sets.flatMap(r=>r.kind!=="strength"?[]:[{weightLb:r.unit==="kg"?r.weight/.45359237:r.weight,weight:r.weight,unit:r.unit,reps:r.reps,note:r.note}]);
+      return makeDatedExercise(name,category,{sets:sets.length,reps:String(first.reps),weightLb:copiedSets[0].weightLb,copiedSets});
     });
-    if(copied&&alive.current){setCopyOpen(false);setDiaryMessage("Workout copied as a plan. No sets were marked complete.");}
+    let failure="";
+    const copied=await writeDay(target,(rows,manual)=>{
+      const next=[...rows];
+      for(const entry of planned){
+        const i=next.findIndex(r=>normalizeName(r.exerciseName)===normalizeName(entry.exerciseName));
+        const current=i<0?undefined:next[i];
+        const key=makeSessionKey(target,entry.exerciseName);
+        const conflict=(why:string)=>{failure=entry.exerciseName+": "+why;throw Error(failure);};
+        if(current&&(current.timedMode??"strength")!==(entry.timedMode??"strength"))conflict("the destination uses a different exercise type.");
+        if(entry.timedMode&&(manual[key]??[]).length)conflict("the destination has strength sets under this name.");
+        if(!entry.timedMode&&(timedHistory[key]??[]).length)conflict("the destination has timed sets under this name.");
+        if(!current){next.push(entry);continue;}
+        if(entry.timedMode)next[i]={...current,copiedTimed:[...(current.copiedTimed??[]),...(entry.copiedTimed??[])]};
+        else{
+          // Materialized sets must retain their slot IDs; do not convert a routine already in progress.
+          if(current.routineSets?.length||current.copiedSets?.some(r=>!r.unit))conflict("this exercise is already planned by a routine. Copy it on another date.");
+          next[i]={...current,copiedSets:[...(current.copiedSets??[]),...(entry.copiedSets??[])]};
+        }
+      }
+      return next;
+    });
+    if(!copied)throw Error(failure||"The workout could not be saved. Nothing was changed.");
+    if(alive.current){setMode("log");setBrowseCopy(false);setDiaryMessage("Workout copied. Sets are not marked complete.");}
+  }
+  function saveCopiedTimed(day:string,exercise:DatedExercise,change:TimedChange){
+    const key=makeSessionKey(day,exercise.exerciseName);
+    return writeDay(day,rows=>rows.map(r=>r.id!==exercise.id?r:{...r,copiedTimed:applyTimedChange({[key]:r.copiedTimed??[]},key,change)[key]??[]}));
   }
 
   async function handleExerciseLibraryTap(exercise: ExerciseDefinition) {
@@ -609,7 +618,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     const planned=currentEditingSetId?edited:currentSlots.find(row=>!row.set&&row.plan?.durationSeconds===undefined);
     const change: SetChange = edited?.set
       ? { type: "edit", id: edited.set.id, fields }
-      : { type: "add", set: { id: planned?.id??(globalThis.crypto?.randomUUID?.() ?? `${selectedExercise.id}-${Date.now()}-${Math.random().toString(36).slice(2)}-${insertionSequence.current++}`), ...fields, completed: !currentEditingSetId } };
+      : { type: "add", set: { id: planned?.id??(globalThis.crypto?.randomUUID?.() ?? `${selectedExercise.id}-${Date.now()}-${Math.random().toString(36).slice(2)}-${insertionSequence.current++}`), ...fields, comment:planned?.plan?.note, completed: !currentEditingSetId } };
 
     if (await persistManualSet(currentSessionKey, change)) {
       setEditingSetId((current) => ({ ...current, [currentSessionKey]: null }));
@@ -664,7 +673,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     if(!slot.plan||slot.plan.durationSeconds!==undefined)return;
     const {weightLb,reps}=resolvePlan(slot.plan);
     if(weightLb===undefined||reps===undefined||reps<1){selectExerciseSlot(slot);setManualSetStatus("Enter weight and reps before marking this set complete.");return;}
-    await persistManualSet(currentSessionKey,{type:"add",set:{id:slot.id,weightLb,reps,completed:true}});
+    await persistManualSet(currentSessionKey,{type:"add",set:{id:slot.id,weightLb,reps,completed:true,comment:slot.plan.note}});
   }
 
   function clearTrackDraft() {
@@ -783,7 +792,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           add={{label:"Add Exercise",icon:"add",action:()=>openLibrary(),disabled:dateBusy||manualSetBusy}}
           menu={[
             {label:"Settings",icon:"settings-outline",action:()=>router.push("/settings")},
-            ...(!copyOpen?[{label:"Copy workout from another date",icon:"copy-outline" as const,action:()=>openBrowser("log",{copy:true}),disabled:dateBusy}]:[]),
+            {label:"Copy workout from another date",icon:"copy-outline" as const,action:()=>openBrowser("log",{copy:true}),disabled:dateBusy},
             {label:"Body Tracker",icon:"body-outline",action:()=>router.push("/insights")},
             {label:"Analysis",icon:"analytics-outline",action:()=>openBrowser("log")},
             {label:"Routines",icon:"list-outline",action:()=>openRoutines()},
@@ -794,13 +803,6 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
             onChange:(e:{currentTarget:HTMLInputElement})=>openLogDate(e.currentTarget.value)}) : null}
         </FitDayBar>
         {diaryMessage?<Text style={styles.placeholderText} accessibilityLiveRegion="polite">{diaryMessage}</Text>:null}
-          {copyOpen?<Card style={styles.modeBodySpacing}>
-            <Text style={styles.cardTitle}>Copy {formatHistoryLabel(sourceDate)} to {formatHistoryLabel(selectedDateIso)}</Text>
-            <Text style={styles.placeholderText}>Copied sets are planned, not completed. Existing workouts won’t be overwritten.</Text>
-            <Pressable accessibilityRole="button" disabled={dateBusy||!diaryReady} onPress={()=>void copyWorkout()} style={styles.addSetButton}><Text style={styles.addSetButtonText}>Copy to selected date</Text></Pressable>
-            <Pressable accessibilityRole="button" onPress={()=>setCopyOpen(false)} style={styles.linkButton}><Text style={styles.linkButtonText}>Cancel copy</Text></Pressable>
-          </Card>:null}
-
         {workoutSelection.length ? (
           <Card>
             <View style={styles.selectionToolbar}>
@@ -872,7 +874,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
         {!selectedDay.exercises.length ? (
           !selectedNative.length&&!strengthSetsForDay.length&&!exactLegacy&&!selectedActivities.length?<FitEmpty
             start={{label:"Start New Workout",icon:"add",action:()=>openLibrary(),disabled:!diaryReady||dateBusy}}
-            copy={copyOpen?undefined:{label:"Copy Previous Workout",icon:"copy-outline",action:()=>openBrowser("log",{copy:true}),disabled:dateBusy}}/>:null
+            copy={{label:"Copy Previous Workout",icon:"copy-outline",action:()=>openBrowser("log",{copy:true}),disabled:dateBusy}}/>:null
         ) : (
           <>
             {selectedSupersets.length ? (
@@ -900,9 +902,9 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                 const sessionKey = makeSessionKey(selectedDateIso, exercise.exerciseName);
                 const sets = trackSets[sessionKey] ?? [];
                 const planned=(exercise as DatedExercise).routineSets??(exercise as DatedExercise).copiedSets??[];
-                const slots=fitPlanSlots(planned,sets);
+                const slots=fitPlanSlots(planned,sets,undefined,Boolean((exercise as DatedExercise).copiedSets?.some(r=>r.unit)));
                 const cardio=(exercise as DatedExercise).timedMode;
-                const intervals=timedHistory[sessionKey]??[];
+                const intervals=[...((exercise as DatedExercise).copiedTimed??[]),...(timedHistory[sessionKey]??[])];
                 return (
                   <View key={exercise.id} style={[styles.exerciseCard,{borderRadius:4}, isSelected && styles.exerciseCardSelected]}>
                     <Pressable accessibilityRole="button" accessibilityLabel={exercise.exerciseName} accessibilityState={{selected:isSelected}}
@@ -926,7 +928,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                       {!cardio&&slots.length>0&&!sets.length?<Text style={styles.placeholderText}>Planned sets · not logged</Text>:null}
                       {!cardio&&slots.map((slot,i)=><View key={slot.id} style={styles.setRow}>
                         <Text style={styles.setRowText}>{i+1}</Text>
-                        <Text style={styles.setRowText}>{slot.set?`${slot.set.weightLb.toFixed(1)} lbs`:slot.plan?.durationSeconds!==undefined?`${slot.plan.durationSeconds} seconds`:slot.plan?.weightLb===undefined?"Use previous weight":`${slot.plan.weightLb} lbs`}</Text>
+                        <Text style={styles.setRowText}>{slot.set?`${slot.set.weightLb.toFixed(1)} lbs`:slot.plan?.durationSeconds!==undefined?`${slot.plan.durationSeconds} seconds`:slot.plan?.weight!==undefined?`${slot.plan.weight} ${slot.plan.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${slot.plan.weightLb} lbs`}</Text>
                         <Text style={styles.setRowText}>{slot.set?`${slot.set.reps} reps`:slot.plan?.durationSeconds!==undefined?"":slot.plan?.reps===undefined?"Use previous reps":`${slot.plan.reps} reps`}</Text>
                       </View>)}
                       </View>
@@ -1048,6 +1050,8 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
               previous={previousTimedSet(timedHistory,selectedDateIso,selectedExercise.exerciseName,currentTimedMode)}
               mode={currentTimedMode} unit="mi" save={async change=>{
                 if(!alive.current||dateWrites.current||busy.current)return false;
+                const copiedExercise=selectedExercise as DatedExercise;
+                if("id" in change&&copiedExercise.copiedTimed?.some(r=>r.id===change.id))return saveCopiedTimed(selectedDateIso,copiedExercise,change);
                 busy.current=true;setManualSetBusy(true);
                 try{const next=await saveTimedChange(appStorage,timedScope,currentSessionKey,change);if(alive.current)setTimedHistory(next);return true;}
                 finally{busy.current=false;if(alive.current)setManualSetBusy(false);}
@@ -1314,6 +1318,8 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     const key=makeSessionKey(row.date,row.name);
     if(row.historySetKind==="timed"){
       if(!timedReady||row.seconds===undefined||value.seconds===undefined)throw Error("This set has missing measurements.");
+      const copied=journal[row.date]?.find(r=>r.copiedTimed?.some(t=>t.id===row.historySetId));
+      if(copied){if(!await saveCopiedTimed(row.date,copied,{type:"edit",id:row.historySetId,seconds:value.seconds,meters:value.meters,expected:{seconds:row.seconds,meters:row.meters}}))throw Error("Could not save the set.");return;}
       busy.current=true;setManualSetBusy(true);
       try{const next=await saveTimedChange(appStorage,timedScope,key,{type:"edit",id:row.historySetId,seconds:value.seconds,meters:value.meters,
         expected:{seconds:row.seconds,meters:row.meters}});if(alive.current)setTimedHistory(next);}
@@ -1339,7 +1345,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
         }}
         onHistoryEdit={editHistory} onHistoryCopy={copyHistory} canHistoryCopy={canCopyHistory}
         onClose={()=>setMode(reviewReturn)} onEditDay={openLogDate}
-        onUseSource={browseCopy?(day)=>{setSourceDate(day);setCopyOpen(true);setMode("log");}:undefined}/>
+        onCopySource={browseCopy?copyWorkout:undefined}/>
     </ScreenContainer>;
   }
 

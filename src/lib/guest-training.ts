@@ -1,10 +1,14 @@
+import {validTimedSet,type TimedMode,type TimedSet} from "./fit-timed-sets";
+import type {FitPlanSet} from "./fit-plan-slots";
 import {validRoutineSets,type RoutineSet} from "./training-routines";
 import type { GuestSet } from "./guest-workout";
 
 export const GUEST_TRAINING_KEY = "pulsepilot.guest-training-layout.v1";
 export type GuestRoutine = { id: string; name: string; exercises: string[] };
 export type GuestSuperset = { id: string; exerciseIds: string[] };
+export type GuestCopyExercise={name:string;category:string;mode?:TimedMode;sets?:FitPlanSet[];timed?:TimedSet[]};
 export type GuestTraining = {
+  copied?:Record<string,Record<string,GuestCopyExercise>>;
   days: Record<string, string[]>;
   routines: GuestRoutine[];
   supersets?: Record<string, GuestSuperset[]>;
@@ -62,6 +66,21 @@ export function removeGuestSuperset(config: GuestTraining, day: string, id: stri
   return { ...config, supersets: { ...config.supersets, [day]: current.filter((group) => group.id !== id) } };
 }
 
+function validCopy(value:unknown,days:GuestTraining["days"]){
+ if(!value||typeof value!=="object"||Array.isArray(value))return false;
+ return Object.entries(value).every(([date,entries])=>dayCheck(date)&&entries&&typeof entries==="object"&&!Array.isArray(entries)&&
+  Object.entries(entries).every(([id,e])=>{
+    if(!days[date]?.includes(id)||!e||typeof e!=="object")return false;
+    const row=e as GuestCopyExercise;
+    if(typeof row.name!=="string"||!row.name.trim()||row.name.length>250||typeof row.category!=="string"||row.category.length>90)return false;
+    if(row.mode!==undefined)return (row.mode==="time-only"||row.mode==="distance-time")&&Array.isArray(row.timed)&&row.timed.length<=1500&&
+      row.timed.every(r=>validTimedSet(r)&&(r.meters!==undefined)===(row.mode==="distance-time"))&&new Set(row.timed.map(r=>r.id)).size===row.timed.length;
+    return Array.isArray(row.sets)&&row.sets.length<=1500&&row.sets.every(r=>r&&typeof r.weight==="number"&&Number.isFinite(r.weight)&&r.weight>=0&&r.weight<=100000&&
+      (r.unit==="kg"||r.unit==="lb")&&Number.isSafeInteger(r.reps)&&r.reps!>=1&&r.reps!<=100000&&
+      (r.note===undefined||typeof r.note==="string"&&r.note.length<=500));
+  }));
+}
+
 export function readGuestTraining(text: string | null): GuestTraining {
   if (text === null) return emptyGuestTraining;
   const data = JSON.parse(text) as Partial<GuestTraining> | null;
@@ -71,6 +90,7 @@ export function readGuestTraining(text: string | null): GuestTraining {
       typeof r.id === "string" && typeof r.name === "string" && r.name.trim() !== "" && ids(r.exercises)) ||
     new Set(data.routines.map((r) => r.id)).size !== data.routines.length ||
     (data.supersets !== undefined && !validSupersets(data.supersets)) ||
+    (data.copied!==undefined&&!validCopy(data.copied,data.days)) ||
     (data.routinePlans!==undefined&&(!data.routinePlans||typeof data.routinePlans!=="object"||Array.isArray(data.routinePlans)||
       !Object.entries(data.routinePlans).every(([date,plans])=>dayCheck(date)&&plans&&typeof plans==="object"&&!Array.isArray(plans)&&
         Object.entries(plans).every(([id,sets])=>data.days?.[date]?.includes(id)&&validRoutineSets(sets)))))) {

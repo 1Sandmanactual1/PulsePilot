@@ -1,3 +1,5 @@
+import {FitCopyWorkout} from "@/components/FitCopyWorkout";
+import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import {FitHistoryActions,type FitHistoryActionsProps} from "@/components/FitHistoryActions";
 import {appStorage} from "@/lib/storage";
 import {useEffect,useMemo,useRef,useState} from "react";
@@ -43,9 +45,9 @@ function Dots({categories}:{categories:string[]}){
   const s=useBrowserStyles();
   return <View style={s.dots}>{categories.slice(0,4).map(x=><View key={x} style={[s.dot,{backgroundColor:categoryColor[x]??colors.action}]}/>)}</View>;
 }
-export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,incomplete=false,initialMode="month",initialExercise,initialReviewDate,goalScope,exerciseShell,onTrack,onNativeStrengthEdit,onHistoryEdit,onHistoryCopy,canHistoryCopy}:{
+export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,incomplete=false,initialMode="month",initialExercise,initialReviewDate,goalScope,exerciseShell,onTrack,onNativeStrengthEdit,onHistoryEdit,onHistoryCopy,canHistoryCopy}:{
   rows:readonly BrowseSet[];initialDate:string;goalScope:string;onClose:()=>void;onEditDay:(date:string)=>void;
-  exerciseShell?:React.ReactNode;onTrack?:()=>void;onNativeStrengthEdit?:(change:NativeStrengthChange)=>Promise<void>;onUseSource?:(date:string)=>void;incomplete?:boolean;initialMode?:"month"|"list";
+  exerciseShell?:React.ReactNode;onTrack?:()=>void;onNativeStrengthEdit?:(change:NativeStrengthChange)=>Promise<void>;onCopySource?:(date:string,exercises:readonly FitCopyExercise[])=>Promise<void>;incomplete?:boolean;initialMode?:"month"|"list";
   initialExercise?:{key:string;tab:Tab};initialReviewDate?:string;
   onHistoryEdit?:FitHistoryActionsProps["edit"];onHistoryCopy?:FitHistoryActionsProps["copy"];canHistoryCopy?:FitHistoryActionsProps["canCopy"];
 }){
@@ -137,7 +139,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,i
   const filtering=cats.length>0||query.trim().length>0;
   const day=route.page==="day"?byDate.get(route.date):undefined;
   const series=route.page==="exercise"?exerciseDays(days,route.key):[];
-  const title=route.page==="calendar"?(onUseSource?"Choose a workout to copy":"Workout calendar")
+  const title=route.page==="calendar"?(onCopySource?"Choose a workout to copy":"Workout calendar")
     :route.page==="day"?labelGuestDay(route.date):series[0]?.exercise.name??"Exercise history";
   const newest=series[0]?.date;
   const after=range&&newest?firstDateForMonths(newest,range):"";
@@ -157,7 +159,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,i
   return <Card style={{backgroundColor:colors.card,borderColor:colors.border}}>
     <View style={s.stack}>
       {!dayOverCalendar&&!(route.page==="exercise"&&stack.length===1&&exerciseShell)?<View style={s.row}><Button label={stack.length===1?(initialExercise?"Back to Track":"Back to Training"):"Back"} action={back}/></View>:null}
-      {route.page==="exercise"&&stack.length===1&&exerciseShell?exerciseShell:<Text accessibilityRole="header" style={s.heading}>{dayOverCalendar?"Workout calendar":title}</Text>}
+      {route.page==="exercise"&&stack.length===1&&exerciseShell?exerciseShell:<Text accessibilityRole="header" style={s.heading}>{dayOverCalendar?(onCopySource?"Choose a workout to copy":"Workout calendar"):title}</Text>}
       {incomplete?<Text accessibilityRole="alert" style={s.muted}>Some history could not be loaded. Results may be incomplete.</Text>:null}
       {route.page==="calendar"||dayOverCalendar?<>
         <View style={s.row}>
@@ -217,21 +219,21 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,i
           <Button label="Next workout" disabled={!next} action={()=>{if(next)openDate(next.date);}}/>
         </View>
       </>:null}
-      {route.page==="day"?(()=>{const detail=<>
+      {route.page==="day"?(()=>{const detail=onCopySource?<FitCopyWorkout key={route.date} rows={rows} source={route.date} target={initialDate}
+          cancel={back} copy={onCopySource} unavailable={incomplete}/>:<>
         {!day?<Text style={s.muted}>No completed workout recorded on this date.</Text>:null}
         {day?.exercises.map(e=><View key={e.key} style={s.section}>
           <Button label={e.name} accessible={`View ${e.name} exercise overview`} action={()=>openAnalysis(e.key)}/>
           <Text style={s.muted}>{e.category}</Text>
           {e.items.map((item,i)=><Text key={i} style={s.body}>{itemLabel(item)}</Text>)}
         </View>)}
-        {onUseSource?<Button label="Use this workout as the source" disabled={!day||route.date===initialDate} action={()=>onUseSource(route.date)}/>
-          :<Button label="Open this day in Training" action={()=>onEditDay(route.date)}/>}
+        <Button label="Open this day in Training" action={()=>onEditDay(route.date)}/>
       </>;return dayOverCalendar?<Modal visible transparent animationType="none" onRequestClose={back}>
         <View style={{flex:1,justifyContent:"center",alignItems:"center",padding:12,backgroundColor:"rgba(0,0,0,0.55)"}}>
           <View accessibilityViewIsModal style={{width:"100%",maxWidth:620,maxHeight:"85%",borderRadius:12,backgroundColor:colors.card}}>
             <ScrollView contentContainerStyle={{padding:14,gap:9}}>
-              <Button label="Back" action={back}/>
-              <Text accessibilityRole="header" style={s.heading}>{title}</Text>
+              {!onCopySource?<><Button label="Back" action={back}/>
+              <Text accessibilityRole="header" style={s.heading}>{title}</Text></>:null}
               {detail}
             </ScrollView>
           </View>
