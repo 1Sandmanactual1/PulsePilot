@@ -7,15 +7,11 @@ import {exerciseKey,nativeBrowseRows,type BrowseSet} from "@/lib/workout-browse"
 import {loadGuestActivities} from "@/lib/account-activity-history";
 import {GuestApple} from "@/components/GuestApple";
 import {GuestFit} from "@/components/GuestFit";
-import {takeGuestCsv} from "@/lib/guest-csv-selection";
-import {GuestStrengthCsvMap} from "@/components/GuestStrengthCsvMap";
 import {GuestTcx} from "@/components/GuestTcx";
-import {parseFitNotes,type Batch} from "@/lib/fitnotes-guest-core.mjs";
-import {planFitNotes} from "@/lib/fitnotes-guest";
-import { createElement, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform, Pressable, StyleSheet, TextInput, View, type DimensionValue } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useLocalSearchParams,useRouter } from "expo-router";
+import { useFocusEffect,useLocalSearchParams,useRouter } from "expo-router";
 import { NativeFitNotes } from "@/components/NativeFitNotes";
 import { guestNativeStore, type NativeRow } from "@/lib/fitnotes-native-browser";
 
@@ -56,7 +52,7 @@ function GuestScreen() {
   const { colors } = useGuestAppearance();
   const styles = makeStyles(colors);
   const router=useRouter();
-  const { start, day, ticket } = useLocalSearchParams<{ start?: string; day?: string; ticket?: string }>();
+  const { start, day } = useLocalSearchParams<{ start?: string; day?: string }>();
   const [mode, setMode] = useState<Mode>(() => start === "exercise" ? "library" : "log");
   const [exerciseTab, setExerciseTab] = useState<ExerciseTab>("Track");
   const [graphMetric, setGraphMetric] = useState<GuestGraphMetric>("weight");
@@ -78,19 +74,10 @@ function GuestScreen() {
   const [libraryReturn,setLibraryReturn]=useState<"log"|"exercise">("log");
   const [copyMode,setCopyMode]=useState(false);
   const [copySource,setCopySource]=useState<string>();
-  const [overflowImport,setOverflowImport]=useState(()=>start==="import"||start==="map");
+  const [showImportedHistory,setShowImportedHistory]=useState(false);
   const [returnTo,setReturnTo]=useState<Mode>("log");
   const [extraRows,setExtraRows]=useState<BrowseSet[]>([]);
   const [browseIncomplete,setBrowseIncomplete]=useState(false);
-  const [selectedCsv,setSelectedCsv]=useState<File|undefined>();
-  const [mapOpen,setMapOpen]=useState(()=>start==="map");
-  const [importOpen, setImportOpen]=useState(()=>start==="import"||start==="map");
-  const [importBatch,setImportBatch]=useState<Batch|null>(null);
-  const [importReview,setImportReview]=useState(false);
-  const [skipRows,setSkipRows]=useState<number[]>([]);
-  const [importPage,setImportPage]=useState(0);
-  const [importBusy,setImportBusy]=useState(false);
-  const pickVersion=useRef(0);
   const rawLedger=useRef<string|null>(null);
   const rawLayout=useRef<string|null>(null);
   const [rows, setRows] = useState<GuestSet[]>([]);
@@ -115,20 +102,20 @@ function GuestScreen() {
   const [notice, setNotice] = useState("");
   const savingRef = useRef(false);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     let active = true;
     void Promise.allSettled([
       appStorage.getItem(GUEST_WORKOUT_KEY).then(raw=>({raw,ledger:readGuestLedger(raw)})),
       appStorage.getItem(GUEST_TRAINING_KEY).then(raw=>({raw,layout:readGuestTraining(raw)}))
     ]).then(([setData, layoutData]) => {
-      if (!active) return;
+      if (!active || savingRef.current) return;
       if (setData.status === "fulfilled") { rawLedger.current=setData.value.raw; setRows(setData.value.ledger.rows); setReadStatus("ready"); }
       else setReadStatus("error");
       if (layoutData.status === "fulfilled") { rawLayout.current=layoutData.value.raw;setTraining(layoutData.value.layout); }
       else setLayoutUnavailable(true);
     });
     return () => { active = false; };
-  }, []);
+  }, []));
 
   useEffect(() => {
     const refresh = () => setToday(localDay());
@@ -214,40 +201,6 @@ function GuestScreen() {
   }
 
   const importedName=(id:string)=>rows.find(r=>r.exerciseId===id&&r.exerciseName)?.exerciseName;
-  const importPlan=useMemo(()=>importBatch ? planFitNotes(importBatch,rows,catalog):null,[importBatch,rows]);
-  async function readImport(file:File) {
-    const version=++pickVersion.current;
-    setImportBatch(null);setImportReview(false);setSkipRows([]);setImportPage(0);setNotice("");setImportBusy(true);
-    try {
-      if(!/\.csv$/i.test(file.name)||file.size>5_000_000) throw Error("Choose a compatible strength CSV under 5 MB. For other file types, use Settings → Import workout history.");
-      const batch=await parseFitNotes(await file.text());
-      if(batch.rows.some(r=>r.date>localDay())) throw Error("The CSV contains a future workout date. Check the export dates and try again.");
-      if(version===pickVersion.current)setImportBatch(batch);
-    }catch(error) {
-      if(version===pickVersion.current)setNotice(error instanceof Error ? error.message:"The file could not be read.");
-    }finally{if(version===pickVersion.current)setImportBusy(false);}
-  }
-  useEffect(()=>{
-    if(start!=="workout-file"||!ticket)return;
-    const file=takeGuestCsv(ticket);
-    if(!file)return;
-    setMode("log");setOverflowImport(true);setImportOpen(true);setMapOpen(true);setSelectedCsv(file);
-  },[start,ticket]);
-  function commitImport() {
-    if(!importBatch||!importPlan||importPlan.duplicate||dateLocked||importBusy||(importPlan.overlaps.length&&!importReview))return;
-    const ignored=new Set(skipRows);
-    const added=importPlan.candidates.filter((_,i)=>!ignored.has(i));
-    if (!added.length) {
-      setImportBatch(null);setImportOpen(false);setNotice("All selected rows were skipped. No records changed.");return;
-    }
-    const next=[...rows,...added];
-    void persist(GUEST_WORKOUT_KEY,next,()=>{
-      setRows(next);setImportBatch(null);setImportOpen(false);
-      if(added.length){setChosenDay(added.reduce((last,r)=>r.date>last?r.date:last,added[0].date));}
-      setNotice(`Imported ${added.length} sets on this device; ${ignored.size} reviewed rows skipped.`);
-    });
-  }
-
   function saveLayout(next: GuestTraining, done: () => void) {
     void persist(GUEST_TRAINING_KEY, next, () => { setTraining(next); done(); });
   }
@@ -472,7 +425,7 @@ function GuestScreen() {
           menu={[
             {label:"Copy workout from another date",icon:"copy-outline",action:startCopy,disabled:saveDisabled||dateLocked},
             {label:"Routines",icon:"list-outline",action:()=>openRoutines()},
-            {label:"Workout imports and backup history",action:()=>setOverflowImport(!overflowImport)},
+            {label:"Imported workout history",action:()=>setShowImportedHistory(!showImportedHistory),disabled:dateLocked},
             {label:"Settings",icon:"settings-outline",action:()=>router.push("/guest-settings"),disabled:dateLocked}
           ]}/>
         {copySource?<Card>
@@ -524,45 +477,7 @@ function GuestScreen() {
             </View>;
           })}
         </Card>:null}
-        {Platform.OS==="web"&&overflowImport ? <Card><NativeFitNotes accountId="guest" mode="history" store={guestNativeStore}/><GuestTcx mode="history"/><GuestFit mode="history"/><GuestApple mode="history"/></Card> : null}
-        {Platform.OS==="web"&&overflowImport ? <Card>
-          <Action label={importOpen?"Close CSV import":"Import a strength CSV"} disabled={saveDisabled||dateLocked} onPress={()=>{
-            pickVersion.current++;setImportBusy(false);setImportBatch(null);setNotice("");setSelectedCsv(undefined);setImportOpen(!importOpen);
-          }} />
-          {importOpen ? <>
-            <Text>Choose a strength-training CSV. Nothing is uploaded. Imported sets and notes stay in guest Training on this browser, not in your signed-in account.</Text>
-            <Action label={mapOpen?"Use standard strength CSV columns":"Map CSV columns"} disabled={saveDisabled||dateLocked||importBusy} onPress={()=>{
-              setImportBatch(null);setSkipRows([]);setImportReview(false);setImportPage(0);setNotice("");setMapOpen(!mapOpen);if(mapOpen&&selectedCsv)void readImport(selectedCsv);
-            }}/>
-            {mapOpen?<GuestStrengthCsvMap disabled={saveDisabled||dateLocked} today={today} sourceFile={selectedCsv}
-              onReset={()=>{setImportBatch(null);setSkipRows([]);setImportReview(false);setImportPage(0);setNotice("");}}
-              onPreview={setImportBatch}/>:
-            createElement("input",{type:"file",accept:".csv,text/csv","aria-label":"Workout history CSV file",disabled:saveDisabled||dateLocked,
-              onChange:(e:{currentTarget:HTMLInputElement})=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void readImport(file);}})}
-            {importBusy ? <Text>Reading CSV on this device…</Text> : null}
-            {importPlan ? <>
-              <Text>{importPlan.candidates.length} sets across {new Set(importPlan.candidates.map(r=>r.date)).size} dates.</Text>
-              {mapOpen?importPlan.candidates.slice(0,5).map(r=><Text key={r.id}>{r.date}: {r.exerciseName} · {setText(r)}</Text>):null}
-              {importPlan.duplicate ? <Text>This export was already imported. No records changed.</Text> : <>
-                {importPlan.overlaps.length ? <>
-                  <Text>{importPlan.overlaps.length} existing matches. Select individual CSV rows to skip, or keep intentional repeats.</Text>
-                  {importPlan.overlaps.slice(importPage*20,(importPage+1)*20).map(i=>{
-                    const r=importPlan.candidates[i];
-                    return <Action key={r.id} label={`${skipRows.includes(i)?"Skip":"Keep"} row ${i+1}: ${r.date}, ${r.exerciseName}, ${setText(r)}`}
-                      selected={skipRows.includes(i)} onPress={()=>{setImportReview(false);setSkipRows(skipRows.includes(i)?skipRows.filter(v=>v!==i):[...skipRows,i]);}} />;
-                  })}
-                  <View style={styles.row}>
-                    <Action label="Previous matches" disabled={importPage===0} onPress={()=>setImportPage(importPage-1)} />
-                    <Action label="Next matches" disabled={(importPage+1)*20>=importPlan.overlaps.length} onPress={()=>setImportPage(importPage+1)} />
-                  </View>
-                  <Action label="Confirm overlap decisions" selected={importReview} onPress={()=>setImportReview(true)} />
-                </> : null}
-                <Action label={`Import ${importPlan.candidates.length-skipRows.length} sets`} primary onPress={commitImport}
-                  disabled={saveDisabled||dateLocked||importBusy||Boolean(importPlan.overlaps.length&&!importReview)} />
-              </>}
-            </> : null}
-          </> : null}
-        </Card> : null}
+        {Platform.OS==="web"&&showImportedHistory ? <Card><NativeFitNotes accountId="guest" mode="history" store={guestNativeStore}/><GuestTcx mode="history"/><GuestFit mode="history"/><GuestApple mode="history"/></Card> : null}
       </> : null}
 
       {mode === "library" ? <Card>

@@ -41,8 +41,8 @@ export function GuestStrengthCsvMap({disabled,today,onPreview,onReset,sourceFile
  const columns:[string,string][]=[["","Select a column"],...(grid?.headers??[]).map((h,i):[string,string]=>[String(i),h])];
  return <View style={{gap:8}}>
   <Text accessibilityRole="header">Map another strength CSV</Text>
-  <Text>Choose a CSV with completed sets and an explicit recorded weight and unit. Use 0 only if your export actually recorded 0. The file stays in this browser and imports into the same dated Training log as FitNotes CSV.</Text>
-  {createElement("input",{type:"file",style:{maxWidth:"100%"},accept:".csv,text/csv","aria-label":"Generic strength CSV file",disabled:disabled||busy,onChange:(e:{currentTarget:HTMLInputElement})=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void choose(file);}})}
+  <Text>Choose a CSV with completed sets and an explicit recorded weight and unit. Use 0 only if your export actually recorded 0. The file stays in this browser and uses the dates shown in the preview.</Text>
+  {!sourceFile?createElement("input",{type:"file",style:{maxWidth:"100%"},accept:".csv,text/csv","aria-label":"Generic strength CSV file",disabled:disabled||busy,onChange:(e:{currentTarget:HTMLInputElement})=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void choose(file);}}):null}
   {grid?<>
    <Text>{grid.body.length} CSV data rows. Review any suggested columns below.</Text>
    {select("Source date format",mapping.dateFormat,[["","Choose the source format"],["iso","YYYY-MM-DD (date only)"],["offset","ISO datetime with UTC or explicit offset"],["mdy","Month/day/year (M/D/YYYY)"],["dmy","Day/month/year (D/M/YYYY)"]],v=>set({...mapping,dateFormat:v as Mapping["dateFormat"]}),disabled||busy)}

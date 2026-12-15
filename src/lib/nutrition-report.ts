@@ -39,6 +39,7 @@ export function buildNutritionReport(rows: readonly LogRow[], ending: string, le
   const byDate = new Map(days.map((day) => [day.date, day]));
   const foods = new Map<string, { key: string; name: string; amount: number; entries: Array<{ id: string; date: string; amount: number; meal?: string }> }>();
   let undated = 0;
+  let importedTotals = 0;
   for (const row of rows) {
     if (!isReportDay(row.date)) { undated++; continue; }
     const day = byDate.get(row.date);
@@ -47,6 +48,7 @@ export function buildNutritionReport(rows: readonly LogRow[], ending: string, le
     const amount = row.values[metric];
     if (!validAmount(amount)) { day.missing++; continue; }
     day.amount = (day.amount ?? 0) + amount;
+    if (row.id.startsWith("meal-total:")) { importedTotals++; continue; }
     if (amount === 0) continue;
     const name = typeof row.name === "string" ? row.name.trim().replace(/\s+/g," ") || "Unnamed entry" : "Unnamed entry";
     const key = name.toLocaleLowerCase();
@@ -58,5 +60,5 @@ export function buildNutritionReport(rows: readonly LogRow[], ending: string, le
   const ranked = [...foods.values()].sort((a,b) => b.amount - a.amount || a.name.localeCompare(b.name));
   const total = days.reduce<number | null>((sum,day) => day.amount === null ? sum : (sum ?? 0) + day.amount, null);
   const missing = days.reduce((sum,day)=>sum+day.missing,0);
-  return { days, ranked, total, undated, missing, hasEntries: days.some((day) => day.meals > 0) };
+  return { days, ranked, total, undated, missing, importedTotals, hasEntries: days.some((day) => day.meals > 0) };
 }

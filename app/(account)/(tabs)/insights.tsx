@@ -2,6 +2,8 @@ import { useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
 import { StyleSheet, Text } from "react-native";
 
+import { ImportedWeightHistory } from "@/components/WeightHistoryImport";
+import { useAuth } from "@/providers/AuthProvider";
 import { NutritionReport } from "@/components/NutritionReport";
 import { accountReportRows } from "@/lib/nutrition-report";
 import { darkGuestColors } from "@/theme/guest-theme";
@@ -14,6 +16,7 @@ import { colors } from "@/theme/theme";
 import { getGoalLabel, getVitalAverages } from "@/lib/coaching";
 
 export default function InsightsScreen() {
+  const { session } = useAuth();
   const { day } = useLocalSearchParams<{ day?: string }>();
   const { vitals, foodLog, loading, currentFeeling, preferences, fitNotesSummary, vitalHistory, vitalsStatus, profile } = useAppState();
   const reportRows = useMemo(() => loading ? undefined : accountReportRows(foodLog),[foodLog,loading]);
@@ -27,6 +30,7 @@ export default function InsightsScreen() {
         description="See your logged progress and where each reading comes from."
       />
 
+      {session ? <ImportedWeightHistory key={session.user.id} owner={session.user.id}/> : null}
       <NutritionReport key={day} initialDay={day} rows={reportRows} colors={darkGuestColors} />
 
       <Card>

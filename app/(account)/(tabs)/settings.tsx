@@ -1,12 +1,8 @@
 import { useRouter } from "expo-router";
-import React, { useEffect, useRef, useState } from "react";
-import { Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
-import {GuestApple} from "@/components/GuestApple";
-import {GuestFit} from "@/components/GuestFit";
-import {GuestTcx} from "@/components/GuestTcx";
-import { NativeFitNotes } from "@/components/NativeFitNotes";
-import { ownerNativeStore } from "@/lib/fitnotes-native-browser";
+import { HealthHistoryImport } from "@/components/HealthHistoryImport";
 import { Card } from "@/components/Card";
 import { Pill } from "@/components/Pill";
 import { ScreenContainer } from "@/components/ScreenContainer";
@@ -41,7 +37,7 @@ const providerContent = {
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { preferences, updatePreferences, markIntegrationConnected, recordFitNotesImport, profile, updateProfile, fitNotesImports } = useAppState();
+  const { preferences, updatePreferences, markIntegrationConnected, profile, updateProfile, fitNotesImports, refreshFoodLog } = useAppState();
   const { signOut, session } = useAuth();
   const [hydrationTime, setHydrationTime] = useState(preferences.hydration.reminderTime);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -55,12 +51,6 @@ export default function SettingsScreen() {
   const profileDirty=useRef(false);
   const [profileSaving,setProfileSaving]=useState(false);
   const [profileFeedback,setProfileFeedback]=useState<{ok:boolean;message:string}|null>(null);
-  const importRef=useRef(false);
-  const [importBusy,setImportBusy]=useState(false);
-  const [importMessage,setImportMessage]=useState("");
-  const [selectedFile,setSelectedFile]=useState<{file:File;seq:number;ownerId:string;kind:"native"|"apple"|"fit"|"tcx"}|null>(null);
-  const uploadSequence=useRef(0);
-
   useEffect(() => {
     if(profileDirty.current)return;
     setFullName(profile.fullName);
@@ -109,23 +99,6 @@ export default function SettingsScreen() {
     setStatusTone("success");
     setStatusMessage("PulsePilot nutrition is already active. Use the Nutrition tab for food logging, targets, saved foods, saved meals, and weight tracking.");
     await markIntegrationConnected("myfitnesspal", "PulsePilot nutrition is active now. No MyFitnessPal sign-in is required.");
-  }
-
-  async function chooseWorkoutFile(file:File|null){
-    if(!file||!session?.user.id||importRef.current)return;
-    setImportMessage("");setSelectedFile(null);
-    if(/\.fitnotes$/i.test(file.name)){
-      if(file.size<512||file.size>32*1024*1024){setImportMessage("Choose a valid workout backup no larger than 32 MB.");return;}
-      setSelectedFile({file,seq:++uploadSequence.current,ownerId:session.user.id,kind:"native"});return;
-    }
-    const kind=/\.(xml|zip)$/i.test(file.name)?"apple":/\.fit$/i.test(file.name)?"fit":/\.tcx$/i.test(file.name)?"tcx":null;
-    if(kind){setSelectedFile({file,seq:++uploadSequence.current,ownerId:session.user.id,kind});return;}
-    if(!/\.csv$/i.test(file.name)){setImportMessage("This file type isn’t supported for signed-in imports yet. Nothing was changed.");return;}
-    if(!file.size||file.size>5_000_000){setImportMessage("Choose a nonempty workout CSV no larger than 5 MB.");return;}
-    importRef.current=true;setImportBusy(true);
-    try{await recordFitNotesImport(file.name,await file.text());setImportMessage("Workout CSV summary saved. A summary doesn’t include individual sets.");}
-    catch{setImportMessage("Couldn’t import this workout CSV. Check the format and try again.");}
-    finally{importRef.current=false;setImportBusy(false);}
   }
 
   async function handleSaveProfile() {
@@ -237,7 +210,7 @@ export default function SettingsScreen() {
 
       <Card>
         <Text accessibilityRole="header" style={styles.cardTitle}>Apps &amp; Devices</Text>
-        <Text style={styles.helper}>Manage optional connections here. To bring in workout files, use Import workout history below.</Text>
+        <Text style={styles.helper}>Manage optional connections here. To bring in workout files, use Import health & fitness history below.</Text>
         <Pressable accessibilityRole="button" accessibilityState={{expanded:deviceOptions}}
           onPress={()=>setDeviceOptions(!deviceOptions)} style={styles.integrationAction}>
           <Text style={styles.integrationActionText}>{deviceOptions?"Hide device options":"Connect a device"}</Text>
@@ -307,21 +280,7 @@ export default function SettingsScreen() {
         ))}
       </Card>
 
-      {Platform.OS==="web" && session ? <Card>
-        <Text style={styles.cardTitle}>Import workout history</Text>
-        <Text style={styles.helper}>Choose a workout export or backup: .fitnotes for dated sets, compatible .csv summaries, completed .fit or .tcx activities, or Apple Health export.xml or export ZIP.</Text>
-        <Text style={styles.helper}>Backups and activity files are read in this browser. Saved activity summaries stay with this account here and appear on their original dates in Training. Guest and other account histories stay separate.</Text>
-        {React.createElement("input",{type:"file",accept:".fitnotes,.csv,.fit,.tcx,.xml,.zip",disabled:importBusy,"aria-label":"Choose workout history file",
-          onChange:(event:{currentTarget:HTMLInputElement})=>{const file=event.currentTarget.files?.[0]??null;event.currentTarget.value="";void chooseWorkoutFile(file);}})}
-        {importBusy?<Text accessibilityLiveRegion="polite" style={styles.helper}>Reading workout file…</Text>:null}
-        {importMessage?<Text accessibilityLiveRegion="polite" style={styles.helper}>{importMessage}</Text>:null}
-        {selectedFile?.ownerId===session.user.id ? (
-          selectedFile.kind==="native" ? <NativeFitNotes key={selectedFile.seq} accountId={session.user.id} mode="import" store={ownerNativeStore} sourceFile={selectedFile.file}/>
-          : selectedFile.kind==="apple" ? <GuestApple key={selectedFile.seq} ownerId={session.user.id} mode="import" sourceFile={selectedFile.file}/>
-          : selectedFile.kind==="fit" ? <GuestFit key={selectedFile.seq} ownerId={session.user.id} mode="import" sourceFile={selectedFile.file}/>
-          : <GuestTcx key={selectedFile.seq} ownerId={session.user.id} mode="import" sourceFile={selectedFile.file}/>
-        ) : null}
-      </Card> : null}
+      {session ? <Card><HealthHistoryImport key={session.user.id} ownerId={session.user.id} onOwnerFoods={() => { void refreshFoodLog(); }}/></Card> : null}
       <Card>
         <Text style={styles.cardTitle}>Recent CSV summaries</Text>
         <Text style={styles.helper}>PulsePilot keeps the last imported files so you can confirm they were stored on your account.</Text>

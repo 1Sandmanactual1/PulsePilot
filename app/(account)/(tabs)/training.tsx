@@ -1,3 +1,4 @@
+import { importedStrengthBrowse, loadImportedStrength } from "@/lib/strength-history-import";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
 import {FitDayBar,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader} from "@/components/FitTrainingShell";
@@ -202,6 +203,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const [selectedDateIso, setSelectedDateIso] = useState(() => validWorkoutDate(date)?date:toIsoDate(new Date()));
   const [journal,setJournal]=useState<Journal>({});
   const [nativeRows,setNativeRows]=useState<NativeRow[]>([]);
+  const [importedStrength,setImportedStrength]=useState<BrowseSet[]>([]);
   const [activities,setActivities]=useState<Awaited<ReturnType<typeof loadAccountActivities>>>({rows:[],incomplete:false});
   const [activityPage,setActivityPage]=useState(1);
   useEffect(()=>setActivityPage(1),[selectedDateIso]);
@@ -229,11 +231,13 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     void Promise.all([
       appStorage.getItem(dateWorkoutKey(ownerId)).then(readDatedJournal),
       ownerNativeStore.load(ownerId).then(j=>j.rows).catch(()=>null),
-      appStorage.getItem(manualSetsKey(ownerId)).then(decodeManualSets)
-    ]).then(([d,items,manual])=>{
+      appStorage.getItem(manualSetsKey(ownerId)).then(decodeManualSets),
+      loadImportedStrength(ownerId).then(importedStrengthBrowse).catch(() => null)
+    ]).then(([d,items,manual,strength])=>{
       if(!current||dateWrites.current||busy.current)return;
       setJournal(d);setDiaryReady(true);setTrackSets(manual);setManualSetsReady(true);
       setManualSetStatus("Manual sets are saved to this account on this device.");
+      if(strength)setImportedStrength(strength);
       if(items)setNativeRows(items);else setDiaryMessage("Imported backup history could not be loaded on this browser.");
     }).catch(()=>{if(current)setDiaryMessage("Could not load dated workouts. Nothing was changed.");});
     return ()=>{current=false;};
@@ -272,6 +276,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const selectedDay: WorkoutDay = {id:selectedDateIso,dayLabel:getRelativeDayLabel(selectedDate),focus:"Workout log",
     exercises:datedExercises(selectedDateIso,journal,trackSets)};
   const selectedNative = useMemo(()=>nativeRows.filter(row=>row.date===selectedDateIso),[nativeRows,selectedDateIso]);
+  const strengthSetsForDay = useMemo(() => importedStrength.filter((r) => r.date===selectedDateIso),[importedStrength,selectedDateIso]);
   const selectedActivities=useMemo(()=>activities.rows.filter(row=>row.date===selectedDateIso),[activities.rows,selectedDateIso]);
   const exactLegacy = !selectedNative.length ? fitNotesSummary?.recentSessions.find(entry=>entry.date.slice(0,10)===selectedDateIso) : undefined;
   const previousDate = addDays(selectedDate, -1);
@@ -327,11 +332,11 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       return entry.exercises.map(e=>({date,name:e.exerciseName,category:e.category,summaryOnly:true,
         detail:`Imported summary · ${e.setCount} sets reported (individual sets not available)`}));
     });
-    return [...manual,...nativeBrowseRows(nativeRows),...summaries,...activities.rows.map(row=>({
+    return [...manual,...nativeBrowseRows(nativeRows),...importedStrength,...summaries,...activities.rows.map(row=>({
       date:row.date,name:row.sport.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/_/g," "),category:"Cardio",
       seconds:row.seconds,meters:row.meters??undefined,source:row.source,detail:row.timeBasis
     }))];
-  },[allExercises,activities.rows,fitNotesSummary,journal,nativeRows,trackSets]);
+  },[allExercises,activities.rows,fitNotesSummary,importedStrength,journal,nativeRows,trackSets]);
 
   const categoryExercises = useMemo(() => {
     const query = librarySearch.trim().toLowerCase();
@@ -451,12 +456,26 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     if(!validWorkoutDate(sourceDate)||sourceDate===selectedDateIso){setDiaryMessage("Choose a different source date.");return;}
     const source=sourceDate,target=selectedDateIso;
     const copied=await writeDay(target,(rows,manual)=>{
-      if(datedExercises(target,{[target]:rows},manual).length || nativeRows.some(r=>r.date===target) ||
+      if(datedExercises(target,{[target]:rows},manual).length || nativeRows.some(r=>r.date===target) || importedStrength.some(r=>r.date===target) ||
         fitNotesSummary?.recentSessions.some(entry=>entry.date.slice(0,10)===target))
         throw Error("This date already has a workout. Pick an empty date so nothing gets overwritten.");
       const plan=copyDayPlan(source,journal,manual,nativeRows);
       if(!plan.length){
         // Older CSV summary rows preserve names only; no fabricated set counts or weights.
+        const mapped = importedStrength.filter((row) => row.date === source);
+        if(mapped.length) {
+          const grouped = new Map<string, { name: string; category: string; sets: {weightLb:number;reps:number}[] }>();
+          for(const row of mapped) {
+            if(row.weight === undefined || row.reps === undefined || !row.unit) continue;
+            const name = exerciseKey(row.name);
+            const group = grouped.get(name) ?? { name: row.name, category: row.category ?? "Custom", sets: [] };
+            group.sets.push({ weightLb: row.unit === "kg" ? row.weight / 0.45359237 : row.weight, reps: row.reps });
+            grouped.set(name,group);
+          }
+          if(grouped.size) return [...grouped.values()].map(({name,category,sets}) => makeDatedExercise(name, category, {
+            sets: sets.length, reps: String(sets[0].reps), weightLb: sets[0].weightLb, copiedSets: sets
+          }));
+        }
         const old=fitNotesSummary?.recentSessions.find(e=>e.date.slice(0,10)===source);
         if(old?.exercises.length)return old.exercises.map(e=>makeDatedExercise(e.exerciseName,e.category));
         throw Error("No workout was found on that source date.");
@@ -758,6 +777,16 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           </Card>
         ) : null}
 
+        {strengthSetsForDay.length ? <Card>
+          <Text accessibilityRole="header" style={styles.cardTitle}>Imported strength sets on {formatHistoryLabel(selectedDateIso)}</Text>
+          {strengthSetsForDay.slice(0,activityPage*20).map((row,i)=><View key={i} style={styles.modeBodySpacing}>
+            <Text style={styles.exerciseCardTitle}>{row.name}</Text>
+            <Text style={styles.setRowText}>{row.weight} {row.unit} · {row.reps} reps</Text>
+            {row.detail ? <Text style={styles.placeholderText}>{row.detail}</Text> : null}
+          </View>)}
+          {strengthSetsForDay.length>activityPage*20?<Pressable accessibilityRole="button" onPress={()=>setActivityPage(page=>page+1)}><Text style={styles.exerciseCardTitle}>Show more imported sets</Text></Pressable>:null}
+        </Card>:null}
+
         {selectedNative.length ? <Card>
           <Text accessibilityRole="header" style={styles.cardTitle}>Imported workout on {formatHistoryLabel(selectedDateIso)}</Text>
           {selectedNative.map(row=><View key={row.sourceSetId} style={styles.modeBodySpacing}>
@@ -783,7 +812,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           {selectedActivities.length>activityPage*20?<Pressable accessibilityRole="button" onPress={()=>setActivityPage(page=>page+1)}><Text style={styles.exerciseCardTitle}>Show more imported activities</Text></Pressable>:null}
         </Card>:null}
         {!selectedDay.exercises.length ? (
-          !selectedNative.length&&!exactLegacy&&!selectedActivities.length?<FitEmpty
+          !selectedNative.length&&!strengthSetsForDay.length&&!exactLegacy&&!selectedActivities.length?<FitEmpty
             start={{label:"Start New Workout",icon:"add",action:()=>openLibrary(),disabled:!diaryReady||dateBusy}}
             copy={{label:"Copy Previous Workout",icon:"copy-outline",action:()=>{
               setSourceDate(toIsoDate(previousDate));setCopyOpen(true);openBrowser("log",{copy:true});

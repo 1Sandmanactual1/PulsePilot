@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { BrandedFoodLookup } from "@/components/BrandedFoodLookup";
 import { GuestFrame, GuestCard as Card, GuestText as Text } from "@/components/GuestFrame";
@@ -10,6 +10,7 @@ import {
   type FoodEntry, type FoodStrings, type GuestFood
 } from "@/lib/guest-food";
 import { diaryMeals, mealLabel, type DiaryMeal } from "@/lib/diary-meals";
+import { hasImportedMealTotal } from "@/lib/meal-history-import";
 import { labelGuestDay, localDay, stepGuestDay } from "@/lib/guest-workout";
 import { guestDayParameter } from "@/lib/guest-overview";
 import { appStorage } from "@/lib/storage";
@@ -49,21 +50,24 @@ function GuestFoodLog() {
   const day = diary ? foodForDay(diary.entries, date) : null;
 
   useEffect(() => {
-    let active = true;
     const refreshDay = () => setToday(localDay());
-    void appStorage.getItem(GUEST_FOOD_KEY).then(readGuestFood)
-      .then((value) => { if (active) setDiary(value); })
-      .catch(() => { if (active) setFailedRead(true); });
     const timer = setInterval(refreshDay, 15_000);
     const listener = AppState.addEventListener("change", (state) => { if (state === "active") refreshDay(); });
     if (typeof document !== "undefined") document.addEventListener("visibilitychange", refreshDay);
     return () => {
-      active = false;
       clearInterval(timer);
       listener.remove();
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", refreshDay);
     };
   }, []);
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    void appStorage.getItem(GUEST_FOOD_KEY).then(readGuestFood).then((value) => {
+      if (active && !savingRef.current) { setDiary(value); setFailedRead(false); }
+    }).catch(() => { if (active) { setDiary(null); setFailedRead(true); } });
+    return () => { active = false; };
+  }, []));
 
   function navigate(offset: -1 | 0 | 1) {
     if (locked) return;
@@ -99,15 +103,19 @@ function GuestFoodLog() {
     savingRef.current = true;
     setSaving(true);
     try {
-      // Preserve other already-saved, unrelated rows if a second tab wrote first.
-      const current = readGuestFood(await appStorage.getItem(GUEST_FOOD_KEY));
-      const next = update(current);
-      if (!next) { setNotice("That entry changed elsewhere. Reload before editing it again."); return; }
-      await appStorage.setItem(GUEST_FOOD_KEY, JSON.stringify(next));
-      done();
-      setDiary(next);
-    } catch {
-      setNotice("Couldn’t save on this device. Your saved log and current inputs are unchanged.");
+      async function apply() {
+        const current = readGuestFood(await appStorage.getItem(GUEST_FOOD_KEY));
+        const next = update(current);
+        if (!next) { setNotice("That entry changed elsewhere. Reload before editing it again."); return; }
+        await appStorage.setItem(GUEST_FOOD_KEY, JSON.stringify(next));
+        done();
+        setDiary(next);
+      }
+      if (typeof navigator !== "undefined" && navigator.locks) await navigator.locks.request(GUEST_FOOD_KEY, apply);
+      else await apply();
+    } catch (error) {
+      setNotice(error instanceof Error && error.message.startsWith("That meal already has an imported total.") ? error.message
+        : "Couldn’t save on this device. Your saved log and current inputs are unchanged.");
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -129,10 +137,14 @@ function GuestFoodLog() {
       id: old?.id ?? (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`),
       name: label, date: entryDate, ...(meal ? { meal } : {}), ...values
     };
-    void save((current) => old ? current.entries.some((item) => item.id === old.id && JSON.stringify(item) === JSON.stringify(old))
-      ? { ...current, entries: current.entries.map((item) => item.id === old.id ? entry : item) } : null
-      : { ...current, entries: [entry, ...current.entries] }, () => {
-        setToday(actual);
+    void save((current) => {
+      if (old && !current.entries.some((item) => item.id === old.id && JSON.stringify(item) === JSON.stringify(old))) return null;
+      const otherRows = foodForDay(current.entries.filter((item) => item.id !== old?.id), entryDate).rows;
+      if (hasImportedMealTotal(otherRows, meal))
+        throw Error("That meal already has an imported total. Remove the total before replacing it with individual foods.");
+      return { ...current, entries: old ? current.entries.map((item) => item.id === old.id ? entry : item) : [entry, ...current.entries] };
+    }, () => {
+      setToday(actual);
         setSelectedDay(entryDate === actual ? null : entryDate);
         clearFood();
         setShowFoodForm(false);
@@ -247,7 +259,7 @@ function GuestFoodLog() {
           <Text style={styles.muted}>{mealLabel(entry.meal)}</Text>
           <Text>{numberText(entry.calories)} kcal · {numberText(entry.protein)} g protein · {numberText(entry.carbohydrates)} g carbohydrates · {numberText(entry.fat)} g fat</Text>
           <View style={styles.row}>
-            <Action label={`Edit ${entry.name}`} disabled={locked} onPress={() => editFood(entry)} />
+            {!entry.id.startsWith("meal-total:") ? <Action label={`Edit ${entry.name}`} disabled={locked} onPress={() => editFood(entry)} /> : null}
             <Action label={`Remove ${entry.name}`} disabled={locked} onPress={() => setRemoveId(entry.id)} />
           </View>
           {removeId === entry.id ? <View style={styles.row}>

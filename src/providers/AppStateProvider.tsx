@@ -36,6 +36,7 @@ import {
 } from "@/lib/database";
 import { summarizeFitNotesCsv } from "@/lib/fitnotes";
 import { appStorage, getJson as readJson, setJson as writeJson } from "@/lib/storage";
+import { hasImportedMealTotal } from "@/lib/meal-history-import";
 import { accountFoodsForDay, isDiaryDay, isDiaryMeal, type DiaryDestination } from "@/lib/diary-meals";
 import { localDiaryDay, ownerAppStateKey } from "@/lib/owner-app-state-key";
 import { useAuth } from "@/providers/AuthProvider";
@@ -98,6 +99,7 @@ type AppStateContextValue = {
   updateWorkoutExercise: (dayId: string, exerciseId: string, next: Partial<WorkoutDay["exercises"][number]>) => Promise<void>;
   removeWorkoutExercise: (dayId: string, exerciseId: string) => Promise<void>;
   reorderWorkoutExercise: (dayId: string, exerciseId: string, direction: "up" | "down") => Promise<void>;
+  refreshFoodLog: () => Promise<void>;
   addFoodLogEntry: (entry: Omit<NutritionFoodEntry, "id">) => Promise<void>;
   removeFoodLogEntry: (entryId: string) => Promise<void>;
   saveCurrentFoodAsFavorite: (entryId: string) => Promise<void>;
@@ -614,6 +616,16 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     await persistWeeklyPlan(next);
   }
 
+  async function refreshFoodLog() {
+    if (!ownerId) return;
+    const rows = await getJson<NutritionFoodEntry[]>(FOOD_LOG_KEY, []);
+    if (!Array.isArray(rows)) return;
+    setFoodLog(rows);
+    setNutrition((current) => buildNutritionFromFoodLog(accountFoodsForDay(rows, localDiaryDay(new Date())), {
+      ...current, caloriesConsumed: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0
+    }));
+  }
+
   function writeFoodLog(change: (latest: NutritionFoodEntry[]) => NutritionFoodEntry[]) {
     if (!ownerId || loading) return Promise.reject(new Error("Nutrition diary unavailable"));
     const key = ownerAppStateKey(ownerId, FOOD_LOG_KEY);
@@ -647,7 +659,11 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         .some((n) => !Number.isFinite(n) || n < 0 || n > 1_000_000)) throw new Error("Invalid food amounts");
       return { ...entry, recordedOn, id: globalThis.crypto?.randomUUID?.() ?? `food-${Date.now()}-${Math.random().toString(36).slice(2)}` };
     });
-    await writeFoodLog((latest) => [...added, ...latest]);
+    await writeFoodLog((latest) => {
+      if (added.some((entry) => hasImportedMealTotal(accountFoodsForDay(latest, entry.recordedOn), entry.meal)))
+        throw new Error("That meal already has an imported total. Remove the total before replacing it with individual foods.");
+      return [...added, ...latest];
+    });
   }
 
   async function addFoodLogEntry(entry: Omit<NutritionFoodEntry, "id">) {
@@ -660,7 +676,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
 
   async function saveCurrentFoodAsFavorite(entryId: string) {
     const entry = foodLog.find((item) => item.id === entryId);
-    if (!entry) {
+    if (!entry || entry.id.startsWith("meal-total:")) {
       return;
     }
 
@@ -715,7 +731,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }
 
   async function saveMealFromCurrentFoods(name: string, meal: NutritionFoodEntry["meal"], recordedOn = localDiaryDay(new Date())) {
-    const items = accountFoodsForDay(foodLog, recordedOn).filter((entry) => entry.meal === meal);
+    const items = accountFoodsForDay(foodLog, recordedOn).filter((entry) => entry.meal === meal && !entry.id.startsWith("meal-total:"));
     if (!items.length || !name.trim()) {
       return;
     }
@@ -763,7 +779,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }
 
   async function saveRecipeFromFoods(name: string, servings: number, itemIds: string[]) {
-    const items = foodLog.filter((entry) => itemIds.includes(entry.id));
+    const items = foodLog.filter((entry) => itemIds.includes(entry.id) && !entry.id.startsWith("meal-total:"));
     if (!items.length || !name.trim()) {
       return;
     }
@@ -879,6 +895,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       updateWorkoutExercise,
       removeWorkoutExercise,
       reorderWorkoutExercise,
+        refreshFoodLog,
         addFoodLogEntry,
         removeFoodLogEntry,
         saveCurrentFoodAsFavorite,

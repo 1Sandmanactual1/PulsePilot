@@ -85,6 +85,7 @@ export function NutritionReport({ rows, colors, initialDay, unavailable }: {
       </View> : null}
       {report.undated > 0 ? <Text style={styles.muted}>{report.undated} older {report.undated === 1 ? "entry has" : "entries have"} no reliable date and {report.undated === 1 ? "is" : "are"} excluded from date-based reports.</Text> : null}
       {report.missing > 0 ? <Text style={styles.muted}>{report.missing} {report.missing === 1 ? "entry is" : "entries are"} missing this amount. The recorded total may be incomplete.</Text> : null}
+      {report.importedTotals ? <Text style={styles.muted}>Imported meal totals count in your chart, but don’t identify individual foods.</Text> : null}
       <Text accessibilityRole="header" style={styles.heading}>Top foods by {label.toLowerCase()}</Text>
       {report.ranked.length ? report.ranked.slice(0,rowLimit).map((food)=>{
         const open=expanded === food.key;

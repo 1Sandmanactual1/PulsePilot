@@ -151,7 +151,11 @@ export default function NutritionScreen() {
       await action();
       if (success) setFoodNotice(success);
       return true;
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("That meal already has an imported total.")) {
+        setFoodNotice(error.message);
+        return false;
+      }
       setFoodNotice("Couldn’t save the change. Your diary and current inputs haven’t been changed.");
       return false;
     } finally {
@@ -203,7 +207,7 @@ export default function NutritionScreen() {
       ),
     [goalSettings.fatloss, profile.currentWeightLb, profile.age, profile.heightInches, profile.biologicalSex]
   );
-  const selectedRecipeIds = useMemo(() => dayFoods.slice(0, 4).map((item) => item.id), [dayFoods]);
+  const selectedRecipeIds = useMemo(() => dayFoods.filter((item) => !item.id.startsWith("meal-total:")).slice(0, 4).map((item) => item.id), [dayFoods]);
   const trendRange = useMemo(() => {
     if (!weightHistory.length) {
       return { min: 0, max: 0 };
@@ -450,9 +454,9 @@ export default function NutritionScreen() {
               </Text>
             </View>
             <View style={styles.actionGroup}>
-              <Pressable onPress={() => saveCurrentFoodAsFavorite(entry.id)} style={styles.smallAction}>
+              {!entry.id.startsWith("meal-total:") ? <Pressable onPress={() => saveCurrentFoodAsFavorite(entry.id)} style={styles.smallAction}>
                 <Text style={styles.smallActionText}>Save food</Text>
-              </Pressable>
+              </Pressable> : null}
               <Pressable disabled={saving || loading} onPress={() => void writeDiary(() => removeFoodLogEntry(entry.id), "Food removed from this date.")} style={styles.removeButton}>
                 <Text style={styles.removeButtonText}>Remove</Text>
               </Pressable>
@@ -729,7 +733,7 @@ export default function NutritionScreen() {
           style={styles.fullInput}
           value={mealName}
         />
-        <Pressable disabled={!dayFoods.some((item) => item.meal === form.meal) || loading} onPress={() => saveMealFromCurrentFoods(mealName, form.meal, date)} style={styles.smallAction}>
+        <Pressable disabled={!dayFoods.some((item) => item.meal === form.meal && !item.id.startsWith("meal-total:")) || loading} onPress={() => saveMealFromCurrentFoods(mealName, form.meal, date)} style={styles.smallAction}>
           <Text style={styles.smallActionText}>Save this {mealLabel(form.meal).toLowerCase()} as a meal</Text>
         </Pressable>
         {savedMeals.map((meal) => (
@@ -782,7 +786,7 @@ export default function NutritionScreen() {
           value={recipeServings}
         />
         <Text style={styles.helper}>
-          Recipe source items: {dayFoods.slice(0, 4).map((item) => item.name).join(", ") || "Log foods first"}
+          Recipe source items: {dayFoods.filter((item) => !item.id.startsWith("meal-total:")).slice(0, 4).map((item) => item.name).join(", ") || "Log foods first"}
         </Text>
         <Pressable onPress={handleSaveRecipe} style={styles.addButton}>
           <Text style={styles.addButtonText}>Save recipe from this date</Text>

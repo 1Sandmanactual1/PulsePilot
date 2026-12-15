@@ -45,7 +45,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"user_id":ids[k]} if k else {},200 if k else 401)
         if p.startswith("/rest/v1/"): return self.send_json([])
         if p=="/api/owner-coach": return self.send_json({"enabled":False})
-        if p in ("/sign-in","/today","/food-log","/progress","/settings","/nutrition","/insights","/guest","/guest-settings"):
+        if p in ("/sign-in","/today","/food-log","/progress","/settings","/nutrition","/insights","/guest","/guest-settings","/training"):
             self.path=p+".html"
         return super().do_GET()
     def do_POST(self):
@@ -252,3 +252,114 @@ with sync_playwright() as p:
     expect(words(names[0])).to_have_count(0)
     assert stored(owner_b)==seed[owner_b] and stored(guest)["entries"][0]["date"]==target
     print("PASS: guest and owner date/meal retained through name lookup, 1.5-serving preview and save; no unintended date writes; atomic template batch; reload and account separation")
+
+    # Settings is the single upload location in both modes.
+    guest_sets = "pulsepilot.guest-workouts.v1"
+    owner_b_sets = "pulsepilot.account.v1."+ids["b"]+".pulsepilot.strength-csv.v1"
+    owner_a_sets = "pulsepilot.account.v1."+ids["a"]+".pulsepilot.strength-csv.v1"
+    csv_date = (today-datetime.timedelta(days=2)).isoformat()
+    csv_name = "Bench Press"
+    csv_content = (f"Date,Exercise,Reps,Weight (lb),Notes\n{csv_date},{csv_name},7,115,synthetic import only\n"
+                   f"{csv_date},{csv_name},7,115,intentional repeated set\n")
+    def open_import(filename,blob,mode):
+        chooser=tab.get_by_label("Choose history file",exact=True)
+        expect(chooser).to_have_count(1)
+        chooser.set_input_files({"name":filename,"mimeType":"text/csv","buffer":blob.encode()})
+        if mode: tab.get_by_label("CSV history type",exact=True).select_option(mode)
+        expect(tab.locator('input[type=file]')).to_have_count(1)
+    def import_strength(ledger,check_before):
+        open_import("workout.csv",csv_content,"strength")
+        if tab.get_by_role("checkbox",name="This CSV contains completed sets",exact=True).count():
+            tab.get_by_role("checkbox",name="This CSV contains completed sets",exact=True).click()
+        btn("Preview standard workout CSV").click()
+        expect(words("2 completed sets across 1 dates.")).to_be_visible()
+        assert stored(ledger)==check_before
+        btn("Import 2 completed sets").click()
+        expect(words("Imported 2 completed sets on their original dates.")).to_be_visible()
+        rows=stored(ledger)
+        assert len(rows)==2 and all(row["date"]==csv_date and row["weight"]==115 and row["unit"]=="lb" for row in rows)
+        open_import("same-workout.csv",csv_content,"strength")
+        if tab.get_by_role("checkbox",name="This CSV contains completed sets",exact=True).count():
+            tab.get_by_role("checkbox",name="This CSV contains completed sets",exact=True).click()
+        btn("Preview standard workout CSV").click()
+        expect(words("This export was already imported. Nothing was changed.")).to_be_visible()
+        assert stored(ledger)==rows
+
+    go("/settings")
+    tab.get_by_role("heading",name="Import health & fitness history",exact=True).wait_for()
+    assert stored(guest_sets) is None and stored(owner_a_sets) is None
+    import_strength(owner_b_sets,None)
+    assert stored(guest_sets) is None and stored(owner_a_sets) is None
+    go("/training?date="+csv_date)
+    expect(tab.locator('input[type=file]')).to_have_count(0)
+    expect(tab.get_by_text("115 lb",exact=False).first).to_be_visible()
+    go("/nutrition")
+    expect(tab.locator('input[type=file]')).to_have_count(0)
+    go("/settings")
+
+    nutrition_csv = f"Date,Meal,Calories,Fat (g),Carbohydrates (g),Protein (g)\n{csv_date},Breakfast,350,10,32,16\n"
+    before_b=stored(owner_b)
+    open_import("Nutrition-Summary.csv",nutrition_csv,"meals")
+    tab.get_by_label("Meal CSV date format").select_option("iso")
+    btn("Preview meal totals").click()
+    expect(words("1 meal totals ready to add; 0 already logged and skipped.")).to_be_visible()
+    assert stored(owner_b)==before_b
+    btn("Import 1 meal totals").click()
+    expect(words("Imported 1 meal totals on their original dates.")).to_be_visible()
+    meal_row=stored(owner_b)[0]
+    assert (meal_row["recordedOn"],meal_row["meal"],meal_row["calories"]) == (csv_date,"breakfast",350)
+    assert stored(owner_b)[1:]==before_b and stored(owner_a)==actual
+    btn("Preview meal totals").click()
+    expect(words("0 meal totals ready to add; 1 already logged and skipped.")).to_be_visible()
+    expect(btn("Import 0 meal totals")).to_be_disabled()
+    go("/nutrition?day="+csv_date)
+    expect(words("Imported breakfast total")).to_be_visible()
+    btn("View nutrition report").click()
+    btn("Day").click()
+    expect(words("Logged total: 350 kcal")).to_be_visible()
+    expect(tab.get_by_role("button",name="Imported breakfast total, 350 kcal",exact=True)).to_have_count(0)
+    expect(tab.get_by_text("Imported meal totals count in your chart",exact=False)).to_be_visible()
+    go("/nutrition?day="+csv_date)
+    tab.get_by_label("Food name",exact=True).fill("Would double count")
+    tab.get_by_label("Food calories (kcal)",exact=True).fill("100")
+    for field in ("Food protein (g)","Food carbohydrates (g)","Food fat (g)"):
+        tab.get_by_label(field,exact=True).fill("1")
+    btn("Add food entry").click()
+    expect(tab.get_by_text("That meal already has an imported total.",exact=False)).to_be_visible()
+    assert len(stored(owner_b))==len(before_b)+1
+    btn("Cancel food entry").click()
+    go("/settings")
+
+    weights=f"Date,Weight (kg),Other measurement\n{csv_date},88.5,unimported\n"
+    open_import("Progress.csv",weights,"weight")
+    tab.get_by_label("Weight CSV date format").select_option("iso")
+    tab.get_by_label("Weight CSV unit").select_option("lb")
+    btn("Preview weight history").click()
+    expect(words("The chosen unit doesn’t match the Weight column label.")).to_be_visible()
+    tab.get_by_label("Weight CSV unit").select_option("kg")
+    btn("Preview weight history").click()
+    expect(words("1 weigh-ins ready to add; 0 duplicates skipped.")).to_be_visible()
+    btn("Import 1 weigh-ins").click()
+    expect(words("Imported 1 weigh-ins on their original dates.")).to_be_visible()
+    go("/insights")
+    expect(words("Imported weight history")).to_be_visible()
+    expect(tab.get_by_text("· 88.5 kg",exact=False)).to_be_visible()
+    go("/settings")
+    expect(tab.get_by_label("Current weight (lb)",exact=True)).to_have_value("170")
+    words("Sign out").click()
+    tab.get_by_placeholder("you@example.com").wait_for()
+
+    go("/guest-settings")
+    import_strength(guest_sets,None)
+    assert len(stored(owner_b_sets))==2 and stored(owner_a_sets) is None
+    go("/guest?day="+csv_date)
+    expect(tab.locator('input[type=file]')).to_have_count(0)
+    expect(tab.get_by_text("115 lb",exact=False).first).to_be_visible()
+    go("/food-log?day="+csv_date)
+    expect(words("Imported breakfast total")).to_have_count(0)
+    go("/progress")
+    expect(words("Imported weight history")).to_have_count(0)
+    go("/guest-settings")
+    open_import("unsupported.unknown","bad bytes","")
+    expect(tab.get_by_text("format isn’t supported",exact=False)).to_be_visible()
+    print("PASS: one Settings picker, original strength dates, intentional repeated sets, no preview writes, guarded meal totals, dated weight and guest/account separation")

@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo } from "react";
 import { StyleSheet, View, type DimensionValue } from "react-native";
 
+import { ImportedWeightHistory } from "@/components/WeightHistoryImport";
 import { NutritionReport } from "@/components/NutritionReport";
 import { guestReportRows } from "@/lib/nutrition-report";
 import { GuestAction, GuestCard, GuestFrame, GuestText as Text } from "@/components/GuestFrame";
@@ -26,6 +27,7 @@ function GuestProgress() {
   const totalSets = workoutsLogged.reduce((sum, day) => sum + (day.completed ?? 0), 0);
   const max = Math.max(1, ...workoutsLogged.map((day) => day.completed ?? 0));
   return <GuestFrame tab="progress" title="Progress" subtitle="Nutrition and training from your own logs">
+    <ImportedWeightHistory />
     <NutritionReport key={day ?? "today"} rows={foodRows} colors={colors} unavailable={food === null} initialDay={day} />
     <GuestCard>
       <Text accessibilityRole="header" style={styles.heading}>Training activity</Text>
