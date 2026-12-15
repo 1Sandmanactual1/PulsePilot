@@ -46,6 +46,8 @@ class Handler(SimpleHTTPRequestHandler):
         if p=="/rest/v1/user_preferences":
             k=self.who()
             return self.send_json({"user_id":ids[k]} if k else {},200 if k else 401)
+        if p=="/rest/v1/fitnotes_imports" and self.who():
+            return self.send_json([{"id":"internal-receipt","source_filename":"Fictional legacy receipt.csv","imported_at":"2026-04-10T21:28:35Z","row_count":4922}])
         if p.startswith("/rest/v1/"): return self.send_json([])
         if p=="/api/owner-coach": return self.send_json({"enabled":False})
         if p in ("/sign-in","/today","/food-log","/progress","/settings","/nutrition","/insights","/guest","/guest-settings","/training","/check-ins"):
@@ -512,6 +514,9 @@ with sync_playwright() as p:
     go("/settings")
     expect(tab.get_by_text("Live device sync is unavailable.",exact=False)).to_be_visible()
     expect(tab.get_by_text("Write-back supported",exact=False)).to_have_count(0)
+    expect(tab.get_by_label("Choose history file",exact=True)).to_have_count(1)
+    expect(words("Recent CSV summaries")).to_have_count(0)
+    expect(words("Fictional legacy receipt.csv")).to_have_count(0)
     btn("View device availability").click()
     expect(btn("Garmin Connect")).to_be_visible()
     expect(words("Live sync unavailable")).to_be_visible()

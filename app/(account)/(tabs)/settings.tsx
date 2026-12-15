@@ -26,7 +26,7 @@ const providerContent = {
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const { preferences, updatePreferences, profile, updateProfile, fitNotesImports, refreshFoodLog } = useAppState();
+  const { preferences, updatePreferences, profile, updateProfile, refreshFoodLog } = useAppState();
   const { signOut, session } = useAuth();
   const [hydrationTime, setHydrationTime] = useState(preferences.hydration.reminderTime);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -204,24 +204,6 @@ export default function SettingsScreen() {
 
       {session ? <Card><HealthHistoryImport key={session.user.id} ownerId={session.user.id} onOwnerFoods={() => { void refreshFoodLog(); }}/></Card> : null}
       <Card>
-        <Text style={styles.cardTitle}>Recent CSV summaries</Text>
-        <Text style={styles.helper}>PulsePilot keeps the last imported files so you can confirm they were stored on your account.</Text>
-        {fitNotesImports.length === 0 ? (
-          <Text style={styles.helper}>No workout CSV summaries saved yet.</Text>
-        ) : (
-          fitNotesImports.map((item) => (
-            <View key={item.id} style={styles.importRow}>
-              <View style={styles.importCopy}>
-                <Text style={styles.integrationTitle}>{item.sourceFileName}</Text>
-                <Text style={styles.helper}>{new Date(item.importedAt).toLocaleString()}</Text>
-              </View>
-              <Text style={styles.integrationDetail}>{item.rowCount} rows</Text>
-            </View>
-          ))
-        )}
-      </Card>
-
-      <Card>
         <Text style={styles.cardTitle}>Hydration prompt behavior</Text>
         <ToggleRow
           description="Turn the water check-in on or off."
@@ -317,11 +299,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     gap: spacing.sm,
     padding: spacing.md
-  },
-  integrationTitle: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: "800"
   },
   integrationDetail: {
     color: colors.accent,
@@ -421,18 +398,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "800",
     textAlign: "center"
-  },
-  importRow: {
-    alignItems: "center",
-    borderColor: colors.border,
-    borderTopWidth: 1,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingTop: spacing.sm
-  },
-  importCopy: {
-    flex: 1,
-    gap: 4
   },
   input: {
     backgroundColor: colors.surface,
