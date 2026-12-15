@@ -1,3 +1,4 @@
+import {formatWorkoutTime,readWorkoutClock,workoutClockKey,workoutTimeSeconds} from "@/lib/fit-workout-timer";
 import {FitCopyWorkout} from "@/components/FitCopyWorkout";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import {FitHistoryActions,type FitHistoryActionsProps} from "@/components/FitHistoryActions";
@@ -138,6 +139,17 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const next=[...filtered].reverse().find(d=>d.date>chosen);
   const filtering=cats.length>0||query.trim().length>0;
   const day=route.page==="day"?byDate.get(route.date):undefined;
+  const timeDay=route.page==="day"&&!onCopySource?route.date:null;
+  const [duration,setDuration]=useState<{date:string;seconds:number}|null>(null);
+  useEffect(()=>{
+    if(!timeDay){setDuration(null);return;}
+    let current=true;
+    void Promise.resolve().then(()=>appStorage.getItem(workoutClockKey(goalScope))).then(readWorkoutClock).then(clock=>{
+      const value=clock.entries[timeDay];
+      if(current)setDuration(value?{date:timeDay,seconds:workoutTimeSeconds(value)}:null);
+    }).catch(()=>{if(current)setDuration(null);});
+    return()=>{current=false;};
+  },[timeDay,goalScope]);
   const series=route.page==="exercise"?exerciseDays(days,route.key):[];
   const title=route.page==="calendar"?(onCopySource?"Choose a workout to copy":"Workout calendar")
     :route.page==="day"?labelGuestDay(route.date):series[0]?.exercise.name??"Exercise history";
@@ -221,6 +233,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
       </>:null}
       {route.page==="day"?(()=>{const detail=onCopySource?<FitCopyWorkout key={route.date} rows={rows} source={route.date} target={initialDate}
           cancel={back} copy={onCopySource} unavailable={incomplete}/>:<>
+        {duration?.date===route.date?<Text style={s.body}>Workout duration: {formatWorkoutTime(duration.seconds)}</Text>:null}
         {!day?<Text style={s.muted}>No completed workout recorded on this date.</Text>:null}
         {day?.exercises.map(e=><View key={e.key} style={s.section}>
           <Button label={e.name} accessible={`View ${e.name} exercise overview`} action={()=>openAnalysis(e.key)}/>

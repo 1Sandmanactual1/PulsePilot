@@ -1,3 +1,4 @@
+import {FitWorkoutTime} from "@/components/FitWorkoutTime";
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {Modal,PanResponder,Pressable,ScrollView,Share,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
 import Svg, {Circle} from "react-native-svg";
@@ -94,7 +95,7 @@ export function FitDayBar({label,onToday,previous,next,calendar,add,menu,childre
    </View></View>
   </Modal>
   {noteSaved?<Text style={{color:colors.muted,padding:10}}>{noteSaved}</Text>:null}
-  <FitRestTimer asWorkout hidden ticket={timerTicket}/>
+  {workout?<FitWorkoutTime scope={workout.scope} day={workout.date} ticket={timerTicket}/>:null}
   {children}
  </View>;
 }

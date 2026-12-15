@@ -51,3 +51,7 @@ Training’s Body Tracker now opens a distinct Track / History / Graph view and 
 ## Dedicated Analysis
 
 Training’s Analysis now opens its own Breakdown and Yearly views, rather than Workout Calendar. In Yearly, choose workout days, sets or volume and narrow by category and exercise. Plan rows never inflate totals; mixed strength units are explicitly converted with the standard pound-to-kilogram factor. In Breakdown, select week/month/year and open an exercise’s History; Back restores the selected analysis controls and the original dated Training view. Guest and signed-in paths were exercised at phone width with fictional data. Recorded workout-duration graphs and the full native Analysis presentation still need their own verification.
+
+## Persistent workout timing
+
+The dated Time Workout action persists a running timer and a saved stop time across date changes or reload, independently from the rest timer. Manual times require an explicit next-day choice for crossing midnight and are validated before saving. The saved duration appears in Training and Calendar workout details; it does not estimate elapsed time from imported cardio sets. Guest and signed-in states are separate. Phone-width tests cover reload, date navigation, manual midnight, calendar readback, and isolation. Auto-start, auto-stop, OS timer notifications, and Analysis duration charts remain separate.
