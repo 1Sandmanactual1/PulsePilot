@@ -799,3 +799,32 @@ with sync_playwright() as p:
   month=expected_day.strftime("%B" if path.startswith("/training") else "%b")
   expect(page.get_by_text("Choose one routine day for",exact=False)).to_contain_text(re.compile(rf"{month} {expected_day.day}\b",re.I))
  print("PASS: routine chooser switching, All Exercises, bounded Back, newly created routine auto-selection and day continuity")
+ # Signed routine commits must see fresh owner-keyed imported CSV history.
+ occupied=(datetime.date.fromisoformat(date)-datetime.timedelta(days=51)).isoformat()
+ b_journal="pulsepilot.training-days.v1."+ids["b"]
+ b_csv="pulsepilot.account.v1."+ids["b"]+".pulsepilot.strength-csv.v1"
+ a_journal="pulsepilot.training-days.v1."+ids["a"]
+ a_csv="pulsepilot.account.v1."+ids["a"]+".pulsepilot.strength-csv.v1"
+ a_book="pulsepilot.training-routines.v1.account:"+ids["a"]
+ page.evaluate("([k,v])=>localStorage.setItem(k,JSON.stringify(v))",[a_book,review_book])
+ go("/training?date="+occupied);launch_review()
+ imported_csv=[{"id":"old-b-csv","exerciseId":routine_ids[1],"date":occupied,"weight":72.5,"unit":"kg","reps":7,"completed":False}]
+ page.evaluate("([k,v])=>navigator.locks.request(k,()=>localStorage.setItem(k,JSON.stringify(v)))",[b_csv,imported_csv])
+ read_guard=lambda:page.evaluate("keys=>keys.map(k=>localStorage.getItem(k))",[b_journal,b_csv,a_journal,a_csv])
+ prior_guard=read_guard()
+ btn("Save").click();expect(page.get_by_text("Couldn’t save this routine.",exact=False)).to_be_visible()
+ assert read_guard()==prior_guard
+ btn("Back from Log All").click()
+ # The second signed-in owner may plan on the exact same day: B's history is not A's.
+ page.evaluate("()=>{for(const k of Object.keys(localStorage))if(/^sb-.*-auth-token$/.test(k))localStorage.removeItem(k);}")
+ go("/sign-in")
+ page.get_by_placeholder("you@example.com").fill("a@example.invalid")
+ page.get_by_placeholder("At least 8 characters").fill("fictional-local-only")
+ page.get_by_text("Sign in to PulsePilot",exact=True).click()
+ btn("Account menu").wait_for()
+ go("/training?date="+occupied);launch_review();btn("Save").click()
+ expect(btn(routine_names[0])).to_be_visible()
+ verified_guard=read_guard()
+ assert verified_guard[:2]==prior_guard[:2] and verified_guard[3]==prior_guard[3]
+ assert occupied in json.loads(verified_guard[2])
+ print("PASS: fresh signed owner CSV history protects its occupied date without affecting the other owner")

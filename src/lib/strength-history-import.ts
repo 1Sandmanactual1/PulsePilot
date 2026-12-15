@@ -16,6 +16,15 @@ export async function loadImportedStrength(owner?: string) {
   return readGuestLedger(await appStorage.getItem(strengthKey(owner))).rows;
 }
 
+/** Serialize a dated plan check with the same owner-only lock used by CSV imports. */
+export async function withAccountStrengthHistory<T>(
+ owner:string, check:(rows:GuestSet[])=>Promise<T>
+):Promise<T>{
+ if(!owner)throw Error("No signed-in workout owner.");
+ const run=async()=>check(await loadImportedStrength(owner));
+ return typeof navigator!=="undefined"&&navigator.locks?await navigator.locks.request(strengthKey(owner),run):await run();
+}
+
 export function importedStrengthBrowse(rows: GuestSet[]): BrowseSet[] {
   return rows.map((row) => ({
     date: row.date, name: row.exerciseName || catalog.find((e) => e.id === row.exerciseId)?.name || row.exerciseId,

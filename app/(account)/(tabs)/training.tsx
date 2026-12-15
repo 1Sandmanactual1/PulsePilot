@@ -9,7 +9,7 @@ import {FitBodyTracker} from "@/components/FitBodyTracker";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import {FitTimedTrack} from "@/components/FitTimedTrack";
 import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,type TimedChange,type TimedHistory} from "@/lib/fit-timed-sets";
-import { importedStrengthBrowse, loadImportedStrength } from "@/lib/strength-history-import";
+import { importedStrengthBrowse, loadImportedStrength, withAccountStrengthHistory } from "@/lib/strength-history-import";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
 import {FitProgress,FitCompletion,FitDayBar,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader} from "@/components/FitTrainingShell";
@@ -1258,11 +1258,17 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
         if(freshNative.rows.some(row=>row.date===target)||freshActivities.incomplete||freshActivities.rows.some(row=>row.date===target))return false;
       }catch{return false;}
     }
-    const ok=await writeDay(target,(rows,manual)=>{
-      if(datedExercises(target,{[target]:rows},manual).length||
-        fitNotesSummary?.recentSessions.some(recent=>recent.date.slice(0,10)===target))throw Error("This date already has a workout. Nothing was overwritten.");
-      return day.exercises.map(e=>makeDatedExercise(e.name,e.category,{exerciseId:e.id,sets:e.sets.length,routineSets:e.sets}));
-    });
+    let ok=false;
+    try{
+      ok=await withAccountStrengthHistory(ownerId,async imported=>{
+        if(!alive.current||imported.some(row=>row.date===target))return false;
+        return await writeDay(target,(rows,manual)=>{
+          if(datedExercises(target,{[target]:rows},manual).length||
+            fitNotesSummary?.recentSessions.some(recent=>recent.date.slice(0,10)===target))throw Error("This date already has a workout. Nothing was overwritten.");
+          return day.exercises.map(e=>makeDatedExercise(e.name,e.category,{exerciseId:e.id,sets:e.sets.length,routineSets:e.sets}));
+        });
+      });
+    }catch{return false;}
     if(ok&&alive.current){setDiaryMessage(`${day.name} applied as planned. No sets were marked complete.`);setMode("log");}
     return ok;
   }
