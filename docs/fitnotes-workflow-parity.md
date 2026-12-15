@@ -55,3 +55,7 @@ Training’s Analysis now opens its own Breakdown and Yearly views, rather than 
 ## Persistent workout timing
 
 The dated Time Workout action persists a running timer and a saved stop time across date changes or reload, independently from the rest timer. Manual times require an explicit next-day choice for crossing midnight and are validated before saving. The saved duration appears in Training and Calendar workout details; it does not estimate elapsed time from imported cardio sets. Guest and signed-in states are separate. Phone-width tests cover reload, date navigation, manual midnight, calendar readback, and isolation. Auto-start, auto-stop, OS timer notifications, and Analysis duration charts remain separate.
+
+## Selective workout sharing
+
+The dated Share Workout command opens a picker first. Choose exercises or individual completed sets, optionally include volume and set totals, and then explicitly Share or Cancel. Unselected rows, account information, and the workout comment are not exported. Synthetic browser checks verified one selected exercise in the actual text download, totals, canceled flow, and separate guest entry. Production smoke checks use Cancel only; the platform share sheet itself varies by device.

@@ -583,8 +583,7 @@ function GuestScreen() {
 
       {mode === "log" ? <>
         <FitDayBar label={date===today?"Today":labelGuestDay(date)} onToday={()=>chooseDay(localDay())}
-          workout={{scope:"guest",date,shareText:[date,...browseRows.filter(row=>row.date===date&&row.completed!==false&&!row.summaryOnly)
-            .map(row=>[row.name,row.weight===undefined?null:`${row.weight} ${row.unit}`,row.reps===undefined?null:`${row.reps} reps`,row.seconds===undefined?null:`${row.seconds} seconds`].filter(Boolean).join(" · "))].join("\n")}}
+          workout={{scope:"guest",date,shareRows:browseRows}}
           previous={{label:"Previous day",icon:"chevron-back",action:()=>chooseDay(stepGuestDay(date,-1)),disabled:dateLocked}}
           next={{label:"Next day",icon:"chevron-forward",action:()=>chooseDay(stepGuestDay(date,1)),disabled:dateLocked||date>=today}}
           calendar={{label:"Calendar",icon:"calendar-outline",action:()=>go("calendar"),disabled:dateLocked}}

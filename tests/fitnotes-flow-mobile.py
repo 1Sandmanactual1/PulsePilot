@@ -522,3 +522,26 @@ with sync_playwright() as p:
  expect(page.get_by_text("250.000034 lbs",exact=True)).to_have_count(0)
  assert read(journal)==raw_precision
  print("PASS: noisy planned weight and real fractional kg display with unchanged stored history")
+ # Sharing is opt-in at the final action, and writes only the selected synthetic text.
+ go("/training?date="+earlier)
+ btn("Workout options").click();btn("Share Workout").click()
+ expect(page.get_by_role("heading",name="Share Workout",exact=True)).to_be_visible()
+ btn("Cancel").click()
+ expect(page.get_by_role("heading",name="Training",exact=True)).to_be_visible()
+ btn("Workout options").click();btn("Share Workout").click()
+ page.get_by_role("checkbox",name="Fictional Native Squat",exact=True).click()
+ page.get_by_role("checkbox",name="Running (Outdoor)",exact=True).click()
+ expect(page.get_by_role("checkbox",name=exercise+" set 1",exact=True)).to_be_checked()
+ btn("Options").click()
+ page.get_by_role("checkbox",name="Total Sets",exact=True).click()
+ page.get_by_role("checkbox",name="Total Workout Volume",exact=True).click()
+ btn("Done").click()
+ with page.expect_download() as item:
+  btn("Share").click()
+ payload=Path(item.value.path()).read_text()
+ assert exercise in payload and "Total sets: 1" in payload and "97 lb × 8 reps" in payload and "Total workout volume: 776 lb" in payload,payload
+ assert "Fictional Native Squat" not in payload and "Running (Outdoor)" not in payload and "Original note survives" not in payload,payload
+ go("/guest?day="+earlier);btn("Workout options").click();btn("Share Workout").click()
+ expect(page.get_by_role("heading",name="Share Workout",exact=True)).to_be_visible()
+ expect(page.get_by_role("checkbox",name="Barbell Bench Press",exact=True)).to_be_visible();btn("Cancel").click()
+ print("PASS: share picker cancel, checked-set selection, optional totals, guest wiring and exact fictional download")

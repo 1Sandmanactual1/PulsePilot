@@ -1,6 +1,8 @@
+import {FitWorkoutShare} from "@/components/FitWorkoutShare";
+import type {BrowseSet} from "@/lib/workout-browse";
 import {FitWorkoutTime} from "@/components/FitWorkoutTime";
 import {useEffect,useRef,useState,type ReactNode} from "react";
-import {Modal,PanResponder,Pressable,ScrollView,Share,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
+import {Modal,PanResponder,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
 import Svg, {Circle} from "react-native-svg";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {appStorage} from "@/lib/storage";
@@ -17,16 +19,16 @@ export function FitCommand({command,small=false}:{command:Command;small?:boolean
  </Pressable>;
 }
 export function FitDayBar({label,onToday,previous,next,calendar,add,menu,children,workout}:{
- label:string;onToday:()=>void;previous:Command;next:Command;calendar:Command;add:Command;menu:Command[];children?:ReactNode;workout?:{scope:string;date:string;shareText:string};
+ label:string;onToday:()=>void;previous:Command;next:Command;calendar:Command;add:Command;menu:Command[];children?:ReactNode;workout?:{scope:string;date:string;shareRows:readonly BrowseSet[]};
 }){
- const {colors}=useGuestAppearance();const [show,setShow]=useState(false);const [timerTicket,setTimerTicket]=useState(0);
+ const {colors}=useGuestAppearance();const [show,setShow]=useState(false);const [timerTicket,setTimerTicket]=useState(0);const [shareOpen,setShareOpen]=useState(false);
  const [anchor,setAnchor]=useState({top:75,right:12});const menuAnchor=useRef<View>(null);const windowSize=useWindowDimensions();
  const [noteOpen,setNoteOpen]=useState(false),[note,setNote]=useState(""),[noteSaved,setNoteSaved]=useState(""),[notice,setNotice]=useState(""),[noteReady,setNoteReady]=useState(false),[noteBusy,setNoteBusy]=useState(false);
  const noteKey=workout?`pulsepilot.workout-note.v1.${encodeURIComponent(workout.scope)}.${workout.date}`:null;
  const noteMap=useRef({key:noteKey,generation:0});
  useEffect(()=>{
    const generation=noteMap.current.generation+1;noteMap.current={key:noteKey,generation};
-   setNoteOpen(false);setNote("");setNoteSaved("");setNotice("");setNoteReady(false);setNoteBusy(false);
+   setShareOpen(false);setNoteOpen(false);setNote("");setNoteSaved("");setNotice("");setNoteReady(false);setNoteBusy(false);
    if(!noteKey)return;
    void appStorage.getItem(noteKey).then(value=>{if(noteMap.current.generation===generation){setNote(value??"");setNoteSaved(value??"");setNoteReady(true);}}).catch(()=>{
      if(noteMap.current.generation===generation)setNotice("Couldn’t load this workout comment.");
@@ -39,15 +41,6 @@ export function FitDayBar({label,onToday,previous,next,calendar,add,menu,childre
   try{await appStorage.setItem(noteKey,note.trim());if(noteMap.current.generation===generation){setNoteSaved(note.trim());setNoteOpen(false);}}
   catch{if(noteMap.current.generation===generation)setNotice("Couldn’t save the workout comment. Try again.");}
   finally{if(noteMap.current.generation===generation)setNoteBusy(false);}
- }
- async function shareWorkout(){
-  if(!workout)return;
-  const message=[workout.shareText,noteSaved].filter(Boolean).join("\n\n");
-  if(typeof navigator!=="undefined"&&typeof navigator.share==="function"){
-    try{await navigator.share({title:"PulsePilot workout",text:message});}catch(e){if((e as Error).name!=="AbortError")setNotice("Couldn’t open the sharing menu.");}
-  }else if(typeof document!=="undefined"){
-    const url=URL.createObjectURL(new Blob([message],{type:"text/plain"}));const a=document.createElement("a");a.href=url;a.download=`workout-${workout.date}.txt`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
-  }else await Share.share({message}).catch(()=>setNotice("Couldn’t open the sharing menu."));
  }
  const swipe=PanResponder.create({
   onMoveShouldSetPanResponder:(_,g)=>Math.abs(g.dx)>25&&Math.abs(g.dx)>Math.abs(g.dy)*2,
@@ -78,7 +71,7 @@ export function FitDayBar({label,onToday,previous,next,calendar,add,menu,childre
       {menu.filter(item=>item.label==="Settings"||/copy workout/i.test(item.label)).map(item=><FitListRow key={item.label} name={item.label} icon={item.icon} disabled={item.disabled} onPress={()=>{setShow(false);item.action();}}/>)}
       {workout?<FitListRow name="Comment Workout" icon="chatbubble-outline" disabled={!noteReady} onPress={()=>{setShow(false);setNote(noteSaved);setNotice("");setNoteOpen(true);}}/>:null}
       <FitListRow name="Time Workout" icon="stopwatch-outline" onPress={()=>{setShow(false);setTimerTicket(ticket=>ticket+1);}}/>
-      {workout?<FitListRow name="Share Workout" icon="share-outline" onPress={()=>{setShow(false);void shareWorkout();}}/>:null}
+      {workout?<FitListRow name="Share Workout" icon="share-outline" onPress={()=>{setShow(false);setShareOpen(true);}}/>:null}
       {menu.filter(item=>item.label!=="Settings"&&!/copy workout/i.test(item.label)).map(item=><FitListRow key={item.label} name={item.label} icon={item.icon} disabled={item.disabled} onPress={()=>{setShow(false);item.action();}}/>)}
      </ScrollView>
     </View>
@@ -95,6 +88,7 @@ export function FitDayBar({label,onToday,previous,next,calendar,add,menu,childre
    </View></View>
   </Modal>
   {noteSaved?<Text style={{color:colors.muted,padding:10}}>{noteSaved}</Text>:null}
+  {workout&&shareOpen?<FitWorkoutShare key={workout.date} day={workout.date} rows={workout.shareRows} onClose={()=>setShareOpen(false)}/>:null}
   {workout?<FitWorkoutTime scope={workout.scope} day={workout.date} ticket={timerTicket}/>:null}
   {children}
  </View>;

@@ -787,8 +787,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     return (
       <ScreenContainer>
         <FitDayBar label={getRelativeDayLabel(selectedDate)} onToday={()=>openLogDate(localDay())}
-          workout={{scope:"account:"+ownerId,date:selectedDateIso,shareText:[selectedDateIso,...browseRows.filter(row=>row.date===selectedDateIso&&row.completed!==false&&!row.summaryOnly)
-            .map(row=>[row.name,row.weight===undefined?null:`${row.weight} ${row.unit}`,row.reps===undefined?null:`${row.reps} reps`,row.seconds===undefined?null:`${row.seconds} seconds`].filter(Boolean).join(" · "))].join("\n")}}
+          workout={{scope:"account:"+ownerId,date:selectedDateIso,shareRows:browseRows}}
           previous={{label:"Previous workout date",icon:"chevron-back",action:()=>openLogDate(toIsoDate(previousDate)),disabled:dateBusy}}
           next={{label:"Next workout date",icon:"chevron-forward",action:()=>openLogDate(toIsoDate(nextDate)),disabled:dateBusy}}
           calendar={{label:"Calendar",icon:"calendar-outline",action:()=>openBrowser()}}
