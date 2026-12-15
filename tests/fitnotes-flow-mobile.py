@@ -666,3 +666,63 @@ with sync_playwright() as p:
  check(2).click();expect(check(2)).to_be_checked()
  expect(page.get_by_role("heading",name="Next exercise",exact=True)).to_have_count(0)
  print("PASS: next planned exercise prompt after durable final set, dismiss/reload, explicit no-write navigation and last exercise no prompt")
+ # Both roles: reorder in a named template, not in tracked workout data.
+ routine_day=(datetime.date.fromisoformat(date)-datetime.timedelta(days=48)).isoformat()
+ routine_names=["Flat Barbell Bench Press","Floor Press","Incline Barbell Bench Press"]
+ routine_ids=["flat-barbell-bench-press","floor-press","incline-barbell-bench-press"]
+ routine_presets=[{"id":e,"name":n,"category":"Chest","sets":[{"weightLb":45+i*10,"reps":8+i}]} for i,(e,n) in enumerate(zip(routine_ids,routine_names))]
+ routine_book=[{"id":"routine-reorder","name":"Fixture Ordering","days":[{"id":"focus","name":"Fixture Push","exercises":routine_presets},{"id":"control","name":"Fixture Other","exercises":routine_presets[:1]}]}]
+ routine_signed="pulsepilot.training-routines.v1.account:"+ids["b"]
+ routine_guest="pulsepilot.training-routines.v1.guest"
+ page.evaluate("([a,b,v])=>{localStorage.setItem(a,JSON.stringify(v));localStorage.setItem(b,JSON.stringify(v));}",[routine_signed,routine_guest,routine_book])
+ def edit_fixture_routine(path):
+  go(path);btn("Add Exercise").click();btn("Choose exercise list or routine").click();btn("Routine: Fixture Ordering").click();btn("Edit Routine").click()
+ def routine_lines():
+  return page.locator("[aria-label^='Drag to reorder ']:visible").evaluate_all("(rows)=>rows.map(r=>r.getAttribute('aria-label'))")[:3]
+ def expected_order(names):
+  assert routine_lines()==["Drag to reorder "+n for n in names],routine_lines()
+ def drag_routine(first,last,touch):
+  f=page.get_by_label("Drag to reorder "+first,exact=True).first
+  t=page.get_by_label("Drag to reorder "+last,exact=True).first
+  f.scroll_into_view_if_needed();t.scroll_into_view_if_needed()
+  start=f.bounding_box();end=t.bounding_box()
+  x=start["x"]+start["width"]/2;y=start["y"]+start["height"]/2
+  yy=end["y"]+end["height"]/2
+  if touch:
+   cdp=context.new_cdp_session(page)
+   cdp.send("Input.dispatchTouchEvent",{"type":"touchStart","touchPoints":[{"x":x,"y":y}]})
+   for i in range(1,7):
+    cdp.send("Input.dispatchTouchEvent",{"type":"touchMove","touchPoints":[{"x":x,"y":y+(yy-y)*i/6}]})
+   cdp.send("Input.dispatchTouchEvent",{"type":"touchEnd","touchPoints":[]})
+   cdp.detach()
+  else:
+   page.mouse.move(x,y);page.mouse.down();page.mouse.move(x,yy,steps=7);page.mouse.up()
+ for route,key,other,touch in (("/training?date="+routine_day,routine_signed,routine_guest,False),("/guest?day="+routine_day,routine_guest,routine_signed,True)):
+  edit_fixture_routine(route)
+  expected_order(routine_names)
+  expect(btn("Move "+routine_names[0]+" up").first).to_be_disabled()
+  expect(btn("Move "+routine_names[2]+" down").first).to_be_disabled()
+  drag_routine(routine_names[0],routine_names[1],touch)
+  expected_order([routine_names[1],routine_names[0],routine_names[2]])
+  btn("Move "+routine_names[1]+" down").first.click();expected_order(routine_names)
+  btn("Move "+routine_names[1]+" up").first.click()
+  other_bytes=page.evaluate("k=>localStorage.getItem(k)",other)
+  old_bytes=page.evaluate("k=>localStorage.getItem(k)",key)
+  assert json.loads(old_bytes)==routine_book
+  btn("Save Routine").click()
+  expect(btn("Log Fixture Push as planned")).to_be_visible()
+  moved_data=page.evaluate("k=>JSON.parse(localStorage.getItem(k))",key)
+  assert moved_data[0]["days"][0]["exercises"]==[routine_presets[1],routine_presets[0],routine_presets[2]]
+  assert moved_data[0]["days"][1]==routine_book[0]["days"][1]
+  assert page.evaluate("k=>localStorage.getItem(k)",other)==other_bytes
+  edit_fixture_routine(route)
+  expected_order([routine_names[1],routine_names[0],routine_names[2]])
+  btn("Move "+routine_names[1]+" down").first.click();btn("Back from Edit Routine").click()
+  expect(btn("Log Fixture Push as planned")).to_be_visible()
+  assert page.evaluate("k=>JSON.parse(localStorage.getItem(k))",key)==moved_data
+  btn("Back from Fixture Ordering").click();expect(btn("Choose exercise list or routine")).to_be_visible()
+  btn("Choose exercise list or routine").click();btn("Routine: Fixture Ordering").click()
+  btn("Log Fixture Push as planned").click()
+  expect(btn(routine_names[1])).to_be_visible()
+  assert btn(routine_names[1]).bounding_box()["y"]<btn(routine_names[0]).bounding_box()["y"]
+ print("PASS: pointer and touch routine reordering, accessible controls, save/reload/back, scoped templates and Log Day order")

@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {moveRoutineExercise,routineDropTarget} from "../src/lib/fit-routine-order.ts";
+import {saveRoutine,routineStorageKey} from "../src/lib/training-routines.ts";
+test("reorders the existing exact IDs only, with a bounded same-day drop",()=>{
+ const original=[{id:"A",name:"Same label",sets:[{weightLb:65,reps:8}]},{id:"B",name:"Same label",sets:[{weightLb:25,reps:10}]},{id:"C",name:"third",sets:[]}];
+ const changed=moveRoutineExercise(original,"B","A");
+ assert.deepEqual(changed,[original[1],original[0],original[2]]);
+ assert.equal(changed[0],original[1]);
+ assert.deepEqual(original.map(r=>r.id),["A","B","C"]);
+ assert.equal(moveRoutineExercise(original,"B","other-day"),null);
+ const bounds=[{id:"A",top:40,height:70},{id:"B",top:112,height:70}];
+ assert.equal(routineDropTarget(bounds,45,true),"A");
+ assert.equal(routineDropTarget(bounds,45,false),null);
+ assert.equal(routineDropTarget(bounds,193,true),null);
+});
+test("explicit save retains other days, other scopes and data, stale save refuses",async()=>{
+ const owner="account:11111111-1111-4111-8111-111111111111";
+ const a={id:"A",name:"A",category:"Chest",sets:[{weightLb:100,reps:8}]},b={id:"B",name:"B",category:"Back",sets:[{weightLb:50,reps:12}]};
+ const original={id:"work",name:"Work",days:[{id:"d1",name:"Day One",exercises:[a,b]},{id:"d2",name:"Day Two",exercises:[b,a]}]};
+ const records=new Map([[routineStorageKey(owner),JSON.stringify([original])],[routineStorageKey("guest"),JSON.stringify([original])],["history","unmodified"]]);
+ const store={async getItem(k){return records.get(k)??null;},async setItem(k,v){records.set(k,v);}};
+ const changed={...original,days:[{...original.days[0],exercises:moveRoutineExercise(original.days[0].exercises,"B","A")},original.days[1]]};
+ const saved=await saveRoutine(store,owner,changed,original);
+ assert.deepEqual(saved[0].days[1],original.days[1]);
+ assert.equal(records.get(routineStorageKey("guest")),JSON.stringify([original]));
+ assert.equal(records.get("history"),"unmodified");
+ assert.deepEqual(JSON.parse(records.get(routineStorageKey(owner)))[0].days[0].exercises,[b,a]);
+ await assert.rejects(saveRoutine(store,owner,original,original),/changed in another tab/);
+});

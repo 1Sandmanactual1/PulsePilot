@@ -1,3 +1,5 @@
+import {FitRoutineDragHandle} from "@/components/FitRoutineDragHandle";
+import {moveRoutineExercise,type RoutineRowBounds} from "@/lib/fit-routine-order";
 import {useEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {Modal,ScrollView,TextInput,View,Text,StyleSheet} from "react-native";
 import {FitCommand,FitListRow,FitPickerHeader} from "@/components/FitTrainingShell";
@@ -17,6 +19,22 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
  const [draft,setDraft]=useState<Routine|null>(null),[source,setSource]=useState<Routine|null>(null),[dayId,setDayId]=useState("");
  const [entry,setEntry]=useState<RoutineExercise|null>(null),[setFields,setSetFields]=useState<Array<{weight:string;reps:string}>>([]);
  const [query,setQuery]=useState(""),[category,setCategory]=useState(""),[limit,setLimit]=useState(45),[busy,setBusy]=useState(false);
+ const rowViews=useRef(new Map<string,View>());
+ const rowKey=(did:string,eid:string)=>JSON.stringify([did,eid]);
+ function measureDay(day:RoutineDay,done:(rows:RoutineRowBounds[])=>void){
+  void Promise.all(day.exercises.map(e=>new Promise<RoutineRowBounds|null>(resolve=>{
+    const row=rowViews.current.get(rowKey(day.id,e.id));
+    if(!row){resolve(null);return;}
+    row.measureInWindow((x,y,w,h)=>resolve(w>0&&h>0?{id:e.id,top:y,height:h}:null));
+  }))).then(rows=>done(rows.filter((r):r is RoutineRowBounds=>r!==null)));
+ }
+ function reorder(did:string,eid:string,target:string){
+   if(gate.current)return;
+   patchDay(did,d=>{
+     const next=moveRoutineExercise(d.exercises,eid,target);
+     return next?{...d,exercises:next}:d;
+   });
+ }
  const gate=useRef(false);
  useEffect(()=>{
   let active=true;
@@ -94,9 +112,20 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
      onChangeText={notes=>setDraft({...draft,notes})} style={[s.input,{color:colors.text,borderColor:colors.border}]}/>
    {draft.days.map(d=><View key={d.id} style={[s.section,{borderColor:colors.border}]}>
     {input("Routine day name",d.name,value=>patchDay(d.id,x=>({...x,name:value})))}
-    {d.exercises.map(e=><View key={e.id}>
-     <FitListRow name={e.name} sub={e.sets.length?`${e.sets.length} predefined sets`:"Log sets as you go"} onPress={()=>{setDayId(d.id);sets(e);}}/>
-     <FitListRow name={`Remove ${e.name} from ${d.name}`} onPress={()=>patchDay(d.id,x=>({...x,exercises:x.exercises.filter(v=>v.id!==e.id)}))}/>
+    {d.exercises.map((e,index)=><View key={e.id} collapsable={false} ref={row=>{
+      const key=rowKey(d.id,e.id);if(row)rowViews.current.set(key,row);else rowViews.current.delete(key);
+     }} style={s.exerciseRow}>
+     <View style={s.exerciseHead}>
+      <FitRoutineDragHandle name={e.name} disabled={busy||panel!=="edit"||d.exercises.length<2} measure={done=>measureDay(d,done)} move={target=>reorder(d.id,e.id,target)}/>
+      <View style={{flex:1,minWidth:0}}>
+       <FitListRow name={e.name} sub={e.sets.length?`${e.sets.length} predefined sets`:"Log sets as you go"} disabled={busy} onPress={()=>{setDayId(d.id);sets(e);}}/>
+      </View>
+     <View style={s.orderActions}>
+      <FitCommand small command={{label:`Move ${e.name} up`,icon:"chevron-up",disabled:busy||index===0,action:()=>{const target=d.exercises[index-1];if(target)reorder(d.id,e.id,target.id);}}}/>
+      <FitCommand small command={{label:`Move ${e.name} down`,icon:"chevron-down",disabled:busy||index===d.exercises.length-1,action:()=>{const target=d.exercises[index+1];if(target)reorder(d.id,e.id,target.id);}}}/>
+     </View>
+     </View>
+     <FitListRow name={`Remove ${e.name} from ${d.name}`} disabled={busy} onPress={()=>patchDay(d.id,x=>({...x,exercises:x.exercises.filter(v=>v.id!==e.id)}))}/>
     </View>)}
     <FitListRow name={`Add exercise to ${d.name.trim()||"this day"}`} icon="add" disabled={d.exercises.length>=60||busy} onPress={()=>pick(d)}/>
     {draft.days.length>1?<FitListRow name={`Remove ${d.name} section`} disabled={busy} onPress={()=>setDraft({...draft,days:draft.days.filter(x=>x.id!==d.id)})}/>:null}
@@ -148,4 +177,4 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
   </>:null}
  </View>;
 }
-const s=StyleSheet.create({overlay:{flex:1,alignItems:"center",justifyContent:"center",padding:12,backgroundColor:"rgba(0,0,0,0.6)"},dialog:{width:"100%",maxWidth:460,maxHeight:"86%",borderWidth:1,borderRadius:8,paddingVertical:8},dialogActions:{flexDirection:"row",flexWrap:"wrap",justifyContent:"space-around"},page:{gap:8},section:{borderWidth:1,marginHorizontal:6,paddingVertical:6,gap:4},input:{marginHorizontal:8,minHeight:44,paddingHorizontal:10,borderBottomWidth:1,fontSize:15},description:{paddingHorizontal:10,paddingVertical:4,fontSize:14}});
+const s=StyleSheet.create({exerciseRow:{gap:2,paddingVertical:4},exerciseHead:{flexDirection:"row",gap:6,alignItems:"center"},orderActions:{flexDirection:"row",alignItems:"center",gap:2},overlay:{flex:1,alignItems:"center",justifyContent:"center",padding:12,backgroundColor:"rgba(0,0,0,0.6)"},dialog:{width:"100%",maxWidth:460,maxHeight:"86%",borderWidth:1,borderRadius:8,paddingVertical:8},dialogActions:{flexDirection:"row",flexWrap:"wrap",justifyContent:"space-around"},page:{gap:8},section:{borderWidth:1,marginHorizontal:6,paddingVertical:6,gap:4},input:{marginHorizontal:8,minHeight:44,paddingHorizontal:10,borderBottomWidth:1,fontSize:15},description:{paddingHorizontal:10,paddingVertical:4,fontSize:14}});
