@@ -1,3 +1,4 @@
+import {FitRoutineLogReview} from "@/components/FitRoutineLogReview";
 import {FitRoutineDragHandle} from "@/components/FitRoutineDragHandle";
 import {moveRoutineExercise,type RoutineRowBounds} from "@/lib/fit-routine-order";
 import {useEffect,useMemo,useRef,useState,type ReactNode} from "react";
@@ -17,6 +18,7 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
  const {colors}=useGuestAppearance(),[book,setBook]=useState<Routine[]>([]),[panel,setPanel]=useState<Panel>("list");
  const [status,setStatus]=useState<"loading"|"ready"|"error">("loading"),[notice,setNotice]=useState("");
  const [draft,setDraft]=useState<Routine|null>(null),[source,setSource]=useState<Routine|null>(null),[dayId,setDayId]=useState("");
+ const [review,setReview]=useState<{scope:string;dateLabel:string;day:RoutineDay}|null>(null);
  const [entry,setEntry]=useState<RoutineExercise|null>(null),[setFields,setSetFields]=useState<Array<{weight:string;reps:string}>>([]);
  const [query,setQuery]=useState(""),[category,setCategory]=useState(""),[limit,setLimit]=useState(45),[busy,setBusy]=useState(false);
  const rowViews=useRef(new Map<string,View>());
@@ -76,13 +78,6 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
   }catch(e){setNotice(e instanceof Error?e.message:"Routine not saved.");}
   finally{gate.current=false;setBusy(false);}
  }
- async function apply(d:RoutineDay){
-  if(!d.exercises.length||gate.current)return;
-  gate.current=true;setBusy(true);
-  try{if(!await onApply(d))setNotice("This routine wasn’t applied. Choose an empty date so your existing workout stays unchanged.");}
-  catch{setNotice("This routine wasn’t applied. Your saved workout wasn’t changed.");}
-  finally{gate.current=false;setBusy(false);}
- }
  function back(){
   if(busy)return;setNotice("");
   if(panel==="list")onBack();
@@ -93,6 +88,10 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
  }
  const label=panel==="list"?"Routines":panel==="edit"?(source?"Edit Routine":"New Routine"):
   panel==="picker"?(category||"Select Exercise"):panel==="sets"?"Predefined Sets":draft?.name||"Routine";
+ if(review?.scope===scope&&review.dateLabel===dateLabel){
+  return <FitRoutineLogReview key={JSON.stringify([scope,dateLabel,review.day.id])} day={review.day}
+   dateLabel={dateLabel} onBack={()=>setReview(null)} onSave={onApply}/>;
+ }
  return <View style={[s.page,{backgroundColor:colors.card}]}>
   <FitPickerHeader title={label} back={{label:"Back from "+label,icon:"chevron-back",disabled:busy,action:back}}
    addLabel={panel==="run"?"Edit Routine":"Create routine"}
@@ -172,7 +171,7 @@ export function TrainingRoutineEditor({scope,dateLabel,choices,initial,onBack,on
    {draft.days.map(d=><View key={d.id} style={[s.section,{borderColor:colors.border}]}>
     <Text accessibilityRole="header" style={[s.description,{color:colors.text}]}>{d.name}</Text>
     {d.exercises.map(e=><Text key={e.id} style={[s.description,{color:colors.muted}]}>{e.name}{e.sets.length?` · ${e.sets.length} planned sets`:""}</Text>)}
-    <FitListRow name={`Log ${d.name} as planned`} disabled={busy||!d.exercises.length} icon="add" onPress={()=>void apply(d)}/>
+    <FitListRow name={`Log ${d.name} as planned`} disabled={busy||!d.exercises.length} icon="add" onPress={()=>setReview({scope,dateLabel,day:d})}/>
    </View>)}
   </>:null}
  </View>;

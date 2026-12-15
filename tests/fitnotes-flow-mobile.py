@@ -722,7 +722,52 @@ with sync_playwright() as p:
   assert page.evaluate("k=>JSON.parse(localStorage.getItem(k))",key)==moved_data
   btn("Back from Fixture Ordering").click();expect(btn("Choose exercise list or routine")).to_be_visible()
   btn("Choose exercise list or routine").click();btn("Routine: Fixture Ordering").click()
-  btn("Log Fixture Push as planned").click()
+  btn("Log Fixture Push as planned").click();expect(btn("Back from Log All")).to_be_visible();btn("Save").click()
   expect(btn(routine_names[1])).to_be_visible()
   assert btn(routine_names[1]).bounding_box()["y"]<btn(routine_names[0]).bounding_box()["y"]
  print("PASS: pointer and touch routine reordering, accessible controls, save/reload/back, scoped templates and Log Day order")
+
+ # Log All is a dated, no-write-until-save review and does not edit the saved routine.
+ review_date=(datetime.date.fromisoformat(date)-datetime.timedelta(days=49)).isoformat()
+ review_values=[{**routine_presets[0],"sets":[{"weightLb":45,"reps":8},{"weightLb":55,"reps":9}]},routine_presets[1],{**routine_presets[2],"sets":[]}]
+ review_book=[{"id":"routine-reorder","name":"Fixture Ordering","days":[{"id":"focus","name":"Fixture Push","exercises":review_values}]}]
+ page.evaluate("([a,b,v])=>{localStorage.setItem(a,JSON.stringify(v));localStorage.setItem(b,JSON.stringify(v));}",[routine_signed,routine_guest,review_book])
+ for route,book,ledger,sets_key,signed in (("/training?date="+review_date,routine_signed,"pulsepilot.training-days.v1."+ids["b"],"pulsepilot.manual-sets.v1."+ids["b"],True),("/guest?day="+review_date,routine_guest,"pulsepilot.guest-training-layout.v1","pulsepilot.guest-workouts.v1",False)):
+  def current_work():
+   return page.evaluate("keys=>keys.map(k=>localStorage.getItem(k))",[book,ledger,sets_key])
+  def launch_review():
+   btn("Add Exercise").click()
+   if not btn("Log Fixture Push as planned").is_visible():
+    btn("Choose exercise list or routine").click();btn("Routine: Fixture Ordering").click()
+   btn("Log Fixture Push as planned").click()
+   expect(btn("Back from Log All")).to_be_visible()
+  def include(name):
+   return page.get_by_role("checkbox",name="Include "+name,exact=True)
+  go(route);launch_review();before=current_work()
+  for name in routine_names:include(name).click()
+  expect(btn("Save")).to_be_disabled()
+  btn("Back from Log All").click();expect(btn("Log Fixture Push as planned")).to_be_visible()
+  assert current_work()==before
+  btn("Log Fixture Push as planned").click()
+  include(routine_names[0]+" set 2").click();include(routine_names[1]).click()
+  btn("Edit").click()
+  reps=page.get_by_role("textbox",name=routine_names[0]+" set 1 reps",exact=True)
+  reps.fill("0");btn("Save").click();expect(page.get_by_text("positive whole reps",exact=False)).to_be_visible()
+  assert current_work()==before
+  reps.fill("12")
+  btn("Save").click()
+  expect(btn(routine_names[0])).to_be_visible();expect(btn(routine_names[2])).to_be_visible();expect(btn(routine_names[1])).to_have_count(0)
+  after=current_work()
+  assert after[0]==before[0] and after[2]==before[2]
+  data=json.loads(after[1])
+  if signed:
+   planned=data[review_date]
+   assert [e["exerciseId"] for e in planned]==[routine_ids[0],routine_ids[2]]
+   assert [e["routineSets"] for e in planned]==[[{"weightLb":45,"reps":12}],[{}]]
+  else:
+   assert data["days"][review_date]==[routine_ids[0],routine_ids[2]]
+   assert data["routinePlans"][review_date]=={routine_ids[0]:[{"weightLb":45,"reps":12}],routine_ids[2]:[{}]}
+  launch_review();btn("Save").click()
+  expect(page.get_by_text("Couldn’t save this routine.",exact=False)).to_be_visible()
+  assert current_work()==after
+ print("PASS: guest and signed-in Log All review, selection/validation, same-date save, blank plan, cancel and no duplicate")
