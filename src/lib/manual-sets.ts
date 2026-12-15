@@ -12,6 +12,7 @@ export type SetChange =
   | { type: "add"; set: LoggedSet }
   | { type: "edit"; id: string; fields: SetFields }
   | { type: "toggle"; id: string }
+  | { type: "comment"; id: string; comment: string }
   | { type: "delete"; id: string };
 
 export function manualSetsKey(ownerId: string) {
@@ -65,10 +66,11 @@ export function applySetChange(history: LoggedSetHistory, key: string, change: S
   } else {
     if (!existing.some((set) => set.id === change.id)) throw new Error("That set no longer exists.");
     if (change.type === "edit" && !validFields(change.fields)) throw new Error("Enter valid weight and reps.");
+    if (change.type === "comment" && (typeof change.comment!=="string"||change.comment.length>500))throw Error("Comments may contain up to 500 characters.");
     next = change.type === "delete" ? existing.filter((set) => set.id !== change.id)
       : existing.map((set) => set.id !== change.id ? set : change.type === "toggle"
         ? { ...set, completed: !set.completed }
-        : { ...set, ...change.fields });
+        : change.type === "comment" ? { ...set, comment: change.comment || undefined } : { ...set, ...change.fields });
   }
   if (next.length) return { ...history, [key]: next };
   const result = { ...history };

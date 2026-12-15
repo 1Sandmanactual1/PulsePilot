@@ -1,3 +1,4 @@
+import {FitDayBar,FitEmpty,FitListRow,FitTrackTabs,FitRestTimer,FitCommand,FitSetNote,FitPickerHeader} from "@/components/FitTrainingShell";
 import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
 import {exerciseKey,nativeBrowseRows,type BrowseSet} from "@/lib/workout-browse";
@@ -72,6 +73,9 @@ function GuestScreen() {
   const [reviewDate,setReviewDate]=useState<string>();
   const [reviewExercise,setReviewExercise]=useState<{key:string;tab:"Records"|"Stats"|"Goals"}>();
   const [libraryReturn,setLibraryReturn]=useState<"log"|"exercise">("log");
+  const [copyMode,setCopyMode]=useState(false);
+  const [copySource,setCopySource]=useState<string>();
+  const [overflowImport,setOverflowImport]=useState(()=>start==="import"||start==="map");
   const [returnTo,setReturnTo]=useState<Mode>("log");
   const [extraRows,setExtraRows]=useState<BrowseSet[]>([]);
   const [browseIncomplete,setBrowseIncomplete]=useState(false);
@@ -167,24 +171,24 @@ function GuestScreen() {
   const completedToday = dayRows.filter((row) => row.completed !== false).length;
 
   async function persist(key: string, next: unknown, done: () => void) {
-    if (readStatus !== "ready" || savingRef.current || (key === GUEST_TRAINING_KEY && layoutUnavailable)) return;
+    if (readStatus !== "ready" || savingRef.current || (key === GUEST_TRAINING_KEY && layoutUnavailable)) return false;
     savingRef.current = true;
     setSaving(true);
     try {
       const serialized=JSON.stringify(next);
       const write=async()=>{
         if(key===GUEST_WORKOUT_KEY && await appStorage.getItem(key)!==rawLedger.current) {
-          setNotice("The workout log changed in another tab. Reload before saving."); return;
+          setNotice("The workout log changed in another tab. Reload before saving."); return false;
         }
         await appStorage.setItem(key,serialized);
         if(key===GUEST_WORKOUT_KEY) rawLedger.current=serialized;
-        done();
+        done();return true;
       };
       if (key===GUEST_WORKOUT_KEY && Platform.OS==="web" && typeof navigator!=="undefined" && navigator.locks) {
-        await navigator.locks.request(GUEST_WORKOUT_KEY,write);
-      } else await write();
+        return await navigator.locks.request(GUEST_WORKOUT_KEY,write);
+      } else return await write();
     }
-    catch { setNotice("Couldn’t save on this device. Your prior log and current inputs haven’t changed."); }
+    catch { setNotice("Couldn’t save on this device. Your prior log and current inputs haven’t changed."); return false; }
     finally { savingRef.current = false; setSaving(false); }
   }
 
@@ -210,7 +214,7 @@ function GuestScreen() {
     if(start!=="workout-file"||!ticket)return;
     const file=takeGuestCsv(ticket);
     if(!file)return;
-    setMode("log");setImportOpen(true);setMapOpen(true);setSelectedCsv(file);
+    setMode("log");setOverflowImport(true);setImportOpen(true);setMapOpen(true);setSelectedCsv(file);
   },[start,ticket]);
   function commitImport() {
     if(!importBatch||!importPlan||importPlan.duplicate||dateLocked||importBusy||(importPlan.overlaps.length&&!importReview))return;
@@ -237,7 +241,7 @@ function GuestScreen() {
     setGroupOnDay(null);
     setNotice("");
     setPendingDelete(null);
-    if (next === "calendar") {setReviewDate(undefined);setReviewExercise(undefined);setReturnTo("log");}
+    if (next === "calendar") {setCopyMode(false);setReviewDate(undefined);setReviewExercise(undefined);setReturnTo("log");}
     if (next === "library") { setQuery(""); setCategory(null); }
     setMode(next);
   }
@@ -246,7 +250,7 @@ function GuestScreen() {
     const actualToday = localDay();
     if (dateLocked || day > actualToday) return;
     setToday(actualToday);
-    setChosenDay(day === actualToday ? null : day);
+    setChosenDay(day === actualToday ? null : day);setCopySource(undefined);
     setGroupSelection(null);
     setGroupOnDay(null);
     setPendingDelete(null);
@@ -371,23 +375,30 @@ function GuestScreen() {
     const name = entry?.name ?? importedName(id) ?? "previously logged exercise";
     const sets = dayRows.filter((row) => row.exerciseId === id);
     const selectedForGroup = activeSelection?.includes(id) ?? false;
-    return <View key={id} style={styles.setRow}>
-      <View style={styles.split}>
-        <View style={styles.flex}>
-          <Text style={styles.heading}>{entry?.name ?? importedName(id) ?? "Previously logged exercise"}</Text>
-          {sets.length ? sets.map((row, index) => <SetLine key={row.id} row={row} number={index + 1} />) : <Text style={styles.muted}>No sets logged.</Text>}
-        </View>
-        {entry ? <Anatomy entry={entry} compact side={entry.category === "Back" || entry.category === "Triceps" ? "back" : "front"} /> : null}
-      </View>
-      {activeSelection ?
-        <Action label={groupedIds.has(id) ? `${name} already grouped` : `${selectedForGroup ? "Deselect" : "Select"} ${name}`}
-          selected={selectedForGroup} disabled={groupedIds.has(id) || layoutDisabled} onPress={() =>
-            setGroupSelection(selectedForGroup ? activeSelection.filter((e) => e !== id) : [...activeSelection, id])} /> :
-        <Action label={`Open ${name}`} onPress={() => openExercise(id)} />}
+    return <View key={id} style={[styles.setRow,{borderRadius:4,paddingHorizontal:10,borderColor:colors.border}]}>
+      <FitListRow name={activeSelection?(groupedIds.has(id)?`${name} already grouped`:`${selectedForGroup?"Deselect":"Select"} ${name}`):name}
+        selected={selectedForGroup} disabled={Boolean(activeSelection&&(groupedIds.has(id)||layoutDisabled))}
+        onPress={()=>{
+          if(activeSelection)setGroupSelection(selectedForGroup?activeSelection.filter(e=>e!==id):[...activeSelection,id]);
+          else openExercise(id);
+        }}/>
+      {sets.length?sets.map(row=><View key={row.id} style={{flexDirection:"row",justifyContent:"flex-end",gap:16,paddingVertical:5}}>
+        <Text>{row.weight} {row.unit}</Text><Text>{row.reps} reps{row.completed===false?" · planned":""}</Text>
+      </View>):<Text style={styles.muted}>No sets logged.</Text>}
     </View>;
   }
 
   const noticeView = notice ? <Text accessibilityLiveRegion="polite" style={styles.muted}>{notice}</Text> : null;
+  function startCopy(){
+    go("calendar");setCopyMode(true);setCopySource(undefined);
+  }
+  function copyPrevious(){
+    if(!copySource||copySource===date||dateLocked||dayRows.length||exerciseOrder.length||importedSelectedDay.length||browseIncomplete)return;
+    const source=rows.filter(row=>row.date===copySource&&row.completed!==false);
+    if(!source.length){setNotice("Only strength sets already in your guest log can be copied here.");return;}
+    const copied=source.map(row=>({...row,id:newId(),date,completed:false}));
+    saveRows([...rows,...copied],()=>{setCopySource(undefined);setNotice("Workout copied. Sets are not marked complete.");});
+  }
   const backAction = <Action label={mode==="library"&&libraryReturn==="exercise"?"Back to Track":"Back to workout log"} disabled={dateLocked} onPress={() => go(mode==="library"?libraryReturn:"log")} />;
   const saveDisabled = readStatus !== "ready" || saving;
   const layoutDisabled = saveDisabled || layoutUnavailable;
@@ -395,31 +406,34 @@ function GuestScreen() {
   return (
     <GuestFrame tab="training" title="Training" subtitle="Workout log and calendar" locked={dateLocked} entryDate={date}>
 
-      <Card>
-        <Text accessibilityRole="header" style={styles.heading}>Workout date</Text>
-        <Text accessibilityLiveRegion="polite" style={styles.dayLabel}>{date === today ? "Today · " : ""}{labelGuestDay(date)}</Text>
-        <View style={styles.row}>
-          <Action label="Previous" icon="chevron-back" accessibilityLabel="Previous day" disabled={dateLocked} onPress={() => chooseDay(stepGuestDay(chosenDay ?? localDay(), -1))} />
-          <Action label="Today" disabled={dateLocked || date === today} onPress={() => chooseDay(localDay())} />
-          <Action label="Next" icon="chevron-forward" accessibilityLabel="Next day" disabled={dateLocked || date >= today} onPress={() => chooseDay(stepGuestDay(date, 1))} />
-        </View>
-        {dateLocked && !saving ? <Text style={styles.muted}>Finish or clear this set before changing the date or screen.</Text> : null}
-      </Card>
-
       {readStatus === "loading" ? <Text>Loading guest sets…</Text> : null}
       {readStatus === "error" ? <Text accessibilityRole="alert">Guest workout storage could not be read. No records were changed.</Text> : null}
       {layoutUnavailable ? <Text accessibilityRole="alert">Exercise order and routines could not be loaded. Existing set history is still shown if available; routine and exercise-list changes are off.</Text> : null}
 
       {mode === "log" ? <>
-        <View style={styles.row}>
-          <Action label="Add Exercise" icon="add" compact primary disabled={layoutDisabled} onPress={() => {setLibraryReturn("log");go("library");}} />
-          <Action label="Calendar" icon="calendar-outline" compact onPress={() => go("calendar")} />
-          <Action label="Routines" icon="layers-outline" compact onPress={() => go("routines")} />
-        </View>
-        <Card>
-          <Text accessibilityRole="header" style={styles.heading}>Exercises</Text>
-          {readStatus === "ready" ? <Text style={styles.muted}>{completedToday} completed {completedToday === 1 ? "set" : "sets"} for this day</Text> : null}
-          {readStatus === "ready" && !exerciseOrder.length ? <Text>No exercises for this day. Add an exercise or apply a routine.</Text> : null}
+        <FitDayBar label={date===today?"Today":labelGuestDay(date)} onToday={()=>chooseDay(localDay())}
+          previous={{label:"Previous day",icon:"chevron-back",action:()=>chooseDay(stepGuestDay(date,-1)),disabled:dateLocked}}
+          next={{label:"Next day",icon:"chevron-forward",action:()=>chooseDay(stepGuestDay(date,1)),disabled:dateLocked||date>=today}}
+          calendar={{label:"Calendar",icon:"calendar-outline",action:()=>go("calendar"),disabled:dateLocked}}
+          add={{label:"Add Exercise",icon:"add",action:()=>{setLibraryReturn("log");go("library");},disabled:layoutDisabled}}
+          menu={[
+            {label:"Copy workout from another date",icon:"copy-outline",action:startCopy,disabled:saveDisabled||dateLocked},
+            {label:"Routines",icon:"list-outline",action:()=>go("routines")},
+            {label:"Workout imports and backup history",action:()=>setOverflowImport(!overflowImport)},
+            {label:"Settings",icon:"settings-outline",action:()=>router.push("/guest-settings"),disabled:dateLocked}
+          ]}/>
+        {copySource?<Card>
+          <Text style={styles.heading}>Copy {labelGuestDay(copySource)} to {labelGuestDay(date)}</Text>
+          <Text>Copied sets are planned, never completed. Import-only activities aren’t duplicated.</Text>
+          {exerciseOrder.length||importedSelectedDay.length?<Text>This date already has a workout. Choose an empty date to avoid overwriting anything.</Text>:null}
+          <Action label="Copy to selected date" primary disabled={Boolean(exerciseOrder.length||importedSelectedDay.length||browseIncomplete||saveDisabled)} onPress={copyPrevious}/>
+          <Action label="Cancel copy" disabled={saving} onPress={()=>setCopySource(undefined)}/>
+        </Card>:null}
+        {readStatus==="ready"&&!exerciseOrder.length&&!importedSelectedDay.length&&!copySource?<FitEmpty
+          start={{label:"Start New Workout",icon:"add",action:()=>{setLibraryReturn("log");go("library");},disabled:layoutDisabled}}
+          copy={{label:"Copy Previous Workout",icon:"copy-outline",action:startCopy,disabled:saveDisabled}}/>:null}
+        {exerciseOrder.length?<Card>
+          <Text style={styles.muted}>{completedToday} completed {completedToday === 1 ? "set" : "sets"} for this day</Text>
           {exerciseOrder.filter((id) => !groupedIds.has(id)).length >= 2 && !activeSelection ?
             <Action label="Group exercises into a superset" disabled={layoutDisabled} onPress={() => {
               setNotice(""); setGroupOnDay(date); setGroupSelection([]);
@@ -437,8 +451,8 @@ function GuestScreen() {
             {group.exerciseIds.map(exerciseRow)}
           </View>)}
           {exerciseOrder.filter((id) => !groupedIds.has(id)).map(exerciseRow)}
-          {noticeView}
-        </Card>
+        </Card>:null}
+        {noticeView}
         {importedSelectedDay.length?<Card>
           <Text accessibilityRole="header" style={styles.heading}>Imported workout</Text>
           {Array.from(new Set(importedSelectedDay.map(item=>item.name))).map(name=>{
@@ -457,9 +471,8 @@ function GuestScreen() {
             </View>;
           })}
         </Card>:null}
-        <Card><Action label="Settings" disabled={dateLocked} onPress={()=>router.push("/guest-settings")}/></Card>
-        {Platform.OS==="web" ? <Card><NativeFitNotes accountId="guest" mode="history" store={guestNativeStore}/><GuestTcx mode="history"/><GuestFit mode="history"/><GuestApple mode="history"/></Card> : null}
-        {Platform.OS==="web" ? <Card>
+        {Platform.OS==="web"&&overflowImport ? <Card><NativeFitNotes accountId="guest" mode="history" store={guestNativeStore}/><GuestTcx mode="history"/><GuestFit mode="history"/><GuestApple mode="history"/></Card> : null}
+        {Platform.OS==="web"&&overflowImport ? <Card>
           <Action label={importOpen?"Close CSV import":"Import a strength CSV"} disabled={saveDisabled||dateLocked} onPress={()=>{
             pickVersion.current++;setImportBusy(false);setImportBatch(null);setNotice("");setSelectedCsv(undefined);setImportOpen(!importOpen);
           }} />
@@ -500,22 +513,20 @@ function GuestScreen() {
       </> : null}
 
       {mode === "library" ? <Card>
-        <Text accessibilityRole="header" style={styles.heading}>Add Exercise</Text>
-        {backAction}
-        <TextInput accessibilityLabel="Search exercises" placeholderTextColor={colors.muted} placeholder="Search exercises or aliases" value={query} onChangeText={setQuery} style={styles.input} />
-        <View style={styles.row}>
-          <Action label="All muscles" selected={!category} onPress={() => setCategory(null)} />
-          {exerciseCategoryOrder.filter((value) => value !== "Cardio").map((value) =>
-            <Action key={value} label={value} selected={category === value} onPress={() => setCategory(category === value ? null : value)} />)}
-        </View>
-        {!query && !category ? <Text style={styles.muted}>Popular exercises. Search or choose a muscle group to find others.</Text> : null}
-        {!results.length ? <Text>No exercises match this search.</Text> : null}
-        {results.map((entry) => <Action key={entry.id} label={entry.name} disabled={layoutDisabled} onPress={() => addExercise(entry.id)} />)}
+        <FitPickerHeader title={category??"All Exercises"} back={{
+          label:category?"All categories":libraryReturn==="exercise"?"Back to Track":"Back to workout log",
+          icon:"chevron-back",disabled:dateLocked,action:()=>{if(category){setCategory(null);setQuery("");}else go(libraryReturn);}
+        }} onRoutine={()=>go("routines")}/>
+        <TextInput accessibilityLabel="Search exercises" placeholderTextColor={colors.muted} placeholder="Search exercises" value={query} onChangeText={setQuery} style={styles.input} />
+        {!query&&!category?exerciseCategoryOrder.filter(item=>item!=="Cardio").map(item=><FitListRow key={item} name={item} onPress={()=>setCategory(item)}/>):null}
+        {(query||category)&&!results.length?<Text>No exercises match this search.</Text>:null}
+        {query||category?results.map(entry=><FitListRow key={entry.id} name={entry.name} disabled={layoutDisabled} onPress={()=>addExercise(entry.id)}/>):null}
         {noticeView}
       </Card> : null}
 
       {mode === "calendar" ? <WorkoutBrowser goalScope="guest" rows={browseRows} initialDate={date} initialReviewDate={reviewDate} initialExercise={reviewExercise}
-        incomplete={readStatus!=="ready"||browseIncomplete} onClose={()=>setMode(returnTo)} onEditDay={chooseDay}/> : null}
+        incomplete={readStatus!=="ready"||browseIncomplete} onClose={()=>{setCopyMode(false);setMode(returnTo);}} onEditDay={chooseDay}
+        onUseSource={copyMode?(source)=>{setCopySource(source);setCopyMode(false);setMode("log");}:undefined}/> : null}
 
       {mode === "routines" ? <Card>
         <Text accessibilityRole="header" style={styles.heading}>Routines</Text>
@@ -533,30 +544,25 @@ function GuestScreen() {
       </Card> : null}
 
       {mode === "exercise" && exerciseId ? <Card>
-        {backAction}
         <View style={styles.split}>
           <View style={styles.flex}>
-            <Text accessibilityRole="header" style={styles.heading}>{selected?.name ?? importedName(exerciseId) ?? "Previously logged exercise"}</Text>
-            {selected ? <Text style={styles.muted}>{selected.primaryMuscles.join(", ") || "No primary muscles listed"}</Text> : null}
+            <WorkoutExerciseNavigation current={exerciseId} title={selected?.name??importedName(exerciseId)??"Previously logged exercise"} disabled={dateLocked}
+              items={exerciseOrder.map(id=>({id,name:byId.get(id)?.name??importedName(id)??"Previously logged exercise",sets:dayRows.filter(row=>row.exerciseId===id).length}))}
+              onPick={id=>{if(id!==exerciseId)openExercise(id);}}
+              onAdd={()=>{setLibraryReturn("exercise");go("library");}} onHome={()=>go("log")}
+              onGroup={exerciseOrder.filter(id=>!groupedIds.has(id)).length>=2?()=>{go("log");setGroupOnDay(date);setGroupSelection(groupedIds.has(exerciseId)?[]:[exerciseId]);}:undefined}/>
           </View>
-          {selected ? <Anatomy entry={selected} side={side} /> : null}
+          <FitRestTimer/>
+          <FitCommand small command={{label:"Records",icon:"trophy-outline",disabled:dateLocked,action:()=>{
+            setCopyMode(false);setReviewDate(undefined);setReturnTo("exercise");
+            setReviewExercise({key:exerciseKey(selected?.name??importedName(exerciseId)??exerciseId),tab:"Records"});setMode("calendar");
+          }}}/>
         </View>
-        {selected ? <View style={styles.row}>
-          <Action label="Front muscles" onPress={() => setSide("front")} selected={side === "front"} />
-          <Action label="Back muscles" onPress={() => setSide("back")} selected={side === "back"} />
-        </View> : null}
-        <WorkoutExerciseNavigation current={exerciseId} disabled={dateLocked}
-          items={exerciseOrder.map(id=>({id,name:byId.get(id)?.name??importedName(id)??"Previously logged exercise",sets:dayRows.filter(row=>row.exerciseId===id).length}))}
-          onPick={id=>{if(id!==exerciseId)openExercise(id);}}
-          onAdd={()=>{setLibraryReturn("exercise");go("library");}}/>
-        <View style={styles.row}>
-          {(["Track", "History", "Graph"] as const).map((tab) =>
-            <Action key={tab} label={tab} selected={exerciseTab === tab} disabled={dateLocked} onPress={() => { setExerciseTab(tab); setNotice(""); }} />)}
-          {(["Records","Stats","Goals"] as const).map(tab=><Action key={tab} disabled={dateLocked} label={tab} onPress={()=>{
-            setReviewDate(undefined);setReturnTo("exercise");
-            setReviewExercise({key:exerciseKey(selected?.name??importedName(exerciseId)??exerciseId),tab});setMode("calendar");
-          }}/>)}
-        </View>
+        <FitTrackTabs tab={exerciseTab} disabled={dateLocked} onPick={tab=>{setExerciseTab(tab);setNotice("");}}/>
+        {exerciseTab!=="Track"?<View style={styles.row}>{(["Stats","Goals"] as const).map(tab=><Action key={tab} disabled={dateLocked} label={tab} onPress={()=>{
+          setCopyMode(false);setReviewDate(undefined);setReturnTo("exercise");
+          setReviewExercise({key:exerciseKey(selected?.name??importedName(exerciseId)??exerciseId),tab});setMode("calendar");
+        }}/>)}</View>:null}
         {exerciseTab === "Track" ? <>
           {selected ? <>
             <View style={styles.trackHeader}>
@@ -588,7 +594,13 @@ function GuestScreen() {
             </View>
           </> : null}
           {dayRows.filter((row) => row.exerciseId === exerciseId).map((row, index) => <View key={row.id} style={styles.setRow}>
-            <SetLine row={row} number={index + 1} />
+            <View style={styles.row}>
+              <FitSetNote value={row.notes} disabled={dateLocked||saveDisabled} onSave={async note=>{
+                const next=rows.map(r=>r.id===row.id?{...r,notes:note||undefined}:r);
+                return (await persist(GUEST_WORKOUT_KEY,next,()=>setRows(next)))===true;
+              }}/>
+              <SetLine row={row} number={index + 1} />
+            </View>
             <View style={styles.row}>
               {selected ? <Action label="Edit set" accessibilityLabel={`Edit set ${index + 1}`} disabled={dateLocked}
                 onPress={() => { setEditing(row.id); setWeight(String(row.weight)); setReps(String(row.reps)); setUnit(row.unit); setNotice(""); }} /> : null}
@@ -633,7 +645,7 @@ function GuestScreen() {
           {!graphPoints.length ? <Text>No matching completed sets to graph yet.</Text> : null}
           {graphPoints.map(({ date: pointDate, value }) => <View key={pointDate} style={styles.setRow}>
             <Action label={`${labelGuestDay(pointDate)} · ${graphNumber.format(value)} ${graphSuffix}`} accessibilityLabel={`View source workout on ${labelGuestDay(pointDate)}`}
-              onPress={()=>{setReviewExercise(undefined);setReviewDate(pointDate);setReturnTo("exercise");setMode("calendar");}} />
+              onPress={()=>{setCopyMode(false);setReviewExercise(undefined);setReviewDate(pointDate);setReturnTo("exercise");setMode("calendar");}} />
             <View style={styles.graphTrack}><View style={[styles.graphBar, { width: `${100 * value / graphMax}%` as DimensionValue }]} /></View>
           </View>)}
         </> : null}

@@ -1,6 +1,6 @@
 import {appStorage} from "@/lib/storage";
 import {useEffect,useMemo,useRef,useState} from "react";
-import {Pressable,StyleSheet,Text,TextInput,View} from "react-native";
+import {Modal,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from "react-native";
 import {Card} from "@/components/Card";
 import {useGuestAppearance} from "@/components/GuestAppearance";
 import {radius,type GuestColors} from "@/theme/guest-theme";
@@ -67,6 +67,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,i
   const matching=useMemo(()=>new Set(filtered.map(d=>d.date)),[filtered]);
   const categories=useMemo(()=>[...new Set(days.flatMap(d=>d.exercises.map(e=>e.category)))].sort(),[days]);
   const route=stack[stack.length-1];
+  const dayOverCalendar=route.page==="day"&&stack[stack.length-2]?.page==="calendar";
   const goalKey=route.page==="exercise"&&route.tab==="Goals"?"pulsepilot.exercise-goal.v1."+encodeURIComponent(goalScope)+":"+encodeURIComponent(route.key):null;
   const [goal,setGoal]=useState<{weight:number;unit:"lb"|"kg"}|null>(null);
   const [goalDraft,setGoalDraft]=useState("");
@@ -153,10 +154,10 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,i
     .reduce<{date:string;value:number}|null>((best,p)=>!best||p.value>best.value?p:best,null);
   return <Card style={{backgroundColor:colors.card,borderColor:colors.border}}>
     <View style={s.stack}>
-      <View style={s.row}><Button label={stack.length===1?(initialExercise?"Back to Track":"Back to Training"):"Back"} action={back}/></View>
-      <Text accessibilityRole="header" style={s.heading}>{title}</Text>
+      {!dayOverCalendar?<View style={s.row}><Button label={stack.length===1?(initialExercise?"Back to Track":"Back to Training"):"Back"} action={back}/></View>:null}
+      <Text accessibilityRole="header" style={s.heading}>{dayOverCalendar?"Workout calendar":title}</Text>
       {incomplete?<Text accessibilityRole="alert" style={s.muted}>Some history could not be loaded. Results may be incomplete.</Text>:null}
-      {route.page==="calendar"?<>
+      {route.page==="calendar"||dayOverCalendar?<>
         <View style={s.row}>
           <Button label="Month" action={()=>setMode("month")} active={mode==="month"}/>
           <Button label="List" action={()=>setMode("list")} active={mode==="list"}/>
@@ -176,11 +177,6 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,i
           </View>:null}
           <Button label="Reset filters" action={()=>{setCats([]);setQuery("");setMatchAll(false);setLimit(20);}}/>
         </View>:null}
-        <View style={s.row}>
-          <Button label="Previous workout" disabled={!prev} action={()=>{if(prev)openDate(prev.date);}}/>
-          <Button label={`${filtered.length} workout${filtered.length===1?"":"s"}`} action={()=>setMode("list")} />
-          <Button label="Next workout" disabled={!next} action={()=>{if(next)openDate(next.date);}}/>
-        </View>
         {mode==="month"?<>
           <View style={s.row}>
             <Button label="Previous month" action={()=>setMonth(monthStep(month,-1))}/>
@@ -213,8 +209,13 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,i
           </View>)}
           {filtered.length>limit?<Button label="Show more workouts" action={()=>setLimit(limit+20)}/>:null}
         </>}
+        <View style={s.row}>
+          <Button label="Previous workout" disabled={!prev} action={()=>{if(prev)openDate(prev.date);}}/>
+          <Button label={`${filtered.length} workout${filtered.length===1?"":"s"}`} action={()=>setMode("list")} />
+          <Button label="Next workout" disabled={!next} action={()=>{if(next)openDate(next.date);}}/>
+        </View>
       </>:null}
-      {route.page==="day"?<>
+      {route.page==="day"?(()=>{const detail=<>
         {!day?<Text style={s.muted}>No completed workout recorded on this date.</Text>:null}
         {day?.exercises.map(e=><View key={e.key} style={s.section}>
           <Button label={e.name} accessible={`View ${e.name} exercise overview`} action={()=>openAnalysis(e.key)}/>
@@ -223,7 +224,17 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,i
         </View>)}
         {onUseSource?<Button label="Use this workout as the source" disabled={!day||route.date===initialDate} action={()=>onUseSource(route.date)}/>
           :<Button label="Open this day in Training" action={()=>onEditDay(route.date)}/>}
-      </>:null}
+      </>;return dayOverCalendar?<Modal visible transparent animationType="none" onRequestClose={back}>
+        <View style={{flex:1,justifyContent:"center",alignItems:"center",padding:12,backgroundColor:"rgba(0,0,0,0.55)"}}>
+          <View accessibilityViewIsModal style={{width:"100%",maxWidth:620,maxHeight:"85%",borderRadius:12,backgroundColor:colors.card}}>
+            <ScrollView contentContainerStyle={{padding:14,gap:9}}>
+              <Button label="Back" action={back}/>
+              <Text accessibilityRole="header" style={s.heading}>{title}</Text>
+              {detail}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>:detail;})():null}
       {route.page==="exercise"?<>
         <View style={s.row}>{(["History","Graph","Records","Stats","Goals"] as const).map(t=><Button key={t} label={t} action={()=>setTab(t)} active={route.tab===t}/>)}</View>
         {route.tab!=="History"&&route.tab!=="Goals"?<>

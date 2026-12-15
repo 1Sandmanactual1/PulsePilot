@@ -1,3 +1,4 @@
+import {FitDayBar,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader} from "@/components/FitTrainingShell";
 import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
 import {exerciseKey,nativeBrowseRows,type BrowseSet} from "@/lib/workout-browse";
@@ -200,6 +201,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   },[ownerId]));
   const [diaryReady,setDiaryReady]=useState(false);
   const [diaryMessage,setDiaryMessage]=useState("");
+  const [jumpOpen,setJumpOpen]=useState(false);
   const [copyOpen,setCopyOpen]=useState(false);
   const [browseCopy,setBrowseCopy]=useState(false);
   const [reviewDate,setReviewDate]=useState<string>();
@@ -671,46 +673,25 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     setMode("categories");
   }
 
-  function renderTopDateNav() {
-    return (
-      <View style={styles.dateNav}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Previous workout date" onPress={() => openLogDate(toIsoDate(previousDate))} style={styles.iconButton}>
-          <Text style={styles.iconButtonText}>{"\u2039"}</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Return to today’s workout" onPress={()=>openLogDate(localDay())} style={styles.dateNavLabel}>
-          <Text style={{color:colors.text,fontSize:18,fontWeight:"800",textAlign:"center"}}>{getRelativeDayLabel(selectedDate)}</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel="Next workout date" onPress={() => openLogDate(toIsoDate(nextDate))} style={styles.iconButton}>
-          <Text style={styles.iconButtonText}>{"\u203A"}</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
   function renderLogScreen() {
     return (
       <ScreenContainer>
-        <Card>
-          {renderTopDateNav()}
-          <Text style={styles.placeholderText} accessibilityLiveRegion="polite">{manualSetStatus}</Text>
-          {Platform.OS==="web" ? createElement("input",{type:"date","aria-label":"Workout date",value:selectedDateIso,
+        <FitDayBar label={getRelativeDayLabel(selectedDate)} onToday={()=>openLogDate(localDay())}
+          previous={{label:"Previous workout date",icon:"chevron-back",action:()=>openLogDate(toIsoDate(previousDate)),disabled:dateBusy}}
+          next={{label:"Next workout date",icon:"chevron-forward",action:()=>openLogDate(toIsoDate(nextDate)),disabled:dateBusy}}
+          calendar={{label:"Calendar",icon:"calendar-outline",action:()=>openBrowser()}}
+          add={{label:"Add Exercise",icon:"add",action:()=>openLibrary(),disabled:dateBusy||manualSetBusy}}
+          menu={[
+            {label:"Copy workout from another date",icon:"copy-outline",action:()=>{setSourceDate(toIsoDate(previousDate));setCopyOpen(true);}},
+            {label:"Routines",icon:"list-outline",action:()=>setMode("routines")},
+            {label:"Jump to date",icon:"calendar-number-outline",action:()=>setJumpOpen(!jumpOpen)},
+            ...(Platform.OS==="web"?[{label:"Imported backup history",action:()=>setMode("native-history" as const)}]:[])
+          ]}>
+          {jumpOpen&&Platform.OS==="web" ? createElement("input",{type:"date","aria-label":"Workout date",value:selectedDateIso,
             onChange:(e:{currentTarget:HTMLInputElement})=>openLogDate(e.currentTarget.value)}) : null}
-          {diaryMessage?<Text style={styles.placeholderText} accessibilityLiveRegion="polite">{diaryMessage}</Text>:null}
-          <View style={styles.secondaryActionsRow}>
-            <Pressable accessibilityRole="button" disabled={dateBusy||manualSetBusy} onPress={()=>openLibrary()} style={styles.addSetButton}>
-              <Text style={styles.addSetButtonText}>Add Exercise</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => openBrowser()} style={styles.secondaryActionButton}>
-              <Text style={styles.secondaryActionButtonText}>Calendar</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => setMode("routines")} style={styles.secondaryActionButton}>
-              <Text style={styles.secondaryActionButtonText}>Routines</Text>
-            </Pressable>
-          </View>
-          <Pressable accessibilityRole="button" onPress={()=>{setSourceDate(toIsoDate(previousDate));setCopyOpen(true);}} style={styles.secondaryActionButton}>
-            <Text style={styles.secondaryActionButtonText}>Copy workout from another date</Text>
-          </Pressable>
-          {copyOpen?<View style={styles.modeBodySpacing}>
+        </FitDayBar>
+        {diaryMessage?<Text style={styles.placeholderText} accessibilityLiveRegion="polite">{diaryMessage}</Text>:null}
+          {copyOpen?<Card style={styles.modeBodySpacing}>
             <Text style={styles.cardTitle}>Copy to {formatHistoryLabel(selectedDateIso)}</Text>
             <Text style={styles.placeholderText}>Choose the original workout date. The copy is planned, not completed, and won’t overwrite an existing workout.</Text>
             <Pressable accessibilityRole="button" onPress={()=>openBrowser("log",{copy:true})} style={styles.secondaryActionButton}>
@@ -721,11 +702,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                <TextInput accessibilityLabel="Copy workout source date" placeholder="YYYY-MM-DD" value={sourceDate} onChangeText={setSourceDate} style={styles.searchInput}/>}
             <Pressable accessibilityRole="button" disabled={dateBusy||!diaryReady} onPress={()=>void copyWorkout()} style={styles.addSetButton}><Text style={styles.addSetButtonText}>Copy to selected date</Text></Pressable>
             <Pressable accessibilityRole="button" onPress={()=>setCopyOpen(false)} style={styles.linkButton}><Text style={styles.linkButtonText}>Cancel copy</Text></Pressable>
-          </View>:null}
-          {Platform.OS === "web" ? <Pressable accessibilityRole="button" onPress={() => setMode("native-history")} style={styles.secondaryActionButton}>
-            <Text style={styles.secondaryActionButtonText}>Imported backup history</Text>
-          </Pressable> : null}
-        </Card>
+          </Card>:null}
 
         {workoutSelection.length ? (
           <Card>
@@ -790,9 +767,11 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           {selectedActivities.length>activityPage*20?<Pressable accessibilityRole="button" onPress={()=>setActivityPage(page=>page+1)}><Text style={styles.exerciseCardTitle}>Show more imported activities</Text></Pressable>:null}
         </Card>:null}
         {!selectedDay.exercises.length ? (
-          <Card>
-            <Text style={styles.emptyStateText}>{selectedNative.length||exactLegacy||selectedActivities.length?"No manual sets logged for this date.":"No exercises logged for this date."}</Text>
-          </Card>
+          !selectedNative.length&&!exactLegacy&&!selectedActivities.length?<FitEmpty
+            start={{label:"Start New Workout",icon:"add",action:()=>openLibrary(),disabled:!diaryReady||dateBusy}}
+            copy={{label:"Copy Previous Workout",icon:"copy-outline",action:()=>{
+              setSourceDate(toIsoDate(previousDate));setCopyOpen(true);openBrowser("log",{copy:true});
+            },disabled:dateBusy}}/>:null
         ) : (
           <>
             {selectedSupersets.length ? (
@@ -819,10 +798,9 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                 const isSelected = workoutSelection.includes(exercise.id);
                 const sessionKey = makeSessionKey(selectedDateIso, exercise.exerciseName);
                 const sets = trackSets[sessionKey] ?? [];
-                const exerciseDefinition = allExercisesMap.get(exercise.exerciseName);
 
                 return (
-                  <View key={exercise.id} style={[styles.exerciseCard, isSelected && styles.exerciseCardSelected]}>
+                  <View key={exercise.id} style={[styles.exerciseCard,{borderRadius:4}, isSelected && styles.exerciseCardSelected]}>
                     <Pressable
                       onPress={() => {
                         if (workoutSelection.length) {
@@ -835,7 +813,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                       style={styles.exerciseCardContent}
                     >
                       <View style={styles.exerciseCardTextColumn}>
-                        <Text style={styles.exerciseCardTitle}>{exercise.exerciseName}</Text>
+                        <Text style={[styles.exerciseCardTitle,{borderBottomWidth:1,borderBottomColor:"#418bb9",paddingBottom:6}]}>{exercise.exerciseName}</Text>
                       {!sets.length ? (
                         exercise && "copiedSets" in exercise && Array.isArray(exercise.copiedSets) && exercise.copiedSets.length ?
                           <View><Text style={styles.placeholderText}>Planned sets · not logged</Text>
@@ -859,13 +837,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                         ))
                       )}
                       </View>
-                      <View style={styles.rowMuscleMapWrap}>
-                        <MuscleMap
-                          primaryMuscles={exerciseDefinition?.primaryMuscles ?? []}
-                          secondaryMuscles={exerciseDefinition?.secondaryMuscles ?? []}
-                          view={resolveExerciseView(exerciseDefinition?.category ?? (exercise.category as ExerciseCategory))}
-                        />
-                      </View>
+
                     </Pressable>
                   </View>
                 );
@@ -916,6 +888,8 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                     style={{ paddingVertical: 14, paddingHorizontal: 20 }}>
                     <Text style={{ fontSize: 15 }}>View Graph</Text>
                   </TouchableOpacity>
+                  <FitListRow name="Stats" onPress={()=>openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab:"Stats"}})}/>
+                  <FitListRow name="Goals" onPress={()=>openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab:"Goals"}})}/>
                   <TouchableOpacity onPress={() => {setExerciseMenuOpen(false);setMode("exercise-tools");}}
                     style={{paddingVertical:14,paddingHorizontal:20}}>
                     <Text style={{fontSize:15}}>Workout Tools</Text>
@@ -948,26 +922,21 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
 
   function renderExerciseHeader(backToMode: ScreenMode) {
     if (!selectedExercise) return null;
-    return (
-      <View style={styles.exerciseHeaderBar}>
-        <Pressable onPress={() => { setExerciseMenuOpen(false); setMode(backToMode); }} style={styles.iconButton}>
-          <Text style={styles.iconButtonText}>{"\u2039"}</Text>
-        </Pressable>
-        <View style={styles.exerciseTitleColumn}>
-          <Text style={styles.exerciseScreenTitle}>{selectedExercise.exerciseName}</Text>
-          <Text style={styles.exerciseHeaderSubtitle}>{selectedDay.dayLabel}</Text>
+    return <View style={styles.exerciseHeaderBar}>
+        <View style={{flex:1,minWidth:0}}>
+          {backToMode==="log"?<WorkoutExerciseNavigation current={selectedExercise.id} title={selectedExercise.exerciseName} disabled={dateBusy||manualSetBusy}
+              items={selectedDay.exercises.map(item=>({id:item.id,name:item.exerciseName,sets:(trackSets[makeSessionKey(selectedDateIso,item.exerciseName)]??[]).length}))}
+              onPick={id=>{const next=selectedDay.exercises.find(item=>item.id===id);if(next&&next.id!==selectedExercise.id)openExercise(next);}}
+              onAdd={()=>openLibrary("exercise")} onHome={()=>setMode("log")}
+              onGroup={selectedDay.exercises.length>=2?()=>{setWorkoutSelection([selectedExercise.id]);setMode("log");}:undefined}/>
+            :<Text numberOfLines={1} style={styles.exerciseScreenTitle}>{selectedExercise.exerciseName}</Text>}
         </View>
-        <View style={styles.muscleMapWrap}>
-          <MuscleMap
-            primaryMuscles={selectedExerciseDefinition?.primaryMuscles ?? []}
-            secondaryMuscles={selectedExerciseDefinition?.secondaryMuscles ?? []}
-            view={resolveExerciseView(selectedExerciseDefinition?.category ?? (selectedExercise.category as ExerciseCategory))}
-            width={55}
-          />
-        </View>
-        {renderExerciseMenu()}
-      </View>
-    );
+        <FitRestTimer/>
+        <Pressable accessibilityRole="button" accessibilityLabel="Records" onPress={()=>openBrowser("exercise",{exercise:{
+          key:exerciseKey(selectedExercise.exerciseName),tab:"Records"
+        }})} style={styles.iconButton}><Text style={styles.iconButtonText}>★</Text></Pressable>
+        {backToMode==="exercise"?<FitListRow name="Back to Track" onPress={()=>setMode("exercise")}/>:renderExerciseMenu()}
+      </View>;
   }
 
   function renderExerciseMode() {
@@ -981,30 +950,32 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
         <View style={styles.exerciseRoot}>
           {renderExerciseHeader("log")}
           <ScrollView contentContainerStyle={styles.exerciseScrollContent} keyboardShouldPersistTaps="handled">
-            <WorkoutExerciseNavigation current={selectedExercise.id} disabled={dateBusy||manualSetBusy}
-              items={selectedDay.exercises.map(item=>({id:item.id,name:item.exerciseName,sets:(trackSets[makeSessionKey(selectedDateIso,item.exerciseName)]??[]).length}))}
-              onPick={id=>{ const next=selectedDay.exercises.find(item=>item.id===id);if(next&&next.id!==selectedExercise.id)openExercise(next); }}
-              onAdd={()=>openLibrary("exercise")}/>
-            <View style={styles.secondaryActionsRow}>
-              <Text style={styles.cardTitle}>Track</Text>
-              {(["History","Graph","Records","Stats","Goals"] as const).map(tab=><Pressable key={tab} accessibilityRole="button" style={styles.secondaryActionButton}
-                disabled={manualSetBusy} onPress={()=>openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab}})}>
-                <Text style={styles.secondaryActionButtonText}>{tab}</Text>
-              </Pressable>)}
-            </View>
-            {previousRow ? (
-              <Card style={styles.dimReferenceCard}>
-                <Text style={styles.historyDateLabel}>{previousRow.dateLabel}</Text>
-                {previousRow.sets.map((set, index) => (
-                  <View key={`${previousRow.dateIso}-${index}`} style={styles.readonlySetRow}>
-                    <Text style={styles.readonlySetText}>{`Set ${index + 1}`}</Text>
-                    <Text style={styles.readonlySetText}>{`${set.weightLb.toFixed(1)} lbs`}</Text>
-                    <Text style={styles.readonlySetText}>{`${set.reps} reps`}</Text>
-                  </View>
-                ))}
-              </Card>
-            ) : null}
-
+            <FitTrackTabs tab="Track" onPick={tab=>{if(tab!=="Track")openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab}});}} disabled={manualSetBusy}/>
+            <Card style={styles.modeBodySpacing}>
+              <FitNumber label="Weight (lb)" field="Weight" value={weightText}
+                change={value=>setDraftWeight(current=>({...current,[currentSessionKey]:value}))}
+                step={delta=>setDraftWeight(current=>({...current,[currentSessionKey]:String(Math.max(0,(Number.isFinite(currentDraftWeight)?currentDraftWeight:0)+delta))}))}
+                disabled={manualSetBusy}/>
+              <FitNumber label="Reps" field="Reps" value={repsText}
+                change={value=>setDraftReps(current=>({...current,[currentSessionKey]:value}))}
+                step={delta=>setDraftReps(current=>({...current,[currentSessionKey]:String(Math.max(1,(Number.isFinite(currentDraftReps)?currentDraftReps:0)+delta))}))}
+                disabled={manualSetBusy}/>
+              <View style={styles.bottomActionRow}>
+                <Pressable accessibilityRole="button" disabled={!manualSetsReady||manualSetBusy||dateBusy} onPress={saveTrackSet} style={[styles.addSetButton,{flex:1}]}>
+                  <Text style={styles.addSetButtonText}>{currentEditingSetId?"Update set":"Save set"}</Text>
+                </Pressable>
+                {currentEditingSetId?<Pressable accessibilityRole="button" disabled={manualSetBusy}
+                  onPress={confirmRemoveSet?removeEditedSet:()=>setConfirmRemoveSet(true)} style={[styles.secondaryActionButton,{flex:1}]}>
+                  <Text style={styles.secondaryActionButtonText}>{confirmRemoveSet?"Confirm delete set":"Delete set"}</Text>
+                </Pressable>:<Pressable accessibilityRole="button" onPress={()=>{
+                  setDraftWeight(current=>({...current,[currentSessionKey]:""}));
+                  setDraftReps(current=>({...current,[currentSessionKey]:""}));
+                }} disabled={manualSetBusy} style={[styles.secondaryActionButton,{flex:1}]}>
+                  <Text style={styles.secondaryActionButtonText}>Clear</Text>
+                </Pressable>}
+              </View>
+              {currentEditingSetId?<FitListRow name="Cancel edit" onPress={clearTrackDraft}/>:null}
+            </Card>
             <Card>
               <Text style={styles.currentSessionLabel}>{currentLabel}</Text>
               <Text style={styles.placeholderText} accessibilityLiveRegion="polite">{manualSetStatus}</Text>
@@ -1013,6 +984,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
               ) : (
                 currentSets.map((set, index) => (
                   <View key={set.id} style={styles.currentSetRow}>
+                    <FitSetNote value={set.comment} disabled={manualSetBusy} onSave={comment=>persistManualSet(currentSessionKey,{type:"comment",id:set.id,comment})}/>
                     <Pressable accessibilityRole="button" accessibilityLabel={`Edit set ${index+1}`} disabled={manualSetBusy} onPress={() => selectSet(set.id)} style={styles.currentSetMain}>
                       <Text style={styles.currentSetText}>{`Set ${index + 1}`}</Text>
                       <Text style={styles.currentSetText}>{`${set.weightLb.toFixed(1)} lbs`}</Text>
@@ -1027,67 +999,6 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
             </Card>
           </ScrollView>
 
-          <View style={styles.fixedInputArea}>
-            <View style={styles.inputFieldsRow}>
-              <View style={styles.metricInputBlock}>
-                <Text style={styles.metricInputLabel}>Weight</Text>
-                <View style={styles.metricFieldRow}>
-                  <TextInput
-                    accessibilityLabel="Weight"
-                    value={weightText}
-                    onChangeText={(value) =>
-                      setDraftWeight((current) => ({
-                        ...current,
-                        [currentSessionKey]: value
-                      }))
-                    }
-                    keyboardType="decimal-pad"
-                    style={styles.metricInput}
-                  />
-                  <Text style={styles.metricSuffix}>lbs</Text>
-                </View>
-              </View>
-
-              <View style={styles.metricInputBlock}>
-                <Text style={styles.metricInputLabel}>Reps</Text>
-                <View style={styles.metricFieldRow}>
-                  <TextInput
-                    accessibilityLabel="Reps"
-                    value={repsText}
-                    onChangeText={(value) =>
-                      setDraftReps((current) => ({
-                        ...current,
-                        [currentSessionKey]: value
-                      }))
-                    }
-                    keyboardType="number-pad"
-                    style={styles.metricInput}
-                  />
-                  <Text style={styles.metricSuffix}>reps</Text>
-                </View>
-              </View>
-            </View>
-
-            <View style={styles.bottomActionRow}>
-              <Pressable accessibilityRole="button" disabled={!manualSetsReady || manualSetBusy || dateBusy} onPress={saveTrackSet} style={styles.addSetButton}>
-                <Text style={styles.addSetButtonText}>{currentEditingSetId ? "Update set" : "Save set"}</Text>
-              </Pressable>
-              {currentEditingSetId ? (
-                <>
-                  <Pressable onPress={clearTrackDraft} style={styles.cancelLink}>
-                    <Text style={styles.cancelLinkText}>Cancel</Text>
-                  </Pressable>
-                  <Pressable
-                    disabled={!manualSetsReady || manualSetBusy}
-                    onPress={confirmRemoveSet ? removeEditedSet : () => setConfirmRemoveSet(true)}
-                    style={styles.cancelLink}
-                  >
-                    <Text style={styles.cancelLinkText}>{confirmRemoveSet ? "Confirm delete set" : "Delete set"}</Text>
-                  </Pressable>
-                </>
-              ) : null}
-            </View>
-          </View>
         </View>
       </SafeAreaView>
     );
@@ -1143,34 +1054,9 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
               </Pressable>
             </View>
           ) : null}
-          {categoryExercises.map((exercise) => {
-            const isSelected = librarySelection.includes(exercise.id);
-            return (
-              <Pressable
-                key={exercise.id}
-                onPress={() => handleExerciseLibraryTap(exercise)}
-                onLongPress={() => toggleLibrarySelection(exercise.id)}
-                style={[styles.exerciseListRow, isSelected && styles.exerciseListRowSelected]}
-              >
-                <View style={styles.exerciseListContent}>
-                  <Text style={styles.exerciseTitle}>{exercise.name}</Text>
-                  {exercise.aliases.length ? <Text style={styles.aliasText}>Also called: {exercise.aliases.join(", ")}</Text> : null}
-                </View>
-                <View style={styles.exerciseListRight}>
-                  <View style={styles.rowMuscleMapWrap}>
-                    <MuscleMap
-                      primaryMuscles={exercise.primaryMuscles}
-                      secondaryMuscles={exercise.secondaryMuscles}
-                      view={resolveExerciseView(exercise.category)}
-                    />
-                  </View>
-                  <Text style={styles.mutedLink}>
-                    {replaceTargetExerciseId ? "Replace" : librarySelection.length ? (isSelected ? "Selected" : "Select") : "Add"}
-                  </Text>
-                </View>
-              </Pressable>
-            );
-          })}
+          {categoryExercises.map(exercise=><FitListRow key={exercise.id} name={exercise.name}
+            selected={librarySelection.includes(exercise.id)} disabled={dateBusy||switchingExercise}
+            onPress={()=>void handleExerciseLibraryTap(exercise)} onLongPress={()=>toggleLibrarySelection(exercise.id)}/>)}
         </Card>
       </ScreenContainer>
     );
@@ -1180,53 +1066,20 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     return (
       <ScreenContainer>
         <Card>
-          <View style={styles.simpleTopBar}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Back from exercise library" onPress={() => {if(!dateWrites.current)setMode(libraryReturn);}} style={styles.iconButton}>
-              <Text style={styles.iconButtonText}>{"\u2039"}</Text>
-            </Pressable>
-            <Text style={styles.simpleTopBarTitle}>All Exercises</Text>
-            <View style={styles.simpleTopBarSpacer} />
-          </View>
-          <View style={styles.secondaryActionsRow}>
-            <Pressable onPress={() => setMode("routines")} style={styles.secondaryActionButton}>
-              <Text style={styles.secondaryActionButtonText}>Routines</Text>
-            </Pressable>
-            <Pressable onPress={() => setMode("new-exercise")} style={styles.secondaryActionButton}>
-              <Text style={styles.secondaryActionButtonText}>New Exercise</Text>
-            </Pressable>
-            <Pressable onPress={() => setShowCategoryColours((current) => !current)} style={styles.secondaryActionButton}>
-              <Text style={styles.secondaryActionButtonText}>{showCategoryColours ? "Colours" : "Plain"}</Text>
-            </Pressable>
-          </View>
-
+          <FitPickerHeader title="All Exercises" back={{label:"Back from exercise library",icon:"chevron-back",action:()=>{
+            if(!dateWrites.current)setMode(libraryReturn);
+          }}} onRoutine={()=>setMode("routines")} onAdd={()=>setMode("new-exercise")}/>
           <TextInput value={librarySearch} onChangeText={setLibrarySearch} accessibilityLabel="Search all exercises"
             placeholder="Search all exercises" placeholderTextColor={colors.muted} style={styles.searchInput}/>
           {librarySearch.trim()?<>
             {!globalMatches.length?<Text style={styles.placeholderText}>No matching exercises.</Text>:null}
-            {globalMatches.map(exercise=><Pressable key={exercise.id} accessibilityRole="button" disabled={dateBusy||switchingExercise}
-              accessibilityLabel={exercise.name} onPress={()=>void handleExerciseLibraryTap(exercise)} style={styles.exerciseListRow}>
-              <Text style={styles.exerciseTitle}>{exercise.name}</Text><Text style={styles.mutedLink}>{exercise.category}</Text>
-            </Pressable>)}
+            {globalMatches.map(exercise=><FitListRow key={exercise.id} name={exercise.name} sub={exercise.category}
+              disabled={dateBusy||switchingExercise} onPress={()=>void handleExerciseLibraryTap(exercise)}/>)}
           </>:null}
           {diaryMessage?<Text accessibilityLiveRegion="polite" style={styles.placeholderText}>{diaryMessage}</Text>:null}
-          {exerciseCategoryOrder.map((category) => (
-            <Pressable
-              key={category}
-              onPress={() => {
-                setSelectedCategory(category);
-                setLibrarySearch("");
-                setLibrarySelection([]);
-                setMode("category-detail");
-              }}
-              style={styles.categoryRow}
-            >
-              <View style={styles.categoryRowLeft}>
-                {showCategoryColours ? <View style={[styles.categoryDot, { backgroundColor: categoryColors[category] }]} /> : null}
-                <Text style={styles.categoryRowText}>{category}</Text>
-              </View>
-              <Text style={styles.mutedLink}>Open</Text>
-            </Pressable>
-          ))}
+          {!librarySearch.trim()?exerciseCategoryOrder.map(category=><FitListRow key={category} name={category} onPress={()=>{
+            setSelectedCategory(category);setLibrarySearch("");setLibrarySelection([]);setMode("category-detail");
+          }}/>):null}
         </Card>
       </ScreenContainer>
     );
