@@ -1,12 +1,11 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Redirect, Tabs, useRouter } from "expo-router";
-import { useRef, useState, type ComponentProps } from "react";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { OwnerCoachLauncher } from "@/components/OwnerCoachLauncher";
 import { useAuth } from "@/providers/AuthProvider";
 import { darkGuestColors as ui, radius } from "@/theme/guest-theme";
 
-type Icon = ComponentProps<typeof Ionicons>["name"];
 const items = [
   { id: "today", title: "Today", path: "/today", icon: "sunny-outline", active: "sunny" },
   { id: "nutrition", title: "Diary", path: "/nutrition", icon: "book-outline", active: "book" },
@@ -16,8 +15,6 @@ const items = [
 
 function AccountTabBar({ selected }: { selected: string }) {
   const router = useRouter();
-  const [quick, setQuick] = useState(false);
-  const taps = useRef(0);
   const render = (item: typeof items[number]) => {
     const active = selected === item.id;
     return <Pressable key={item.id} accessibilityRole="tab" accessibilityLabel={item.title}
@@ -27,41 +24,12 @@ function AccountTabBar({ selected }: { selected: string }) {
       <Text style={[styles.label, active && styles.labelSelected]}>{item.title}</Text>
     </Pressable>;
   };
-  function add(kind: "food" | "exercise") {
-    setQuick(false);
-    const params = { quick: String(Date.now()) + "-" + String(++taps.current) };
-    if (kind === "food") router.push({ pathname: "/nutrition", params });
-    else router.push({ pathname: "/training", params });
-  }
-  const action = (title: string, icon: Icon, onPress: () => void) =>
-    <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress} style={styles.action}>
-      <Ionicons name={icon} size={21} color={ui.accentDark} /><Text style={styles.actionLabel}>{title}</Text>
-    </Pressable>;
   return <View style={styles.tabsShell}>
     <View style={styles.tabs} accessibilityRole="tablist">
       {items.slice(0,2).map(render)}
-      <Pressable accessibilityRole="button" accessibilityLabel="Quick add" accessibilityState={{ expanded: quick }}
-        onPress={() => setQuick(true)} style={styles.tab}>
-        <View style={styles.plus}><Ionicons name="add" size={25} color="white" /></View>
-        <Text style={styles.label}>Add</Text>
-      </Pressable>
+      <OwnerCoachLauncher />
       {items.slice(2).map(render)}
     </View>
-    <Modal visible={quick} animationType="none" transparent onRequestClose={() => setQuick(false)}>
-      <View style={styles.modalBackdrop}>
-        <View style={styles.modal} accessibilityViewIsModal>
-          <View style={styles.modalHeader}>
-            <Text accessibilityRole="header" style={styles.modalTitle}>Quick add</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close quick add" onPress={() => setQuick(false)} style={styles.hit}>
-              <Ionicons name="close" size={24} color={ui.text}/>
-            </Pressable>
-          </View>
-          <Text style={styles.hint}>Add to this account’s food or workout log.</Text>
-          {action("Add food entry", "restaurant-outline", () => add("food"))}
-          {action("Add workout exercise", "barbell-outline", () => add("exercise"))}
-        </View>
-      </View>
-    </Modal>
   </View>;
 }
 
@@ -108,12 +76,5 @@ const styles = StyleSheet.create({
   selected:{backgroundColor:ui.accentSoft},
   label:{color:ui.muted,fontWeight:"700",fontSize:11},
   labelSelected:{color:ui.accentDark,fontWeight:"900"},
-  plus:{height:40,width:40,borderRadius:20,backgroundColor:ui.action,alignItems:"center",justifyContent:"center"},
-  modalBackdrop:{flex:1,backgroundColor:"#0009",justifyContent:"flex-end",alignItems:"center"},
-  modal:{width:"100%",maxWidth:788,padding:20,gap:10,backgroundColor:ui.card,borderTopLeftRadius:radius.lg,borderTopRightRadius:radius.lg},
-  modalHeader:{flexDirection:"row",alignItems:"center",justifyContent:"space-between"},
-  modalTitle:{fontSize:24,fontWeight:"900",color:ui.text},
-  hint:{color:ui.muted},
-  action:{minHeight:48,paddingHorizontal:14,backgroundColor:ui.accentSoft,borderRadius:radius.sm,flexDirection:"row",alignItems:"center",gap:8},
-  actionLabel:{color:ui.text,fontWeight:"800"}
+
 });

@@ -17,13 +17,13 @@ const tabs = [
   { id: "progress", title: "Progress", href: "/progress", icon: "stats-chart-outline", active: "stats-chart" }
 ] as const;
 
-export function GuestFrame({ tab, title, subtitle, locked, entryDate, children }: PropsWithChildren<{
+export function GuestFrame({ tab, title, subtitle, locked, children }: PropsWithChildren<{
   tab: GuestTab; title: string; subtitle: string; locked?: boolean; entryDate?: string;
 }>) {
   const router = useRouter();
   const { colors, appearance, toggle } = useGuestAppearance();
   const styles = makeStyles(colors);
-  const [openQuick, setOpenQuick] = useState(false);
+  const [openCoach, setOpenCoach] = useState(false);
 
   function renderTab(item: typeof tabs[number]) {
     const selected = tab === item.id;
@@ -34,13 +34,6 @@ export function GuestFrame({ tab, title, subtitle, locked, entryDate, children }
       <Ionicons name={selected ? item.active : item.icon} color={selected ? colors.accent : colors.muted} size={21} />
       <Text style={[styles.tabText, selected && styles.activeTabText]}>{item.title}</Text>
     </Pressable>;
-  }
-
-  function quickDestination(kind: "food" | "exercise") {
-    setOpenQuick(false);
-    const optionalDay = entryDate ? { day: entryDate } : {};
-    if (kind === "food") router.push({ pathname: "/food-log", params: { entry: "food", ...optionalDay } });
-    else router.push({ pathname: "/guest", params: { start: "exercise", ...optionalDay } });
   }
 
   return <SafeAreaView style={styles.safe}>
@@ -77,27 +70,26 @@ export function GuestFrame({ tab, title, subtitle, locked, entryDate, children }
     <View style={styles.tabBar}>
       <View accessibilityRole="tablist" style={styles.tabInner}>
         {tabs.slice(0, 2).map(renderTab)}
-        <Pressable accessibilityRole="button" accessibilityLabel="Quick add" accessibilityState={{ disabled: locked, expanded: openQuick }}
-          aria-disabled={Boolean(locked)} disabled={locked} onPress={() => setOpenQuick(true)} style={[styles.quickTab, locked && styles.disabled]}>
-          <View style={styles.quickIcon}><Ionicons name="add" size={26} color="white" /></View>
-          <Text style={styles.tabText}>Add</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Coach" accessibilityState={{ disabled: locked, expanded: openCoach }}
+          aria-disabled={Boolean(locked)} disabled={locked} onPress={() => setOpenCoach(true)} style={[styles.quickTab, locked && styles.disabled]}>
+          <View style={styles.quickIcon}><Ionicons name="chatbubble-ellipses" size={23} color="white" /></View>
+          <Text style={styles.tabText}>Coach</Text>
         </Pressable>
         {tabs.slice(2).map(renderTab)}
       </View>
     </View>
 
-    <Modal visible={openQuick} animationType="none" transparent onRequestClose={() => setOpenQuick(false)}>
+    <Modal visible={openCoach} animationType="none" transparent onRequestClose={() => setOpenCoach(false)}>
       <View style={styles.modalBackdrop}>
         <View accessibilityViewIsModal style={styles.modalCard}>
           <View style={styles.topActions}>
-            <Text accessibilityRole="header" style={[styles.modalTitle, styles.grow]}>Quick add</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close quick add" style={styles.account} onPress={() => setOpenQuick(false)}>
+            <Text accessibilityRole="header" style={[styles.modalTitle, styles.grow]}>Coach</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close Coach" style={styles.account} onPress={() => setOpenCoach(false)}>
               <Ionicons name="close" size={24} color={colors.text} />
             </Pressable>
           </View>
-          <Text style={styles.subtitle}>Add an entry to your food or workout log.</Text>
-          <GuestAction label="Add food entry" icon="restaurant-outline" onPress={() => quickDestination("food")} />
-          <GuestAction label="Add workout exercise" icon="barbell-outline" secondary onPress={() => quickDestination("exercise")} />
+          <Text style={styles.subtitle}>Sign in to use the AI coach with your PulsePilot account. You can keep logging food and workouts as a guest.</Text>
+          <GuestAction label="Sign in to use Coach" icon="person-circle-outline" onPress={() => { setOpenCoach(false); router.push("/sign-in"); }} />
         </View>
       </View>
     </Modal>

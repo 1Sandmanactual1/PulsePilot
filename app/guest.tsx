@@ -1,3 +1,6 @@
+import {WorkoutBrowser} from "@/components/WorkoutBrowser";
+import {nativeBrowseRows,type BrowseSet} from "@/lib/workout-browse";
+import {loadGuestActivities} from "@/lib/account-activity-history";
 import {GuestApple} from "@/components/GuestApple";
 import {GuestFit} from "@/components/GuestFit";
 import {takeGuestCsv} from "@/lib/guest-csv-selection";
@@ -10,14 +13,14 @@ import { AppState, Platform, Pressable, StyleSheet, TextInput, View, type Dimens
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useLocalSearchParams,useRouter } from "expo-router";
 import { NativeFitNotes } from "@/components/NativeFitNotes";
-import { guestNativeStore } from "@/lib/fitnotes-native-browser";
+import { guestNativeStore, type NativeRow } from "@/lib/fitnotes-native-browser";
 
 import { GuestFrame, GuestCard as Card, GuestText as Text } from "@/components/GuestFrame";
 import { MuscleMap } from "@/components/MuscleMap";
 import { exerciseCategoryOrder, exerciseLibrary } from "@/data/exercise-library";
 import {
-  addGuestSuperset, addToGuestDay, emptyGuestTraining, guestCalendar, guestExerciseHistory, guestExerciseOrder,
-  guestGraphPoints, guestGraphUnits, GUEST_TRAINING_KEY, readGuestTraining, removeGuestSuperset, stepGuestMonth,
+  addGuestSuperset, addToGuestDay, emptyGuestTraining, guestExerciseHistory, guestExerciseOrder,
+  guestGraphPoints, guestGraphUnits, GUEST_TRAINING_KEY, readGuestTraining, removeGuestSuperset,
   type GuestGraphMetric, type GuestTraining
 } from "@/lib/guest-training";
 import { GUEST_WORKOUT_KEY, guestRowsForDay, guestSetValues, labelGuestDay, localDay, readGuestLedger, stepGuestDay, stepGuestDraft, type GuestSet } from "@/lib/guest-workout";
@@ -29,7 +32,6 @@ import { GuestAppearance, useGuestAppearance } from "@/components/GuestAppearanc
 const catalog = exerciseLibrary.filter((exercise) => exercise.category !== "Cardio");
 const byId = new Map(catalog.map((item) => [item.id, item]));
 const featured = ["barbell-bench-press", "cable-row", "rope-pushdown"].map((id) => byId.get(id)).filter((item) => item !== undefined);
-const weekdayLabels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 type Mode = "log" | "library" | "calendar" | "routines" | "exercise";
 type ExerciseTab = "Track" | "History" | "Graph";
 const newId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
@@ -40,8 +42,7 @@ const graphMetricOptions = [
   { id: "set-volume", label: "Max Set Volume" }
 ] as const;
 const graphNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
-const monthLabel = (month: string) => new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", timeZone: "UTC" })
-  .format(new Date(`${month}-01T12:00:00Z`));
+
 
 export default function GuestScreenRoute() {
   return <GuestAppearance><GuestScreen /></GuestAppearance>;
@@ -67,7 +68,10 @@ function GuestScreen() {
   const [today, setToday] = useState(() => localDay());
   const [chosenDay, setChosenDay] = useState<string | null>(() => guestDayParameter(day));
   const [draftDay, setDraftDay] = useState<string | null>(null);
-  const [month, setMonth] = useState(today.slice(0, 7));
+  const [reviewDate,setReviewDate]=useState<string>();
+  const [returnTo,setReturnTo]=useState<Mode>("log");
+  const [extraRows,setExtraRows]=useState<BrowseSet[]>([]);
+  const [browseIncomplete,setBrowseIncomplete]=useState(false);
   const [selectedCsv,setSelectedCsv]=useState<File|undefined>();
   const [mapOpen,setMapOpen]=useState(()=>start==="map");
   const [importOpen, setImportOpen]=useState(()=>start==="import"||start==="map");
@@ -128,6 +132,26 @@ function GuestScreen() {
   const groupedIds = new Set(groups.flatMap((group) => group.exerciseIds));
   const selected = exerciseId ? byId.get(exerciseId) : undefined;
   const history = useMemo(() => exerciseId ? guestExerciseHistory(rows, exerciseId) : [], [rows, exerciseId]);
+  useEffect(()=>{
+    if(mode!=="calendar"||Platform.OS!=="web")return;
+    let current=true;
+    void Promise.allSettled([guestNativeStore.load("guest"),loadGuestActivities()]).then(([native,activities])=>{
+      if(!current)return;
+      const source:readonly NativeRow[]=native.status==="fulfilled"?native.value.rows:[];
+      const activityRows:BrowseSet[]=activities.status==="fulfilled"?activities.value.rows.map(row=>({
+        date:row.date,name:row.sport.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/_/g," "),category:"Cardio",
+        seconds:row.seconds,meters:row.meters??undefined,source:row.source,detail:row.timeBasis
+      })):[];
+      setExtraRows([...nativeBrowseRows(source),...activityRows]);
+      setBrowseIncomplete(native.status==="rejected"||activities.status==="rejected"||activities.value.incomplete);
+    });
+    return ()=>{current=false;};
+  },[mode]);
+  const browseRows=useMemo<BrowseSet[]>(()=>[...rows.map(row=>{
+    const known=byId.get(row.exerciseId);
+    return {date:row.date,name:known?.name??row.exerciseName??row.exerciseId,category:known?.category,
+      weight:row.weight,unit:row.unit,reps:row.reps,completed:row.completed,detail:row.notes};
+  }),...extraRows],[rows,extraRows]);
   const search = query.trim().toLowerCase();
   const results = useMemo(() => !search && !category ? featured : catalog.filter((entry) => (!category || entry.category === category) &&
     (!search || [entry.name, ...entry.aliases].some((name) => name.toLowerCase().includes(search)))).slice(0, 30), [search, category]);
@@ -209,7 +233,7 @@ function GuestScreen() {
     setGroupOnDay(null);
     setNotice("");
     setPendingDelete(null);
-    if (next === "calendar") setMonth(date.slice(0, 7));
+    if (next === "calendar") {setReviewDate(undefined);setReturnTo("log");}
     if (next === "library") { setQuery(""); setCategory(null); }
     setMode(next);
   }
@@ -456,26 +480,8 @@ function GuestScreen() {
         {noticeView}
       </Card> : null}
 
-      {mode === "calendar" ? <Card>
-        <Text accessibilityRole="header" style={styles.heading}>Workout calendar</Text>
-        {backAction}
-        <View style={styles.row}>
-          <Action label="Previous month" onPress={() => setMonth(stepGuestMonth(month, -1))} />
-          <Action label="Next month" disabled={month >= today.slice(0, 7)} onPress={() => setMonth(stepGuestMonth(month, 1))} />
-        </View>
-        <Text accessibilityLiveRegion="polite" style={styles.dayLabel}>{monthLabel(month)}</Text>
-        <View style={styles.calendar}>
-          {weekdayLabels.map((day) => <Text key={day} style={styles.weekday}>{day}</Text>)}
-          {guestCalendar(month).map((day, index) => day ? (
-            <View key={day} style={styles.calendarCell}>
-              <Action label={`${Number(day.slice(8))}${rows.some((row) => row.date === day) ? " •" : ""}`}
-                accessibilityLabel={`Choose ${labelGuestDay(day)}`} tight selected={date === day}
-                disabled={day > today} onPress={() => chooseDay(day)} />
-            </View>
-          ) : <View key={`empty-${index}`} style={styles.calendarCell} />)}
-        </View>
-        <Text style={styles.muted}>A dot marks a date with logged sets.</Text>
-      </Card> : null}
+      {mode === "calendar" ? <WorkoutBrowser goalScope="guest" rows={browseRows} initialDate={date} initialReviewDate={reviewDate}
+        incomplete={readStatus!=="ready"||browseIncomplete} onClose={()=>setMode(returnTo)} onEditDay={chooseDay}/> : null}
 
       {mode === "routines" ? <Card>
         <Text accessibilityRole="header" style={styles.heading}>Routines</Text>
@@ -584,7 +590,8 @@ function GuestScreen() {
           <Text style={styles.muted}>Only dates with matching completed sets are shown. Missing dates are not zero.</Text>
           {!graphPoints.length ? <Text>No matching completed sets to graph yet.</Text> : null}
           {graphPoints.map(({ date: pointDate, value }) => <View key={pointDate} style={styles.setRow}>
-            <Text>{labelGuestDay(pointDate)} · {graphNumber.format(value)} {graphSuffix}</Text>
+            <Action label={`${labelGuestDay(pointDate)} · ${graphNumber.format(value)} ${graphSuffix}`} accessibilityLabel={`View source workout on ${labelGuestDay(pointDate)}`}
+              onPress={()=>{setReviewDate(pointDate);setReturnTo("exercise");setMode("calendar");}} />
             <View style={styles.graphTrack}><View style={[styles.graphBar, { width: `${100 * value / graphMax}%` as DimensionValue }]} /></View>
           </View>)}
         </> : null}

@@ -1,0 +1,320 @@
+import {appStorage} from "@/lib/storage";
+import {useEffect,useMemo,useRef,useState} from "react";
+import {Pressable,StyleSheet,Text,TextInput,View} from "react-native";
+import {Card} from "@/components/Card";
+import {useGuestAppearance} from "@/components/GuestAppearance";
+import {radius,type GuestColors} from "@/theme/guest-theme";
+import {labelGuestDay,localDay} from "@/lib/guest-workout";
+import {exerciseDays,filterWorkouts,firstDateForMonths,indexWorkouts,metricLabel,metricUnit,metricValue,monthCells,monthStep,type BrowseMetric,type BrowseSet} from "@/lib/workout-browse";
+
+type Tab="History"|"Graph"|"Records"|"Stats"|"Goals";
+type Route={page:"calendar"}|{page:"day";date:string}|{page:"exercise";key:string;tab:Tab};
+const calendarRoute:Route={page:"calendar"};
+const format=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
+const monthFormat=new Intl.DateTimeFormat(undefined,{month:"long",year:"numeric",timeZone:"UTC"});
+const categoryColor:Record<string,string>={Abs:"#9eabff",Back:"#70b6ff",Biceps:"#f4a75f",Cardio:"#b4c1ba",Chest:"#ff8e9d",Forearms:"#88cda9",Legs:"#58d5e4",Shoulders:"#dca0ff",Triceps:"#82e4b0"};
+const numeric=(n:number|undefined)=>n===undefined?"":format.format(n);
+const pointLabel=(metric:BrowseMetric,v:number,unit:"lb"|"kg")=>format.format(v)+" "+metricUnit(metric,unit);
+function itemLabel(item:BrowseSet){
+  if(item.summaryOnly)return item.detail??"Imported summary · no individual sets available";
+  const pieces=[
+    item.weight!==undefined&&item.unit?`${numeric(item.weight)} ${item.unit}`:null,
+    item.reps!==undefined?`${numeric(item.reps)} reps`:null,
+    item.seconds!==undefined?`${numeric(item.seconds/60)} min`:null,
+    item.meters!==undefined?`${numeric(item.meters/1000)} km`:null
+  ].filter(Boolean);
+  return [pieces.join(" × "),item.detail,item.source].filter(Boolean).join(" · ")||"No verified set details";
+}
+function Button({label,action,active=false,disabled=false,accessible}:{
+  label:string;action:()=>void;active?:boolean;disabled?:boolean;accessible?:string
+}){
+  const s=useBrowserStyles();
+  return <Pressable accessibilityRole="button" accessibilityLabel={accessible??label} accessibilityState={{selected:active,disabled}} disabled={disabled} onPress={action}
+    style={[s.button,active&&s.activeButton,disabled&&s.disabled]}><Text style={[s.buttonText,active&&s.activeText]}>{label}</Text></Pressable>;
+}
+function Dots({categories}:{categories:string[]}){
+  const {colors}=useGuestAppearance();
+  const s=useBrowserStyles();
+  return <View style={s.dots}>{categories.slice(0,4).map(x=><View key={x} style={[s.dot,{backgroundColor:categoryColor[x]??colors.action}]}/>)}</View>;
+}
+export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onUseSource,incomplete=false,initialMode="month",initialExercise,initialReviewDate,goalScope}:{
+  rows:readonly BrowseSet[];initialDate:string;goalScope:string;onClose:()=>void;onEditDay:(date:string)=>void;
+  onUseSource?:(date:string)=>void;incomplete?:boolean;initialMode?:"month"|"list";
+  initialExercise?:{key:string;tab:Tab};initialReviewDate?:string;
+}){
+  const {colors}=useGuestAppearance();
+  const s=useBrowserStyles();
+  const [stack,setStack]=useState<Route[]>(()=>initialExercise?[{page:"exercise",...initialExercise}]:initialReviewDate?[calendarRoute,{page:"day",date:initialReviewDate}]:[calendarRoute]);
+  const [mode,setMode]=useState(initialMode);
+  const [month,setMonth]=useState((initialReviewDate??initialDate).slice(0,7));
+  const [chosen,setChosen]=useState(initialReviewDate??initialDate);
+  const [query,setQuery]=useState("");
+  const [cats,setCats]=useState<string[]>([]);
+  const [matchAll,setMatchAll]=useState(false);
+  const [filterOpen,setFilterOpen]=useState(false);
+  const [showSets,setShowSets]=useState(false);
+  const [dots,setDots]=useState(true);
+  const [limit,setLimit]=useState(20);
+  const [historyLimit,setHistoryLimit]=useState(15);
+  const [range,setRange]=useState(0);
+  const [metric,setMetric]=useState<BrowseMetric>("weight");
+  const [savedUnit,setSavedUnit]=useState<"lb"|"kg">("lb");
+  const [recordType,setRecordType]=useState<"actual"|"estimated">("actual");
+  const [pickedPoint,setPickedPoint]=useState<string|null>(null);
+  const days=useMemo(()=>indexWorkouts(rows),[rows]);
+  const byDate=useMemo(()=>new Map(days.map(d=>[d.date,d])),[days]);
+  const filtered=useMemo(()=>filterWorkouts(days,cats,matchAll,query),[days,cats,matchAll,query]);
+  const matching=useMemo(()=>new Set(filtered.map(d=>d.date)),[filtered]);
+  const categories=useMemo(()=>[...new Set(days.flatMap(d=>d.exercises.map(e=>e.category)))].sort(),[days]);
+  const route=stack[stack.length-1];
+  const goalKey=route.page==="exercise"&&route.tab==="Goals"?"pulsepilot.exercise-goal.v1."+encodeURIComponent(goalScope)+":"+encodeURIComponent(route.key):null;
+  const [goal,setGoal]=useState<{weight:number;unit:"lb"|"kg"}|null>(null);
+  const [goalDraft,setGoalDraft]=useState("");
+  const [goalUnit,setGoalUnit]=useState<"lb"|"kg">("lb");
+  const [goalReady,setGoalReady]=useState(false);
+  const [goalBusy,setGoalBusy]=useState(false);
+  const [goalNotice,setGoalNotice]=useState("");
+  const goalGeneration=useRef(0);
+  useEffect(()=>{
+    setGoalReady(false);setGoalBusy(false);setGoal(null);setGoalDraft("");setGoalNotice("");
+    const generation=++goalGeneration.current;
+    if(goalKey)void appStorage.getItem(goalKey).then(raw=>{
+      if(generation!==goalGeneration.current)return;
+      if(raw!==null){
+        const result=JSON.parse(raw);
+        if(result!==null){
+          if(!Number.isFinite(result?.weight)||result.weight<=0||(result.unit!=="lb"&&result.unit!=="kg"))throw Error("invalid saved goal");
+          setGoal(result);setGoalDraft(String(result.weight));setGoalUnit(result.unit);
+        }
+      }
+      setGoalReady(true);
+    }).catch(()=>{if(generation===goalGeneration.current)setGoalNotice("Could not read the saved goal. Nothing was changed.");});
+    return ()=>{goalGeneration.current++;};
+  },[goalKey]);
+  async function saveGoal(remove=false){
+    if(!goalReady||!goalKey||goalBusy)return;
+    const weight=/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(goalDraft.trim())?Number(goalDraft):NaN;
+    if(!remove&&(!Number.isFinite(weight)||weight<=0||weight>100000)){
+      setGoalNotice("Enter a weight greater than zero.");return;
+    }
+    const value=remove?null:{weight,unit:goalUnit};
+    const generation=goalGeneration.current;setGoalBusy(true);
+    try{
+      await appStorage.setItem(goalKey,JSON.stringify(value));
+      if(generation===goalGeneration.current){setGoal(value);if(remove)setGoalDraft("");setGoalNotice(remove?"Goal removed.":"Goal saved on this device.");}
+    }catch{if(generation===goalGeneration.current)setGoalNotice("Could not save the goal. Try again.");}
+    finally{if(generation===goalGeneration.current)setGoalBusy(false);}
+  }
+  const today=localDay();
+  const push=(next:Route)=>setStack(prev=>[...prev,next]);
+  const back=()=>stack.length<=1?onClose():setStack(prev=>prev.slice(0,-1));
+  const openDate=(date:string)=>{
+    if(date>today)return;
+    setChosen(date);setMonth(date.slice(0,7));push({page:"day",date});
+  };
+  const setTab=(tab:Tab)=>{
+    if(route.page!=="exercise")return;
+    setStack(prev=>[...prev.slice(0,-1),{...route,tab}]);
+  };
+  const openAnalysis=(key:string)=>{
+    const history=exerciseDays(days,key);
+    const items=history.flatMap(d=>d.exercise.items);
+    const hasWeight=items.some(i=>i.weight!==undefined);
+    setMetric(hasWeight?"weight":items.some(i=>i.reps!==undefined)?"reps":items.some(i=>i.seconds!==undefined)?"duration":"distance");
+    setSavedUnit(items.some(i=>i.unit==="lb")?"lb":"kg");
+    setPickedPoint(null);setHistoryLimit(15);setRange(0);setRecordType("actual");push({page:"exercise",key,tab:"History"});
+  };
+  const prev=filtered.find(d=>d.date<chosen);
+  const next=[...filtered].reverse().find(d=>d.date>chosen);
+  const filtering=cats.length>0||query.trim().length>0;
+  const day=route.page==="day"?byDate.get(route.date):undefined;
+  const series=route.page==="exercise"?exerciseDays(days,route.key):[];
+  const title=route.page==="calendar"?(onUseSource?"Choose a workout to copy":"Workout calendar")
+    :route.page==="day"?labelGuestDay(route.date):series[0]?.exercise.name??"Exercise history";
+  const newest=series[0]?.date;
+  const after=range&&newest?firstDateForMonths(newest,range):"";
+  const relevant=series.filter(d=>d.date>=after);
+  const units=[...new Set(series.flatMap(d=>d.exercise.items.flatMap(x=>x.unit?[x.unit]:[])))];
+  const unit=units.includes(savedUnit)?savedUnit:units[0]??"lb";
+  const metrics=(Object.keys(metricLabel) as BrowseMetric[]).filter(m=>series.some(d=>metricValue(d.exercise.items,m,unit)!==null));
+  const currentMetric=metrics.includes(metric)?metric:metrics[0]??"weight";
+  const points=relevant.flatMap(d=>{const v=metricValue(d.exercise.items,currentMetric,unit);return v===null?[]:[{date:d.date,value:v}];});
+  const selectedPoint=points.find(x=>x.date===pickedPoint)??points[0];
+  const max=Math.max(1,...points.map(p=>p.value));
+  const measured=relevant.reduce((n,d)=>n+d.exercise.items.filter(i=>!i.summaryOnly).length,0);
+  const plot=points.slice(0,36).reverse();
+  const records=new Map<number,{weight:number;date:string}>();
+  for(const h of relevant)for(const item of h.exercise.items){
+    if(item.unit===unit&&item.weight!==undefined&&item.reps!==undefined&&item.reps>0&&(!records.has(item.reps)||item.weight>records.get(item.reps)!.weight)){
+      records.set(item.reps,{weight:item.weight,date:h.date});
+    }
+  }
+  const estimate=relevant.flatMap(d=>{const v=metricValue(d.exercise.items,"estimated",unit);return v===null?[]:[{date:d.date,value:v}];})
+    .reduce<{date:string;value:number}|null>((best,p)=>!best||p.value>best.value?p:best,null);
+  return <Card style={{backgroundColor:colors.card,borderColor:colors.border}}>
+    <View style={s.stack}>
+      <View style={s.row}><Button label={stack.length===1?(initialExercise?"Back to Track":"Back to Training"):"Back"} action={back}/></View>
+      <Text accessibilityRole="header" style={s.heading}>{title}</Text>
+      {incomplete?<Text accessibilityRole="alert" style={s.muted}>Some history could not be loaded. Results may be incomplete.</Text>:null}
+      {route.page==="calendar"?<>
+        <View style={s.row}>
+          <Button label="Month" action={()=>setMode("month")} active={mode==="month"}/>
+          <Button label="List" action={()=>setMode("list")} active={mode==="list"}/>
+          <Button label={filterOpen?"Hide filters":"Filters"} action={()=>setFilterOpen(!filterOpen)} active={filtering}/>
+        </View>
+        {filterOpen?<View style={s.section}>
+          <Text style={s.label}>Filter by exercise</Text>
+          <TextInput accessibilityLabel="Filter by exercise" placeholder="Exercise name" placeholderTextColor={colors.muted} style={s.input}
+            value={query} onChangeText={value=>{setQuery(value);setLimit(20);}}/>
+          {!!categories.length?<Text style={s.label}>Categories</Text>:null}
+          <View style={s.row}>{categories.map(c=><Button key={c} label={c} active={cats.includes(c)} action={()=>{
+            setCats(prev=>prev.includes(c)?prev.filter(x=>x!==c):[...prev,c]);setLimit(20);
+          }}/>)}</View>
+          {cats.length>1?<View style={s.row}>
+            <Button label="Match any" active={!matchAll} action={()=>setMatchAll(false)}/>
+            <Button label="Match all" active={matchAll} action={()=>setMatchAll(true)}/>
+          </View>:null}
+          <Button label="Reset filters" action={()=>{setCats([]);setQuery("");setMatchAll(false);setLimit(20);}}/>
+        </View>:null}
+        <View style={s.row}>
+          <Button label="Previous workout" disabled={!prev} action={()=>{if(prev)openDate(prev.date);}}/>
+          <Button label={`${filtered.length} workout${filtered.length===1?"":"s"}`} action={()=>setMode("list")} />
+          <Button label="Next workout" disabled={!next} action={()=>{if(next)openDate(next.date);}}/>
+        </View>
+        {mode==="month"?<>
+          <View style={s.row}>
+            <Button label="Previous month" action={()=>setMonth(monthStep(month,-1))}/>
+            <Text accessibilityLiveRegion="polite" style={s.label}>{monthFormat.format(new Date(month+"-01T12:00:00Z"))}</Text>
+            <Button label="Next month" disabled={month>=today.slice(0,7)} action={()=>setMonth(monthStep(month,1))}/>
+          </View>
+          <View style={s.grid}>{["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(x=><Text key={x} style={s.week}>{x}</Text>)}
+            {monthCells(month).map(date=>{
+              const workout=matching.has(date)?byDate.get(date):undefined;
+              const outOfMonth=!date.startsWith(month);
+              return <Pressable key={date} accessibilityRole="button" accessibilityLabel={`View ${labelGuestDay(date)}${workout?", workout":""}`}
+                accessibilityState={{selected:date===chosen,disabled:date>today}} disabled={date>today} onPress={()=>openDate(date)}
+                style={[s.cell,outOfMonth&&s.dimCell,date===chosen&&s.selectedCell,date>today&&s.disabled]}>
+                <Text style={s.cellText}>{Number(date.slice(8))}</Text>
+                {workout?<Dots categories={dots?[...new Set(workout.exercises.map(e=>e.category))]:["Workout"]}/>:null}
+              </Pressable>;
+            })}
+          </View>
+          <Button label={dots?"Show one workout marker":"Show category markers"} action={()=>setDots(!dots)}/>
+          {filtering?<Text style={s.muted}>Markers show workouts matching the current filters. Tap any date to inspect it.</Text>:null}
+        </>:<>
+          <View style={s.row}><Button label={showSets?"Hide sets":"Show sets"} action={()=>setShowSets(!showSets)} active={showSets}/></View>
+          {!filtered.length?<Text style={s.muted}>{filtering?"No workouts match these filters.":"No completed workouts to show yet."}</Text>:null}
+          {filtered.slice(0,limit).map(d=><View key={d.date} style={s.section}>
+            <Button label={labelGuestDay(d.date)} accessible={`View workout on ${labelGuestDay(d.date)}`} action={()=>openDate(d.date)}/>
+            {d.exercises.map(e=><View key={e.key}>
+              <Text style={s.body}>{e.name} · {e.category}</Text>
+              {showSets?e.items.map((item,i)=><Text key={i} style={s.muted}>{itemLabel(item)}</Text>):null}
+            </View>)}
+          </View>)}
+          {filtered.length>limit?<Button label="Show more workouts" action={()=>setLimit(limit+20)}/>:null}
+        </>}
+      </>:null}
+      {route.page==="day"?<>
+        {!day?<Text style={s.muted}>No completed workout recorded on this date.</Text>:null}
+        {day?.exercises.map(e=><View key={e.key} style={s.section}>
+          <Button label={e.name} accessible={`View ${e.name} exercise overview`} action={()=>openAnalysis(e.key)}/>
+          <Text style={s.muted}>{e.category}</Text>
+          {e.items.map((item,i)=><Text key={i} style={s.body}>{itemLabel(item)}</Text>)}
+        </View>)}
+        {onUseSource?<Button label="Use this workout as the source" disabled={!day||route.date===initialDate} action={()=>onUseSource(route.date)}/>
+          :<Button label="Open this day in Training" action={()=>onEditDay(route.date)}/>}
+      </>:null}
+      {route.page==="exercise"?<>
+        <View style={s.row}>{(["History","Graph","Records","Stats","Goals"] as const).map(t=><Button key={t} label={t} action={()=>setTab(t)} active={route.tab===t}/>)}</View>
+        {route.tab!=="History"&&route.tab!=="Goals"?<>
+          <Text style={s.label}>Date range{newest? ` · ending ${labelGuestDay(newest)}`:""}</Text>
+          <View style={s.row}>{[1,3,6,12,0].map(n=><Button key={n} label={n===0?"All dates":n===12?"1 year":`${n} month${n===1?"":"s"}`} active={range===n} action={()=>setRange(n)}/>)}</View>
+          {units.length>1?<View style={s.row}>{units.map(u=><Button key={u} label={u} active={u===unit} action={()=>setSavedUnit(u)}/>)}</View>:null}
+        </>:null}
+        {route.tab==="History"?<>
+          {!series.length?<Text style={s.muted}>No completed exercise history.</Text>:null}
+          {series.slice(0,historyLimit).map(d=><View key={d.date} style={s.section}>
+            <Button label={labelGuestDay(d.date)} accessible={`View source workout on ${labelGuestDay(d.date)}`} action={()=>push({page:"day",date:d.date})}/>
+            {d.exercise.items.map((i,n)=><Text key={n} style={s.body}>{itemLabel(i)}</Text>)}
+          </View>)}
+          {series.length>historyLimit?<Button label="Show more history" action={()=>setHistoryLimit(historyLimit+15)}/>:null}
+        </>:null}
+        {route.tab==="Graph"?<>
+          <View style={s.row}>{metrics.map(m=><Button key={m} label={metricLabel[m]} active={m===currentMetric} action={()=>{setMetric(m);setPickedPoint(null);}}/>)}</View>
+          {!selectedPoint?<Text style={s.muted}>No measured values for this range. Missing data is not zero.</Text>:<>
+            <View style={s.plot} accessibilityLabel={`${metricLabel[currentMetric]} chart`}>
+              {plot.map(p=><Pressable key={p.date} accessibilityRole="button" accessibilityLabel={`${labelGuestDay(p.date)}: ${pointLabel(currentMetric,p.value,unit)}`}
+                accessibilityState={{selected:p.date===selectedPoint.date}} onPress={()=>setPickedPoint(p.date)} style={s.column}>
+                <View style={[s.bar,p.date===selectedPoint.date&&s.barSelected,{height:`${Math.max(2,p.value/max*100)}%`}]}/>
+              </Pressable>)}
+            </View>
+            <Text style={s.muted}>{plot.length<points.length?`Chart shows the latest ${plot.length} points. Use the point controls for older results.`:"Oldest to newest · select a bar for its value."}</Text>
+            <Text style={s.label}>{labelGuestDay(selectedPoint.date)} · {pointLabel(currentMetric,selectedPoint.value,unit)}</Text>
+            <View style={s.row}>
+              <Button label="Older point" disabled={points.indexOf(selectedPoint)>=points.length-1} action={()=>setPickedPoint(points[points.indexOf(selectedPoint)+1]?.date??null)}/>
+              <Button label="Newer point" disabled={points.indexOf(selectedPoint)===0} action={()=>setPickedPoint(points[points.indexOf(selectedPoint)-1]?.date??null)}/>
+              <Button label="View source workout" action={()=>push({page:"day",date:selectedPoint.date})}/>
+            </View>
+          </>}
+        </>:null}
+        {route.tab==="Records"?<>
+          <View style={s.row}><Button label="Actual" active={recordType==="actual"} action={()=>setRecordType("actual")}/><Button label="Estimated" active={recordType==="estimated"} action={()=>setRecordType("estimated")}/></View>
+          {recordType==="actual"?(records.size?[...records].sort(([a],[b])=>a-b).map(([rep,r])=><Button key={rep}
+            label={`${rep} rep${rep===1?"":"s"} · ${format.format(r.weight)} ${unit} · ${labelGuestDay(r.date)}`} action={()=>push({page:"day",date:r.date})}/>)
+            :<Text style={s.muted}>No logged weight and rep records in this range.</Text>)
+            :estimate?<><Text style={s.muted}>An estimate based on sets of up to 12 reps, not a logged lift.</Text>
+              <Button label={`${format.format(estimate.value)} ${unit} · ${labelGuestDay(estimate.date)}`} action={()=>push({page:"day",date:estimate.date})}/></>
+              :<Text style={s.muted}>No sets with sufficient data for an estimate in this range.</Text>}
+        </>:null}
+        {route.tab==="Goals"?<>
+          <Text style={s.label}>Max weight goal</Text>
+          <Text style={s.muted}>A target for this exercise, saved on this device. Only completed sets in the same unit count toward it.</Text>
+          {goal?<Text style={s.body}>{(()=>{
+            const best=series.reduce<number|null>((n,d)=>{
+              const v=metricValue(d.exercise.items,"weight",goal.unit);
+              return v===null?n:n===null?v:Math.max(n,v);
+            },null);
+            return best===null?`Goal: ${format.format(goal.weight)} ${goal.unit} · No matching sets yet`:
+              `Best: ${format.format(best)} / ${format.format(goal.weight)} ${goal.unit}${best>=goal.weight?" · Goal reached":""}`;
+          })()}</Text>:null}
+          <TextInput accessibilityLabel="Goal weight" placeholder="Target weight" placeholderTextColor={colors.muted} style={s.input}
+            inputMode="decimal" keyboardType="decimal-pad" value={goalDraft} editable={goalReady&&!goalBusy} onChangeText={setGoalDraft}/>
+          <View style={s.row}>
+            <Button label="Goal in pounds" active={goalUnit==="lb"} disabled={!goalReady||goalBusy} action={()=>setGoalUnit("lb")}/>
+            <Button label="Goal in kilograms" active={goalUnit==="kg"} disabled={!goalReady||goalBusy} action={()=>setGoalUnit("kg")}/>
+            <Button label="Save goal" disabled={!goalReady||goalBusy} action={()=>void saveGoal()}/>
+            {goal?<Button label="Remove goal" disabled={goalBusy} action={()=>void saveGoal(true)}/>:null}
+          </View>
+          {goalNotice?<Text accessibilityLiveRegion="polite" style={s.body}>{goalNotice}</Text>:null}
+        </>:null}
+        {route.tab==="Stats"?<>
+          <Text style={s.body}>{relevant.length} workout{relevant.length===1?"":"s"} · {measured} measured {measured===1?"entry":"entries"}</Text>
+          {metrics.map(m=>{
+            const best=relevant.reduce<{date:string;value:number}|null>((prev,d)=>{
+              const v=metricValue(d.exercise.items,m,unit);
+              return v===null||prev&&prev.value>=v?prev:{value:v,date:d.date};
+            },null);
+            return best?<Button key={m} label={`Best ${metricLabel[m].toLowerCase()} · ${pointLabel(m,best.value,unit)}`} action={()=>push({page:"day",date:best.date})}/>:null;
+          })}
+        </>:null}
+      </>:null}
+    </View>
+  </Card>;
+}
+
+function useBrowserStyles(){const {colors}=useGuestAppearance();return useMemo(()=>makeBrowserStyles(colors),[colors]);}
+const makeBrowserStyles=(colors:GuestColors)=>StyleSheet.create({
+  stack:{gap:12},row:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8},
+  heading:{fontWeight:"800",fontSize:24,color:colors.text},body:{color:colors.text,fontSize:14,lineHeight:20},
+  muted:{color:colors.muted,fontSize:13,lineHeight:19},label:{color:colors.text,fontSize:15,fontWeight:"700"},
+  button:{minHeight:42,justifyContent:"center",borderRadius:radius.sm,backgroundColor:colors.surfaceMuted,paddingHorizontal:10,paddingVertical:8,borderWidth:1,borderColor:colors.border},
+  buttonText:{color:colors.text,fontWeight:"700",fontSize:13},activeButton:{backgroundColor:colors.action,borderColor:colors.action},activeText:{color:"#fff"},
+  disabled:{opacity:0.43},section:{borderWidth:1,borderColor:colors.border,borderRadius:radius.sm,padding:10,gap:7},
+  input:{color:colors.text,borderColor:colors.border,borderWidth:1,borderRadius:radius.sm, padding:10,minHeight:44},
+  grid:{flexDirection:"row",flexWrap:"wrap"},week:{width:"14.285%",textAlign:"center",fontSize:11,color:colors.muted,paddingBottom:5},
+  cell:{width:"14.285%",height:42,alignItems:"center",justifyContent:"center",gap:3,borderRadius:8,borderWidth:1,borderColor:"transparent"},
+  cellText:{color:colors.text,fontSize:13,fontWeight:"700"},dimCell:{opacity:0.48},selectedCell:{borderColor:colors.action,backgroundColor:colors.surfaceMuted},
+  dots:{flexDirection:"row",gap:3,height:5},dot:{width:4,height:4,borderRadius:2},
+  plot:{height:110,flexDirection:"row",alignItems:"flex-end",gap:2,paddingHorizontal:4,paddingBottom:2,borderBottomColor:colors.border,borderBottomWidth:1},
+  column:{height:"100%",flex:1,justifyContent:"flex-end"},bar:{backgroundColor:colors.muted,borderRadius:3},barSelected:{backgroundColor:colors.action}
+});

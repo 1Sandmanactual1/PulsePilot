@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { loadCoachAccountDiary } from "@/lib/coach-account-diary";
+import { darkGuestColors as ui } from "@/theme/guest-theme";
 import { useAuth } from "@/providers/AuthProvider";
 
 type ViewState = "checking" | "consent" | "ready" | "unavailable";
@@ -16,14 +17,18 @@ const messages: Record<number,string> = {
 
 export function OwnerCoachLauncher(){
   const {session,loading}=useAuth();
-  if(Platform.OS!=="web"||process.env.EXPO_PUBLIC_OWNER_COACH_ENABLED!=="true"||loading||!session)return null;
+  if(Platform.OS!=="web"||process.env.EXPO_PUBLIC_OWNER_COACH_ENABLED!=="true"||loading||!session)
+    return <Pressable accessibilityRole="button" accessibilityLabel="AI coach unavailable" accessibilityState={{disabled:true}} disabled style={[styles.center,styles.dim]}><CoachIcon /></Pressable>;
   return <Launch key={session.user.id} token={session.access_token} ownerId={session.user.id}/>;
+}
+function CoachIcon(){
+ return <><View style={styles.coachIcon}><Ionicons name="chatbubble-ellipses" size={23} color="#fff" /></View><Text style={styles.coachLabel}>Coach</Text></>;
 }
 function Launch({token,ownerId}:{token:string;ownerId:string}){
  const [open,setOpen]=useState(false);
  return <>
-   <Pressable accessibilityRole="button" accessibilityLabel="Open AI coach" onPress={()=>setOpen(true)} style={styles.float}>
-    <Ionicons name="chatbubble-ellipses" size={25} color="#fff" />
+   <Pressable accessibilityRole="button" accessibilityLabel="Open AI coach" accessibilityState={{expanded:open}} onPress={()=>setOpen(true)} style={styles.center}>
+    <CoachIcon />
    </Pressable>
    {open?<Modal visible transparent animationType="fade" onRequestClose={()=>setOpen(false)}>
     <View style={styles.overlay}><View accessibilityViewIsModal style={styles.card}>
@@ -92,7 +97,9 @@ function AccountCoach({token,ownerId}:{token:string;ownerId:string}){
  </ScrollView>;
 }
 const styles=StyleSheet.create({
- float:{position:"absolute",right:16,bottom:88,zIndex:25,width:54,height:54,borderRadius:27,backgroundColor:accent,alignItems:"center",justifyContent:"center"},
+ center:{flex:1,minWidth:0,minHeight:55,alignItems:"center",justifyContent:"center",gap:3},
+ coachIcon:{width:40,height:40,borderRadius:20,backgroundColor:ui.action,alignItems:"center",justifyContent:"center"},
+ coachLabel:{color:ui.muted,fontWeight:"700",fontSize:11},
  overlay:{flex:1,backgroundColor:"#0009",justifyContent:"flex-end",alignItems:"center",padding:14},
  card:{width:"100%",maxWidth:510,maxHeight:"90%",backgroundColor:"#fff",borderRadius:18,padding:16},
  header:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8},

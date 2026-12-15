@@ -21,15 +21,10 @@ import { colors, radius, spacing } from "@/theme/theme";
 const modes: NotificationMode[] = ["off", "in-app", "push"];
 const providerContent = {
   garmin: {
-    title: "Sync Garmin account",
-    body: "PulsePilot is set up to become the hub for Garmin-linked recovery, sleep, readiness, and activity data. The final Garmin sign-in redirect needs Garmin developer approval and issued OAuth credentials.",
-    nextSteps: [
-      "Apply to the Garmin Connect developer program.",
-      "Receive the client credentials and approved redirect URL requirements.",
-      "Wire the real Garmin OAuth redirect into this handoff screen.",
-      "Turn on field-level sync rules for Garmin-owned metrics."
-    ],
-    status: "Waiting for Garmin developer approval and OAuth credentials."
+    title: "Garmin Connect",
+    body: "Live device sync is not available in PulsePilot yet. You can import a supported workout file below without connecting a watch.",
+    nextSteps: [],
+    status: "Not connected · Live sync unavailable"
   },
   myfitnesspal: {
     title: "PulsePilot nutrition is built in",
@@ -54,6 +49,7 @@ export default function SettingsScreen() {
   const [fullName, setFullName] = useState(profile.fullName);
   const [age, setAge] = useState(String(profile.age));
   const [weight, setWeight] = useState(String(profile.currentWeightLb));
+  const [deviceOptions,setDeviceOptions]=useState(false);
   const [providerModal, setProviderModal] = useState<null | "garmin" | "myfitnesspal">(null);
   const profileInFlight=useRef(false);
   const profileDirty=useRef(false);
@@ -107,12 +103,6 @@ export default function SettingsScreen() {
       }
     };
     await updatePreferences(next);
-  }
-
-  async function handleGarminConnect() {
-    setStatusTone("success");
-    setStatusMessage("Garmin sync request saved. PulsePilot is ready for the Garmin sign-in redirect once Garmin partner/API credentials are approved.");
-    await markIntegrationConnected("garmin", "Connection request started. Waiting for Garmin partner/API credentials.");
   }
 
   async function handleMyFitnessPalConnect() {
@@ -175,20 +165,11 @@ export default function SettingsScreen() {
                 : null}
             </View>
             <View style={styles.modalActions}>
-              <Pressable
-                onPress={async () => {
-                  if (providerModal === "garmin") {
-                    await handleGarminConnect();
-                  }
-                  if (providerModal === "myfitnesspal") {
-                    await handleMyFitnessPalConnect();
-                  }
-                  setProviderModal(null);
-                }}
-                style={styles.integrationAction}
-              >
-                <Text style={styles.integrationActionText}>Save sync request</Text>
-              </Pressable>
+              {providerModal==="myfitnesspal"?<Pressable
+                onPress={async()=>{await handleMyFitnessPalConnect();setProviderModal(null);}}
+                style={styles.integrationAction}>
+                <Text style={styles.integrationActionText}>Got it</Text>
+              </Pressable>:null}
               <Pressable onPress={() => setProviderModal(null)} style={styles.secondaryAction}>
                 <Text style={styles.secondaryActionText}>Close</Text>
               </Pressable>
@@ -255,9 +236,19 @@ export default function SettingsScreen() {
       </Card>
 
       <Card>
-        <Text style={styles.cardTitle}>Connections</Text>
+        <Text accessibilityRole="header" style={styles.cardTitle}>Apps &amp; Devices</Text>
         <Text style={styles.helper}>Manage optional connections here. To bring in workout files, use Import workout history below.</Text>
-        {Object.values(preferences.integrations).filter(i=>i.key!=="fitnotes").map((integration) => (
+        <Pressable accessibilityRole="button" accessibilityState={{expanded:deviceOptions}}
+          onPress={()=>setDeviceOptions(!deviceOptions)} style={styles.integrationAction}>
+          <Text style={styles.integrationActionText}>{deviceOptions?"Hide device options":"Connect a device"}</Text>
+        </Pressable>
+        {deviceOptions?<View style={styles.integrationCard}>
+          <Pressable accessibilityRole="button" onPress={()=>setProviderModal("garmin")} style={styles.secondaryAction}>
+            <Text style={styles.secondaryActionText}>Garmin Connect</Text>
+          </Pressable>
+          <Text style={styles.helper}>Live sync unavailable</Text>
+        </View>:null}
+        {Object.values(preferences.integrations).filter(i=>i.key!=="fitnotes"&&i.key!=="garmin").map((integration) => (
           <View key={integration.key} style={styles.integrationCard}>
             <Text style={styles.integrationTitle}>{integration.label}</Text>
             <Pill
@@ -272,11 +263,6 @@ export default function SettingsScreen() {
             />
             <Text style={styles.helper}>{integration.description}</Text>
             <Text style={styles.integrationDetail}>{integration.detail}</Text>
-            {integration.key === "garmin" ? (
-              <Pressable onPress={() => setProviderModal("garmin")} style={styles.integrationAction}>
-                <Text style={styles.integrationActionText}>Sync Garmin account</Text>
-              </Pressable>
-            ) : null}
             {integration.key === "myfitnesspal" ? (
               <Pressable onPress={() => setProviderModal("myfitnesspal")} style={styles.integrationAction}>
                 <Text style={styles.integrationActionText}>View nutrition hub plan</Text>

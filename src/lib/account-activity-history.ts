@@ -19,6 +19,12 @@ function formatFitOffset(m:number|null){
 
 export async function loadAccountActivities(ownerId:string):Promise<{rows:Activity[];incomplete:boolean}>{
   if(!ownerId)throw new Error("Missing workout history owner");
+  return loadActivities(ownerId);
+}
+
+export async function loadGuestActivities(){return loadActivities(undefined);}
+
+async function loadActivities(ownerId:string|undefined):Promise<{rows:Activity[];incomplete:boolean}>{
   const result=await Promise.allSettled([
     appStorage.getItem(activityStorageKey(ownerId,guestAppleKey)).then(readGuestApple).then(rows=>rows.map(r=>({...r,source:"Apple Health" as const,timeBasis:"File date (UTC"+r.sourceOffset+")"}))),
     appStorage.getItem(activityStorageKey(ownerId,guestFitKey)).then(readGuestFit).then(rows=>rows.map(r=>({...r,source:"FIT" as const,timeBasis:formatFitOffset(r.offsetMinutes)}))),

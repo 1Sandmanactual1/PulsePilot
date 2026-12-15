@@ -1,3 +1,6 @@
+import {WorkoutBrowser} from "@/components/WorkoutBrowser";
+import {exerciseKey,nativeBrowseRows,type BrowseSet} from "@/lib/workout-browse";
+import {localDay} from "@/lib/guest-workout";
 import {activityDescription,loadAccountActivities} from "@/lib/account-activity-history";
 import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, createElement } from "react";
@@ -29,15 +32,12 @@ type ScreenMode =
   | "categories"
   | "category-detail"
   | "exercise"
-  | "exercise-history"
-  | "exercise-graph"
+  | "exercise-tools"
   | "calendar"
   | "routines"
   | "new-exercise"
   | "native-history";
 
-type CalendarView = "month" | "list";
-type GraphRange = "1m" | "3m" | "6m" | "1y" | "all";
 
 type SupersetGroup = {
   id: string;
@@ -50,14 +50,6 @@ type HistoryRow = {
   dateLabel: string;
   sets: Array<{ weightLb: number; reps: number }>;
   source: "local" | "imported";
-};
-
-type CalendarWorkout = {
-  id: string;
-  date: string;
-  categories: ExerciseCategory[];
-  names: string[];
-  summary: string;
 };
 
 const weekdayLookup = [
@@ -83,7 +75,6 @@ const categoryColors: Record<ExerciseCategory, string> = {
 };
 
 const defaultFrontCategories = new Set<ExerciseCategory>(["Abs", "Biceps", "Cardio", "Chest", "Forearms", "Legs", "Shoulders"]);
-const defaultGraphPointCount: Record<GraphRange, number> = { "1m": 4, "3m": 8, "6m": 12, "1y": 20, all: Number.MAX_SAFE_INTEGER };
 
 function parseReps(value: string) {
   const match = value.match(/\d+/);
@@ -108,7 +99,7 @@ function addDays(date: Date, amount: number) {
 }
 
 function toIsoDate(date: Date) {
-  return startOfDay(date).toISOString().slice(0, 10);
+  return localDay(date);
 }
 
 function getWeekdayId(date: Date) {
@@ -127,24 +118,6 @@ function getRelativeDayLabel(date: Date) {
   if (diff === 1) return "TOMORROW";
   if (diff === -1) return "YESTERDAY";
   return target.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }).toUpperCase();
-}
-
-function getMonthTitle(date: Date) {
-  return date.toLocaleDateString("en-US", { month: "long", year: "numeric" }).toUpperCase();
-}
-
-function getMonthMatrix(monthDate: Date) {
-  const first = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
-  const start = addDays(first, -first.getDay());
-  return Array.from({ length: 42 }, (_, index) => addDays(start, index));
-}
-
-function groupByMonth(workouts: CalendarWorkout[]) {
-  return workouts.reduce<Record<string, CalendarWorkout[]>>((accumulator, workout) => {
-    const key = getMonthTitle(new Date(workout.date));
-    accumulator[key] = accumulator[key] ? [...accumulator[key], workout] : [workout];
-    return accumulator;
-  }, {});
 }
 
 function formatHistoryLabel(dateIso: string) {
@@ -227,6 +200,10 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const [diaryReady,setDiaryReady]=useState(false);
   const [diaryMessage,setDiaryMessage]=useState("");
   const [copyOpen,setCopyOpen]=useState(false);
+  const [browseCopy,setBrowseCopy]=useState(false);
+  const [reviewDate,setReviewDate]=useState<string>();
+  const [reviewExercise,setReviewExercise]=useState<{key:string;tab:"History"|"Graph"|"Records"|"Stats"}>();
+  const [reviewReturn,setReviewReturn]=useState<ScreenMode>("log");
   const [sourceDate,setSourceDate]=useState("");
   const dateWrites=useRef(false);
   const [dateBusy,setDateBusy]=useState(false);
@@ -248,8 +225,6 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   },[ownerId]));
   const [selectedCategory, setSelectedCategory] = useState<ExerciseCategory>("Abs");
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null);
-  const [calendarView, setCalendarView] = useState<CalendarView>("month");
-  const [graphRange, setGraphRange] = useState<GraphRange>("3m");
   const [librarySearch, setLibrarySearch] = useState("");
   const [librarySelection, setLibrarySelection] = useState<string[]>([]);
   const [workoutSelection, setWorkoutSelection] = useState<string[]>([]);
@@ -266,7 +241,6 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const [editingSetId, setEditingSetId] = useState<Record<string, string | null>>({});
   const [supersetsByDay, setSupersetsByDay] = useState<Record<string, SupersetGroup[]>>({});
   const [showCategoryColours, setShowCategoryColours] = useState(true);
-  const [calendarMonth, setCalendarMonth] = useState(startOfDay(new Date()));
   const [customExercises, setCustomExercises] = useState<ExerciseDefinition[]>([]);
   const [replaceTargetExerciseId, setReplaceTargetExerciseId] = useState<string | null>(null);
   const [newExerciseName, setNewExerciseName] = useState("");
@@ -323,32 +297,23 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     [normalizedWeeklyPlan]
   );
 
-  const importedWorkouts = useMemo<CalendarWorkout[]>(()=>{
-    const days = new Map<string,{names:Set<string>;categories:Set<ExerciseCategory>;activities:number}>();
-    function record(day:string,name:string,category:string){
-      if(!validWorkoutDate(day)||!name)return;
-      const node=days.get(day)??{names:new Set<string>(),categories:new Set<ExerciseCategory>(),activities:0};
-      node.names.add(name);
-      if(Object.prototype.hasOwnProperty.call(categoryColors,category))node.categories.add(category as ExerciseCategory);
-      days.set(day,node);
-    }
-    for(const row of nativeRows)record(row.date,row.exercise,row.category??"");
-    for(const item of fitNotesSummary?.recentSessions??[])for(const e of item.exercises)record(item.date.slice(0,10),e.exerciseName,e.category);
-    for(const [day,entries] of Object.entries(journal))for(const e of entries)record(day,e.exerciseName,e.category);
-    for(const [key,sets] of Object.entries(trackSets)){
-      const [day,name]=splitSessionKey(key);if(sets.length)record(day,name,"");
-    }
-    for(const row of activities.rows){
-      const node=days.get(row.date)??{names:new Set<string>(),categories:new Set<ExerciseCategory>(),activities:0};
-      node.activities++;
-      days.set(row.date,node);
-    }
-    return [...days.entries()].sort((a,b)=>b[0].localeCompare(a[0])).map(([date,{names,categories,activities}])=>({
-      id:date,date,categories:[...categories],names:[...names],summary:[names.size?`${names.size} ${names.size===1?"exercise":"exercises"}`:null,activities?`${activities} imported activit${activities===1?"y":"ies"}`:null].filter(Boolean).join(" · ")
-    }));
-  },[activities.rows,fitNotesSummary,journal,nativeRows,trackSets]);
+  const browseRows=useMemo<BrowseSet[]>(()=>{
+    const manual=Object.entries(trackSets).flatMap(([key,sets])=>{
+      const [date,name]=splitSessionKey(key);
+      const category=journal[date]?.find(e=>exerciseKey(e.exerciseName)===exerciseKey(name))?.category??getExerciseDefinition(allExercises,name)?.category;
+      return sets.map(set=>({date,name,category,completed:set.completed,weight:set.weightLb,unit:"lb" as const,reps:set.reps,detail:set.comment}));
+    });
+    const summaries=(fitNotesSummary?.recentSessions??[]).flatMap(entry=>{
+      const date=entry.date.slice(0,10);
+      return entry.exercises.map(e=>({date,name:e.exerciseName,category:e.category,summaryOnly:true,
+        detail:`Imported summary · ${e.setCount} sets reported (individual sets not available)`}));
+    });
+    return [...manual,...nativeBrowseRows(nativeRows),...summaries,...activities.rows.map(row=>({
+      date:row.date,name:row.sport.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/_/g," "),category:"Cardio",
+      seconds:row.seconds,meters:row.meters??undefined,source:row.source,detail:row.timeBasis
+    }))];
+  },[allExercises,activities.rows,fitNotesSummary,journal,nativeRows,trackSets]);
 
-  const groupedImportedWorkouts = useMemo(() => groupByMonth(importedWorkouts), [importedWorkouts]);
   const categoryExercises = useMemo(() => {
     const query = librarySearch.trim().toLowerCase();
     return allExercises.filter((exercise) => {
@@ -357,18 +322,6 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       return exercise.name.toLowerCase().includes(query) || exercise.aliases.some((alias) => alias.toLowerCase().includes(query));
     });
   }, [allExercises, librarySearch, selectedCategory]);
-
-  const monthGrid = getMonthMatrix(calendarMonth);
-  const monthWorkoutsByDate = importedWorkouts.reduce<Record<string, CalendarWorkout>>((accumulator, workout) => {
-    accumulator[workout.date.slice(0, 10)] = workout;
-    return accumulator;
-  }, {});
-
-  const graphPoints = allHistoryRows
-    .slice(0, defaultGraphPointCount[graphRange])
-    .map((row) => row.sets.reduce((best, set) => Math.max(best, estimateOneRm(set.weightLb, set.reps)), 0))
-    .reverse();
-  const graphMax = Math.max(...graphPoints, 1);
 
   function seedDraftForExercise(exercise: WorkoutExercise) {
     const sessionKey = makeSessionKey(selectedDateIso, exercise.exerciseName);
@@ -403,6 +356,11 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
 
   function toggleWorkoutSelection(exerciseId: string) {
     setWorkoutSelection((current) => (current.includes(exerciseId) ? current.filter((id) => id !== exerciseId) : [...current, exerciseId]));
+  }
+
+  function openBrowser(returnTo:ScreenMode="log",options:{date?:string;exercise?:{key:string;tab:"History"|"Graph"|"Records"|"Stats"};copy?:boolean}={}){
+    setBrowseCopy(options.copy===true);setReviewDate(options.date);setReviewExercise(options.exercise);
+    setReviewReturn(returnTo);setExerciseMenuOpen(false);setMode("calendar");
   }
 
   function openLogDate(day:string){
@@ -690,6 +648,9 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           {copyOpen?<View style={styles.modeBodySpacing}>
             <Text style={styles.cardTitle}>Copy to {formatHistoryLabel(selectedDateIso)}</Text>
             <Text style={styles.placeholderText}>Choose the original workout date. The copy is planned, not completed, and won’t overwrite an existing workout.</Text>
+            <Pressable accessibilityRole="button" onPress={()=>openBrowser("log",{copy:true})} style={styles.secondaryActionButton}>
+              <Text style={styles.secondaryActionButtonText}>Browse previous workouts</Text>
+            </Pressable>
             {Platform.OS==="web"?createElement("input",{type:"date","aria-label":"Copy workout source date",value:sourceDate,
               onChange:(e:{currentTarget:HTMLInputElement})=>setSourceDate(e.currentTarget.value)}):
                <TextInput accessibilityLabel="Copy workout source date" placeholder="YYYY-MM-DD" value={sourceDate} onChangeText={setSourceDate} style={styles.searchInput}/>}
@@ -700,7 +661,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
             <Pressable onPress={() => setMode("categories")} style={styles.secondaryActionButton}>
               <Text style={styles.secondaryActionButtonText}>Add Exercise</Text>
             </Pressable>
-            <Pressable onPress={() => setMode("calendar")} style={styles.secondaryActionButton}>
+            <Pressable onPress={() => openBrowser()} style={styles.secondaryActionButton}>
               <Text style={styles.secondaryActionButtonText}>Calendar</Text>
             </Pressable>
             <Pressable onPress={() => setMode("routines")} style={styles.secondaryActionButton}>
@@ -893,13 +854,17 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                   shadowRadius: 12,
                   elevation: 20
                 }}>
-                  <TouchableOpacity onPress={() => { setExerciseMenuOpen(false); setMode("exercise-history"); }}
+                  <TouchableOpacity onPress={() => { openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab:"History"}}); }}
                     style={{ paddingVertical: 14, paddingHorizontal: 20 }}>
                     <Text style={{ fontSize: 15 }}>View History</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity onPress={() => { setExerciseMenuOpen(false); setMode("exercise-graph"); }}
+                  <TouchableOpacity onPress={() => { openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab:"Graph"}}); }}
                     style={{ paddingVertical: 14, paddingHorizontal: 20 }}>
                     <Text style={{ fontSize: 15 }}>View Graph</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => {setExerciseMenuOpen(false);setMode("exercise-tools");}}
+                    style={{paddingVertical:14,paddingHorizontal:20}}>
+                    <Text style={{fontSize:15}}>Workout Tools</Text>
                   </TouchableOpacity>
                   <TouchableOpacity onPress={() => {
                     setExerciseMenuOpen(false);
@@ -962,6 +927,17 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
         <View style={styles.exerciseRoot}>
           {renderExerciseHeader("log")}
           <ScrollView contentContainerStyle={styles.exerciseScrollContent}>
+            <View style={styles.secondaryActionsRow}>
+              <Text style={styles.cardTitle}>Track</Text>
+              <Pressable accessibilityRole="button" style={styles.secondaryActionButton}
+                onPress={()=>openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab:"History"}})}>
+                <Text style={styles.secondaryActionButtonText}>History</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" style={styles.secondaryActionButton}
+                onPress={()=>openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab:"Graph"}})}>
+                <Text style={styles.secondaryActionButtonText}>Graph</Text>
+              </Pressable>
+            </View>
             {previousRow ? (
               <Card style={styles.dimReferenceCard}>
                 <Text style={styles.historyDateLabel}>{previousRow.dateLabel}</Text>
@@ -1061,36 +1037,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     );
   }
 
-  function renderExerciseHistoryMode() {
-    if (!selectedExercise) return null;
-    return (
-      <ScreenContainer>
-        <Card>
-          {renderExerciseHeader("exercise")}
-          <View style={styles.modeBodySpacing}>
-            {allHistoryRows.length ? (
-              allHistoryRows.map((row) => (
-                <View key={`${row.source}-${row.dateIso}`} style={styles.historyBlock}>
-                  <Text style={styles.historyDateLabel}>{row.dateLabel}</Text>
-                  {row.sets.map((set, index) => (
-                    <View key={`${row.dateIso}-${index}`} style={styles.readonlySetRow}>
-                      <Text style={styles.readonlySetText}>{`Set ${index + 1}`}</Text>
-                      <Text style={styles.readonlySetText}>{`${set.weightLb.toFixed(1)} lbs`}</Text>
-                      <Text style={styles.readonlySetText}>{`${set.reps} reps`}</Text>
-                    </View>
-                  ))}
-                </View>
-              ))
-            ) : (
-              <Text style={styles.placeholderText}>No history available yet.</Text>
-            )}
-          </View>
-        </Card>
-      </ScreenContainer>
-    );
-  }
-
-  function renderExerciseGraphMode() {
+  function renderExerciseToolsMode() {
     if (!selectedExercise) return null;
 
     const estimated1Rm = estimateOneRm(currentDraftWeight, currentDraftReps);
@@ -1102,24 +1049,6 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
         <Card>
           {renderExerciseHeader("exercise")}
           <View style={styles.modeBodySpacing}>
-            <View style={styles.rangeRow}>
-              {(["1m", "3m", "6m", "1y", "all"] as GraphRange[]).map((range) => (
-                <Pressable key={range} onPress={() => setGraphRange(range)} style={[styles.rangeChip, graphRange === range && styles.rangeChipActive]}>
-                  <Text style={[styles.rangeChipText, graphRange === range && styles.rangeChipTextActive]}>{range}</Text>
-                </Pressable>
-              ))}
-            </View>
-            <View style={styles.graph}>
-              {graphPoints.length ? (
-                graphPoints.map((point, index) => (
-                  <View key={`${point}-${index}`} style={styles.graphColumn}>
-                    <View style={[styles.graphBar, { height: `${(point / graphMax) * 100}%` }]} />
-                  </View>
-                ))
-              ) : (
-                <Text style={styles.placeholderText}>No graph points available yet.</Text>
-              )}
-            </View>
             <View style={styles.toolsBlock}>
               <Text style={styles.cardTitle}>Workout Tools</Text>
               <Text style={styles.toolText}>Estimated 1RM: {estimated1Rm.toFixed(1)} lbs</Text>
@@ -1328,103 +1257,13 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     );
   }
 
-  function renderCalendar() {
-    return (
-      <ScreenContainer>
-        <Card>
-          <View style={styles.simpleTopBar}>
-            <Pressable onPress={() => setMode("log")} style={styles.iconButton}>
-              <Text style={styles.iconButtonText}>{"\u2039"}</Text>
-            </Pressable>
-            <Text style={styles.simpleTopBarTitle}>Calendar</Text>
-            <View style={styles.topBarActions}>
-              <Pressable onPress={() => setCalendarView("month")} style={[styles.smallActionButton, calendarView === "month" && styles.smallActionButtonActive]}>
-                <Text style={[styles.smallActionButtonText, calendarView === "month" && styles.smallActionButtonTextActive]}>Month</Text>
-              </Pressable>
-              <Pressable onPress={() => setCalendarView("list")} style={[styles.smallActionButton, calendarView === "list" && styles.smallActionButtonActive]}>
-                <Text style={[styles.smallActionButtonText, calendarView === "list" && styles.smallActionButtonTextActive]}>List</Text>
-              </Pressable>
-            </View>
-          </View>
-
-          {calendarView === "month" ? (
-            <>
-              <View style={styles.calendarHeader}>
-                <Pressable onPress={() => setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1))} style={styles.iconButton}>
-                  <Text style={styles.iconButtonText}>{"\u2039"}</Text>
-                </Pressable>
-                <Text style={styles.cardTitle}>{getMonthTitle(calendarMonth)}</Text>
-                <Pressable onPress={() => setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1))} style={styles.iconButton}>
-                  <Text style={styles.iconButtonText}>{"\u203A"}</Text>
-                </Pressable>
-              </View>
-              <View style={styles.calendarWeekHeader}>
-                {["S", "M", "T", "W", "T", "F", "S"].map((label) => (
-                  <Text key={label} style={styles.calendarWeekLabel}>
-                    {label}
-                  </Text>
-                ))}
-              </View>
-              <View style={styles.calendarGrid}>
-                {monthGrid.map((date) => {
-                  const iso = toIsoDate(date);
-                  const workout = monthWorkoutsByDate[iso];
-                  const isCurrentMonth = date.getMonth() === calendarMonth.getMonth();
-                  const isSelected = iso === selectedDateIso;
-                  return (
-                    <Pressable
-                      key={iso}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Open workout on ${iso}`}
-                      onPress={() => openLogDate(iso)}
-                      style={[styles.calendarCell, isSelected && styles.calendarCellSelected]}
-                    >
-                      <Text style={[styles.calendarCellText, !isCurrentMonth && styles.calendarCellMuted, isSelected && styles.calendarCellTextActive]}>
-                        {date.getDate()}
-                      </Text>
-                      <View style={styles.calendarDots}>
-                        {workout&&!workout.categories.length ? <View style={[styles.calendarDot,{backgroundColor:colors.accent}]} />:null}
-                        {(workout?.categories ?? []).slice(0, 4).map((category) => (
-                          <View key={`${iso}-${category}`} style={[styles.calendarDot, { backgroundColor: categoryColors[category] }]} />
-                        ))}
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </>
-          ) : (
-            Object.entries(groupedImportedWorkouts).map(([month, workouts]) => (
-              <View key={month} style={styles.historyBlock}>
-                <Text style={styles.historyDateLabel}>{month}</Text>
-                {workouts.map((workout) => (
-                  <Pressable
-                    key={workout.id}
-                    onPress={() => {
-                      openLogDate(workout.date.slice(0,10));
-                    }}
-                    style={[styles.exerciseListRow, selectedDateIso === workout.date && styles.exerciseListRowSelected]}
-                  >
-                    <View style={styles.exerciseListContent}>
-                      <Text style={styles.exerciseTitle}>
-                        {new Date(workout.date.slice(0,10)+"T12:00:00").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
-                      </Text>
-                      <Text style={styles.aliasText}>{workout.summary}</Text>
-                    </View>
-                    <View style={styles.inlineDots}>
-                      {workout.categories.map((category) => (
-                        <View key={`${workout.id}-${category}`} style={[styles.categoryDot, { backgroundColor: categoryColors[category] }]} />
-                      ))}
-                    </View>
-                  </Pressable>
-                ))}
-              </View>
-            ))
-          )}
-        </Card>
-
-      </ScreenContainer>
-    );
+  function renderCalendar(){
+    return <ScreenContainer>
+      <WorkoutBrowser goalScope={"account:"+ownerId} rows={browseRows} initialDate={selectedDateIso} initialReviewDate={reviewDate} initialExercise={reviewExercise}
+        incomplete={!diaryReady||activities.incomplete}
+        onClose={()=>setMode(reviewReturn)} onEditDay={openLogDate}
+        onUseSource={browseCopy?(day)=>{setSourceDate(day);setCopyOpen(true);setMode("log");}:undefined}/>
+    </ScreenContainer>;
   }
 
   if (mode === "native-history") return <ScreenContainer>
@@ -1441,8 +1280,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   if (mode === "new-exercise") return renderNewExercise();
   if (mode === "calendar") return renderCalendar();
   if (mode === "exercise") return renderExerciseMode();
-  if (mode === "exercise-history") return renderExerciseHistoryMode();
-  if (mode === "exercise-graph") return renderExerciseGraphMode();
+  if (mode === "exercise-tools") return renderExerciseToolsMode();
 
   return renderLogScreen();
 }

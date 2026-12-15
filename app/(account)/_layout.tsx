@@ -3,7 +3,6 @@ import { Stack } from "expo-router";
 
 import { AuthProvider, useAuth } from "@/providers/AuthProvider";
 import { AppStateProvider } from "@/providers/AppStateProvider";
-import { OwnerCoachLauncher } from "@/components/OwnerCoachLauncher";
 import { colors } from "@/theme/theme";
 
 function RootNavigator() {
@@ -32,7 +31,6 @@ function AccountWorkspace() {
   return (
     <AppStateProvider key={session?.user.id ?? "signed-out"}>
       <RootNavigator />
-      <OwnerCoachLauncher />
     </AppStateProvider>
   );
 }
