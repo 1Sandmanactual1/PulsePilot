@@ -1,0 +1,164 @@
+"""Local-only FitNotes interaction checks at phone width. No real accounts or data."""
+import base64
+import datetime
+import json
+import os
+import re
+import sys
+import threading
+import time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+from playwright.sync_api import expect, sync_playwright
+
+dist = Path(sys.argv[1]).resolve()
+base = "http://127.0.0.1:19388"
+ids = {k: '%s1111111-1111-4111-8111-111111111111' % i for k, i in (('a','1'),('b','2'))}
+users = {k: {"id": uid, "email": k+"@example.invalid", "role":"authenticated", "aud":"authenticated", "app_metadata":{}, "user_metadata":{}} for k,uid in ids.items()}
+def enc(obj):
+    return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip('=')
+jwt = {k:enc({"alg":"HS256","typ":"JWT"})+'.'+enc({"sub":u["id"],"aud":"authenticated","exp":int(time.time())+3600})+'.dGVzdA' for k,u in users.items()}
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw): super().__init__(*a, directory=str(dist), **kw)
+    def path_only(self): return urlsplit(self.path).path
+    def who(self): return next((k for k,val in jwt.items() if self.headers.get("Authorization") == "Bearer "+val),None)
+    def send_json(self,obj,status=200):
+        b=json.dumps(obj).encode()
+        self.send_response(status); self.send_header("Content-Type","application/json")
+        self.send_header("Cache-Control","no-store"); self.send_header("Content-Length",str(len(b))); self.end_headers()
+        try: self.wfile.write(b)
+        except BrokenPipeError: pass
+    def do_GET(self):
+        p=self.path_only()
+        if p=="/auth/v1/user": return self.send_json(users.get(self.who()),200 if self.who() else 401)
+        if p=="/rest/v1/user_profiles":
+            k=self.who()
+            return self.send_json({"id":ids[k],"full_name":"Synthetic Owner "+k.upper(),"age":35,"current_weight_lb":170,"goal":"general-health"} if k else {},200 if k else 401)
+        if p=="/rest/v1/user_preferences":
+            k=self.who()
+            return self.send_json({"user_id":ids[k]} if k else {},200 if k else 401)
+        if p=="/rest/v1/fitnotes_imports" and self.who():
+            return self.send_json([{"id":"internal-receipt","source_filename":"Fictional legacy receipt.csv","imported_at":"2026-04-10T21:28:35Z","row_count":4922}])
+        if p.startswith("/rest/v1/"): return self.send_json([])
+        if p=="/api/owner-coach": return self.send_json({"enabled":False})
+        if p in ("/sign-in","/today","/food-log","/progress","/settings","/nutrition","/insights","/guest","/guest-settings","/training","/check-ins"):
+            self.path=p+".html"
+        return super().do_GET()
+    def do_POST(self):
+        p=self.path_only()
+        if p=="/auth/v1/token":
+            body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            k=body.get("email","")[:1]
+            if k not in jwt: return self.send_json({},401)
+            return self.send_json({"access_token":jwt[k],"token_type":"bearer","expires_in":3600,"expires_at":int(time.time())+3600,"refresh_token":"fixture-only-"+k,"user":users[k]})
+        if p=="/auth/v1/logout": return self.send_json({})
+        return self.send_json({},404)
+
+srv=ThreadingHTTPServer(("127.0.0.1",19388),Handler)
+threading.Thread(target=srv.serve_forever,daemon=True).start()
+date=datetime.datetime.now(ZoneInfo("America/Chicago")).date().isoformat()
+earlier=(datetime.date.fromisoformat(date)-datetime.timedelta(days=7)).isoformat()
+owner=ids['a']
+exercise='Flat Barbell Bench Press'
+exercise_id='barbell-bench-press'
+plan=[{"weightLb":100+i*5,"reps":8} for i in range(4)]
+ledger_key="pulsepilot.manual-sets.v1."+owner
+seed={
+ "pulsepilot.training-days.v1."+owner: {date:[{
+   "id":"plan-exercise","exerciseName":exercise,"category":"Chest","reps":"8","sets":4,"weightLb":0,"routineSets":plan
+ }]},
+ ledger_key: {
+   earlier+"::"+exercise:[{"id":"previous","weightLb":95,"reps":8,"completed":True}]
+ },
+ "pulsepilot.guest-workouts.v1":[{"id":f"g{i}","exerciseId":exercise_id,"date":date,"weight":100+i*5,"unit":"lb","reps":8,"completed":i==0} for i in range(4)]
+}
+with sync_playwright() as p:
+ browser=p.chromium.launch(executable_path=os.environ.get("CHROMIUM"),args=["--no-sandbox"])
+ context=browser.new_context(viewport={"width":390,"height":844},is_mobile=True,has_touch=True,timezone_id="America/Chicago")
+ context.add_init_script("for(const [k,v] of Object.entries("+json.dumps(seed)+"))if(!localStorage.getItem(k))localStorage.setItem(k,JSON.stringify(v));")
+ page=context.new_page()
+ def btn(name):return page.get_by_role("tab" if name in ("Track","History","Graph") else "button",name=name,exact=True)
+ def ring(done):return page.get_by_role("progressbar",name=f"{done} of 4 sets complete",exact=True)
+ def check(i):return page.get_by_role("checkbox",name=f"Complete set {i}",exact=True)
+ def go(path):page.goto(base+path,wait_until="domcontentloaded")
+ go("/sign-in")
+ page.get_by_placeholder("you@example.com").fill("a@example.invalid")
+ page.get_by_placeholder("At least 8 characters").fill("fictional-local-only")
+ page.get_by_text("Sign in to PulsePilot",exact=True).click()
+ btn("Account menu").wait_for()
+ go("/training?date="+date)
+ expect(ring(0)).to_be_visible()
+ page.get_by_text(exercise,exact=True).click()
+ expect(btn("Track")).to_have_attribute("aria-selected","true")
+ for i in range(1,5): expect(check(i)).not_to_be_checked()
+ # Out-of-order completion and an edit on a different slot must not renumber or complete it.
+ check(3).click()
+ expect(check(3)).to_be_checked()
+ expect(check(1)).not_to_be_checked()
+ btn("Edit set 2").click()
+ expect(page.get_by_label("Weight",exact=True)).to_have_value("105")
+ page.get_by_label("Reps",exact=True).fill("9")
+ btn("Update set").click()
+ expect(check(2)).not_to_be_checked()
+ expect(page.get_by_text("9 reps",exact=True)).to_be_visible()
+ btn("History").click()
+ expect(btn("Track")).to_be_visible()
+ expect(btn("History")).to_have_attribute("aria-selected","true")
+ expect(page.get_by_label("110 lb × 8 reps",exact=True)).to_be_visible()
+ expect(page.get_by_label("105 lb × 9 reps",exact=True)).to_have_count(0)
+ btn("Graph").click()
+ expect(btn("Graph")).to_have_attribute("aria-selected","true")
+ page.get_by_role("button",name=re.compile("^Graph metric:")).click()
+ btn("Max Reps").click()
+ expect(page.get_by_label("Max Reps chart",exact=True)).to_be_visible()
+ btn("Graph options").click()
+ page.get_by_role("checkbox",name="Trend Line",exact=True).click()
+ btn("Graph options").click()
+ expect(page.get_by_role("checkbox",name="Trend Line",exact=True)).to_be_checked()
+ page.get_by_role("checkbox",name="Y-Axis From 0",exact=True).click()
+ btn("Graph options").click()
+ btn("Custom Date").click()
+ page.get_by_label("Start date",exact=True).fill(earlier)
+ page.get_by_label("End date",exact=True).fill(earlier)
+ btn("Apply dates").click()
+ expect(btn("View source workout")).to_contain_text("8 reps")
+ btn("View source workout").click()
+ btn("Back").click()
+ expect(btn("Graph metric: Max Reps")).to_be_visible()
+ btn("Graph options").click()
+ expect(page.get_by_role("checkbox",name="Trend Line",exact=True)).to_be_checked()
+ btn("Dismiss graph menu").click(position={"x":4,"y":7})
+ btn("Track").click()
+ expect(check(3)).to_be_checked()
+ expect(check(2)).not_to_be_checked()
+ go("/training?date="+date)
+ expect(ring(1)).to_be_visible()
+ btn("Workout options").click()
+ for name in ("Comment Workout","Time Workout","Share Workout","Body Tracker","Analysis"):
+  expect(btn(name)).to_be_visible()
+ btn("Comment Workout").click()
+ page.get_by_label("Workout comment",exact=True).fill("Private fictional workout note")
+ btn("Save workout comment").click()
+ page.reload()
+ expect(page.get_by_text("Private fictional workout note",exact=True)).to_be_visible()
+ expect(ring(1)).to_be_visible()
+ assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+ print("PASS: signed-in four-slot ring, out-of-order completion, independent edits, persistent tabs, metric dropdown, graph options, date range, day menu and saved workout note")
+ go("/guest?day="+date)
+ expect(ring(1)).to_be_visible()
+ page.get_by_role("button",name=re.compile("Bench Press",re.I)).first.click()
+ expect(check(1)).to_be_checked()
+ expect(check(2)).not_to_be_checked()
+ check(2).click()
+ expect(check(2)).to_be_checked()
+ btn("Graph").click()
+ expect(btn("Graph options")).to_be_visible()
+ btn("Track").click()
+ expect(check(2)).to_be_checked()
+ go("/guest?day="+date)
+ expect(ring(2)).to_be_visible()
+ print("PASS: guest completion and shared Graph and Track navigation")
