@@ -148,14 +148,14 @@ export function FitTrackTabs({tab,onPick,disabled=false}:{tab:"Track"|"History"|
  </View>;
 }
 export function FitNumber({label,field,value,change,step,disabled=false}:{
- label:string;field:"Weight"|"Reps";value:string;change:(value:string)=>void;step:(delta:-1|1)=>void;disabled?:boolean;
+ label:string;field:"Weight"|"Reps"|"Distance"|"Time";value:string;change:(value:string)=>void;step:(delta:-1|1)=>void;disabled?:boolean;
 }){
  const {colors}=useGuestAppearance();
  return <View style={s.field}>
   <Text style={[s.fieldLabel,{color:colors.text,borderColor:colors.action}]}>{label.toUpperCase()}</Text>
   <View style={s.fieldRow}>
    <FitCommand small command={{label:`Decrease ${field.toLowerCase()}`,icon:"remove-outline",action:()=>step(-1),disabled}}/>
-   <TextInput accessibilityLabel={field} keyboardType={field==="Weight"?"decimal-pad":"number-pad"} maxLength={18}
+   <TextInput accessibilityLabel={field} keyboardType={field==="Time"?"default":field==="Reps"?"number-pad":"decimal-pad"} maxLength={18}
     value={value} onChangeText={change} editable={!disabled} style={[s.input,{color:colors.text,borderColor:colors.border}]}/>
    <FitCommand small command={{label:`Increase ${field.toLowerCase()}`,icon:"add-outline",action:()=>step(1),disabled}}/>
   </View>

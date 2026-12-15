@@ -1,3 +1,5 @@
+import {FitTimedTrack} from "@/components/FitTimedTrack";
+import {decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,timedSetKey,type TimedHistory} from "@/lib/fit-timed-sets";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
 import {FitProgress,FitCompletion,FitDayBar,FitEmpty,FitListRow,FitTrackTabs,FitRestTimer,FitCommand,FitSetNote,FitPickerHeader} from "@/components/FitTrainingShell";
@@ -30,7 +32,7 @@ import { appStorage } from "@/lib/storage";
 import { radius, type GuestColors } from "@/theme/guest-theme";
 import { GuestAppearance, useGuestAppearance } from "@/components/GuestAppearance";
 
-const catalog = exerciseLibrary.filter((exercise) => exercise.category !== "Cardio");
+const catalog = exerciseLibrary;
 const byId = new Map(catalog.map((item) => [item.id, item]));
 const featured = ["barbell-bench-press", "cable-row", "rope-pushdown"].map((id) => byId.get(id)).filter((item) => item !== undefined);
 type Mode = "log" | "library" | "calendar" | "routines" | "exercise";
@@ -68,6 +70,8 @@ function GuestScreen() {
   const [returnTo,setReturnTo]=useState<Mode>("log");
   const [extraRows,setExtraRows]=useState<BrowseSet[]>([]);
   const [browseIncomplete,setBrowseIncomplete]=useState(false);
+  const [timedHistory,setTimedHistory]=useState<TimedHistory>({});
+  const [timedReady,setTimedReady]=useState(false);
   const rawLedger=useRef<string|null>(null);
   const rawLayout=useRef<string|null>(null);
   const [rows, setRows] = useState<GuestSet[]>([]);
@@ -97,13 +101,16 @@ function GuestScreen() {
     let active = true;
     void Promise.allSettled([
       appStorage.getItem(GUEST_WORKOUT_KEY).then(raw=>({raw,ledger:readGuestLedger(raw)})),
-      appStorage.getItem(GUEST_TRAINING_KEY).then(raw=>({raw,layout:readGuestTraining(raw)}))
-    ]).then(([setData, layoutData]) => {
+      appStorage.getItem(GUEST_TRAINING_KEY).then(raw=>({raw,layout:readGuestTraining(raw)})),
+      appStorage.getItem(timedScopeKey("guest")).then(decodeTimedHistory)
+    ]).then(([setData, layoutData,timed]) => {
       if (!active || savingRef.current) return;
       if (setData.status === "fulfilled") { rawLedger.current=setData.value.raw; setRows(setData.value.ledger.rows); setReadStatus("ready"); }
       else setReadStatus("error");
       if (layoutData.status === "fulfilled") { rawLayout.current=layoutData.value.raw;setTraining(layoutData.value.layout); }
       else setLayoutUnavailable(true);
+      if(timed.status==="fulfilled"){setTimedHistory(timed.value);setTimedReady(true);}
+      else setTimedReady(false);
     });
     return () => { active = false; };
   }, []));
@@ -142,6 +149,12 @@ function GuestScreen() {
   const groups = training.supersets?.[date] ?? [];
   const groupedIds = new Set(groups.flatMap((group) => group.exerciseIds));
   const selected = exerciseId ? byId.get(exerciseId) : undefined;
+  function guestTimedMode(id:string){
+    if(dayRows.some(row=>row.exerciseId===id)||training.routinePlans?.[date]?.[id]?.length)return undefined;
+    return timedExerciseMode(id,byId.get(id)?.movementPattern);
+  }
+  const currentTimedMode=selected?guestTimedMode(selected.id):undefined;
+  const currentTimedKey=selected&&currentTimedMode?timedSetKey(date,selected.name):undefined;
   useEffect(()=>{
     if((mode!=="calendar"&&mode!=="log")||Platform.OS!=="web")return;
     let current=true;
@@ -162,7 +175,10 @@ function GuestScreen() {
     const known=byId.get(row.exerciseId);
     return {date:row.date,name:known?.name??row.exerciseName??row.exerciseId,category:known?.category,
       weight:row.weight,unit:row.unit,reps:row.reps,completed:row.completed,detail:row.notes};
-  }),...extraRows],[rows,extraRows]);
+  }),...Object.entries(timedHistory).flatMap(([key,sets])=>sets.map(set=>({
+    date:key.slice(0,10),name:key.slice(12),category:"Cardio",completed:set.complete,
+    seconds:set.seconds,meters:set.meters,detail:set.note
+  }))),...extraRows],[rows,extraRows,timedHistory]);
   const search = query.trim().toLowerCase();
   useEffect(()=>setLimit(40),[query,category]);
   const results = useMemo(() => !search && !category ? featured : catalog.filter((entry) => (!category || entry.category === category) &&
@@ -381,6 +397,8 @@ function GuestScreen() {
     const entry = byId.get(id);
     const name = entry?.name ?? importedName(id) ?? "previously logged exercise";
     const sets = dayRows.filter((row) => row.exerciseId === id);
+    const cardio=entry?guestTimedMode(id):undefined;
+    const intervals=cardio&&entry?timedHistory[timedSetKey(date,entry.name)]??[]:[];
     const selectedForGroup = activeSelection?.includes(id) ?? false;
     return <View key={id} style={[styles.setRow,{borderRadius:4,paddingHorizontal:10,borderColor:colors.border}]}>
       <View style={{flexDirection:"row",alignItems:"center",borderBottomWidth:1,borderColor:colors.action}}>
@@ -390,14 +408,16 @@ function GuestScreen() {
           if(activeSelection)setGroupSelection(selectedForGroup?activeSelection.filter(e=>e!==id):[...activeSelection,id]);
           else openExercise(id);
         }}/></View>
-       <FitProgress done={sets.filter(row=>row.completed!==false).length} total={Math.max(sets.length,training.routinePlans?.[date]?.[id]?.length??0)}/>
+       <FitProgress done={cardio?intervals.filter(row=>row.complete).length:sets.filter(row=>row.completed!==false).length} total={cardio?intervals.length:Math.max(sets.length,training.routinePlans?.[date]?.[id]?.length??0)}/>
       </View>
-      {guestSlots(id,date).map((slot,i)=><View key={slot.id} style={{flexDirection:"row",justifyContent:"space-between",gap:16,paddingVertical:5}}>
+      {cardio?intervals.map((interval,i)=><View key={interval.id} style={{flexDirection:"row",justifyContent:"space-between",paddingVertical:5}}>
+        <Text>{i+1}</Text><Text>{interval.meters===undefined?"":timedDistance(interval.meters,"mi")+" mi"}</Text><Text>{formatTimedDuration(interval.seconds)}</Text>
+      </View>):guestSlots(id,date).map((slot,i)=><View key={slot.id} style={{flexDirection:"row",justifyContent:"space-between",gap:16,paddingVertical:5}}>
         <Text>{i+1}</Text>
         <Text>{slot.set?`${slot.set.weight} ${slot.set.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${slot.plan.weightLb} lb`}</Text>
         <Text>{slot.set?`${slot.set.reps} reps`:slot.plan?.reps===undefined?"Use previous reps":`${slot.plan.reps} reps`}</Text>
       </View>)}
-      {!guestSlots(id,date).length?<Text style={styles.muted}>No sets logged.</Text>:null}
+      {!(cardio?intervals.length:guestSlots(id,date).length)?<Text style={styles.muted}>No sets logged.</Text>:null}
     </View>;
   }
 
@@ -445,7 +465,7 @@ function GuestScreen() {
     return <View style={styles.split}>
           <View style={styles.flex}>
             <WorkoutExerciseNavigation current={exerciseId} title={selected?.name??importedName(exerciseId)??"Previously logged exercise"} disabled={dateLocked}
-              items={exerciseOrder.map(id=>({id,name:byId.get(id)?.name??importedName(id)??"Previously logged exercise",sets:dayRows.filter(row=>row.exerciseId===id).length}))}
+              items={exerciseOrder.map(id=>({id,name:byId.get(id)?.name??importedName(id)??"Previously logged exercise",sets:dayRows.filter(row=>row.exerciseId===id).length+(byId.has(id)?(timedHistory[timedSetKey(date,byId.get(id)!.name)]?.length??0):0)}))}
               onPick={id=>{if(id!==exerciseId)openExercise(id);}}
               onAdd={()=>{setLibraryReturn("exercise");go("library");}} onHome={()=>go("log")}
               onGroup={exerciseOrder.filter(id=>!groupedIds.has(id)).length>=2?()=>{go("log");setGroupOnDay(date);setGroupSelection(groupedIds.has(exerciseId)?[]:[exerciseId]);}:undefined}/>
@@ -549,7 +569,7 @@ function GuestScreen() {
           ...routineChoices.map(item=>({label:`Routine: ${item.name}`,action:()=>openRoutines(item.id)}))
         ]}/>
         <TextInput accessibilityLabel="Search exercises" placeholderTextColor={colors.muted} placeholder="Search exercises" value={query} onChangeText={setQuery} style={styles.input} />
-        {!query&&!category?exerciseCategoryOrder.filter(item=>item!=="Cardio").map(item=><FitListRow key={item} name={item} onPress={()=>setCategory(item)}/>):null}
+        {!query&&!category?exerciseCategoryOrder.map(item=><FitListRow key={item} name={item} onPress={()=>setCategory(item)}/>):null}
         {(query||category)&&!results.length?<Text>No exercises match this search.</Text>:null}
         {query||category?results.slice(0,limit).map(entry=><FitListRow key={entry.id} name={entry.name} disabled={layoutDisabled} onPress={()=>addExercise(entry.id)}/>):null}
         {(query||category)&&results.length>limit?<FitListRow name="Show more exercises" onPress={()=>setLimit(count=>count+60)}/>:null}
@@ -585,7 +605,14 @@ function GuestScreen() {
           setCopyMode(false);setReviewDate(undefined);setReturnTo("exercise");
           setReviewExercise({key:exerciseKey(selected?.name??importedName(exerciseId)??exerciseId),tab});setMode("calendar");
         }}/>
-          {selected ? <>
+          {currentTimedMode&&currentTimedKey&&selected?timedReady?<FitTimedTrack key={currentTimedKey} current={timedHistory[currentTimedKey]??[]}
+            previous={previousTimedSet(timedHistory,date,selected.name,currentTimedMode)} mode={currentTimedMode} unit="mi"
+            save={async change=>{
+              if(savingRef.current||readStatus!=="ready"||date>localDay())return false;
+              savingRef.current=true;setSaving(true);
+              try{setTimedHistory(await saveTimedChange(appStorage,"guest",currentTimedKey,change));return true;}
+              finally{savingRef.current=false;setSaving(false);}
+            }}/>:<Text>Timed workout history is unavailable.</Text>:selected ? <>
             <View style={styles.trackHeader}>
               <Text accessibilityRole="header" style={styles.heading}>{editing ? "Edit set" : "New set"}</Text>
               <View style={styles.row}>
@@ -614,7 +641,7 @@ function GuestScreen() {
               {editing ? <Action label="Cancel edit" disabled={saving} onPress={() => { clearDraft(); setNotice(""); }} /> : null}
             </View>
           </> : null}
-          {guestSlots(exerciseId,date).map((slot,index)=>{
+          {!currentTimedMode&&guestSlots(exerciseId,date).map((slot,index)=>{
             const row=slot.set;const plan=slot.plan?guestPlanValues(exerciseId,slot.plan):undefined;
             return <View key={slot.id} style={styles.setRow}>
             <View style={styles.row}>

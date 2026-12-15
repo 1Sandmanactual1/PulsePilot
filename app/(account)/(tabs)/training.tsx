@@ -1,3 +1,5 @@
+import {FitTimedTrack} from "@/components/FitTimedTrack";
+import {decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,type TimedHistory} from "@/lib/fit-timed-sets";
 import { importedStrengthBrowse, loadImportedStrength } from "@/lib/strength-history-import";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
@@ -206,6 +208,17 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   }, [quick]);
   const [selectedDateIso, setSelectedDateIso] = useState(() => validWorkoutDate(date)?date:toIsoDate(new Date()));
   const [journal,setJournal]=useState<Journal>({});
+  const timedScope="account:"+ownerId;
+  const [timedHistory,setTimedHistory]=useState<TimedHistory>({});
+  const [timedReady,setTimedReady]=useState(false);
+  useFocusEffect(useCallback(()=>{
+    let active=true;
+    void appStorage.getItem(timedScopeKey(timedScope)).then(decodeTimedHistory).then(history=>{
+      if(active){setTimedHistory(history);setTimedReady(true);}
+    }).catch(()=>{if(active)setTimedReady(false);});
+    return ()=>{active=false;};
+  },[timedScope]));
+
   const [nativeRows,setNativeRows]=useState<NativeRow[]>([]);
   const [importedStrength,setImportedStrength]=useState<BrowseSet[]>([]);
   const [activities,setActivities]=useState<Awaited<ReturnType<typeof loadAccountActivities>>>({rows:[],incomplete:false});
@@ -304,6 +317,8 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const selectedExerciseDefinition = selectedExercise ? getExerciseDefinition(allExercises, selectedExercise.exerciseName) : null;
   const currentSessionKey = selectedExercise ? makeSessionKey(selectedDateIso, selectedExercise.exerciseName) : null;
   const currentSets = currentSessionKey ? trackSets[currentSessionKey] ?? [] : [];
+  const currentTimedMode=(selectedExercise as DatedExercise|null)?.timedMode;
+  const currentTimedSets=currentSessionKey?timedHistory[currentSessionKey]??[]:[];
   const currentPlan=(selectedExercise as DatedExercise|null)?.routineSets??(selectedExercise as DatedExercise|null)?.copiedSets??[];
   const currentSlots=fitPlanSlots(currentPlan,currentSets);
 
@@ -349,11 +364,16 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       return entry.exercises.map(e=>({date,name:e.exerciseName,category:e.category,summaryOnly:true,
         detail:`Workout summary · ${e.setCount} sets reported (individual sets not available)`}));
     });
-    return [...manual,...nativeBrowseRows(nativeRows),...importedStrength,...summaries,...activities.rows.map(row=>({
+    const timed=Object.entries(timedHistory).flatMap(([key,sets])=>{
+      const [date,name]=splitSessionKey(key);
+      const category=journal[date]?.find(e=>e.exerciseName===name)?.category??"Cardio";
+      return sets.map(set=>({date,name,category,completed:set.complete,seconds:set.seconds,meters:set.meters,detail:set.note}));
+    });
+    return [...manual,...timed,...nativeBrowseRows(nativeRows),...importedStrength,...summaries,...activities.rows.map(row=>({
       date:row.date,name:row.sport.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/_/g," "),category:"Cardio",
       seconds:row.seconds,meters:row.meters??undefined,source:row.source,detail:row.timeBasis
     }))];
-  },[allExercises,activities.rows,fitNotesSummary,importedStrength,journal,nativeRows,trackSets]);
+  },[allExercises,activities.rows,fitNotesSummary,importedStrength,journal,nativeRows,trackSets,timedHistory]);
 
   const categoryExercises = useMemo(() => {
     const query = librarySearch.trim().toLowerCase();
@@ -451,12 +471,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     }
   }
   const normalizeName=(s:string)=>s.trim().toLowerCase();
-  function addWorkoutExercises(day:string,items:Array<{exerciseName:string;category?:string}>){
+  function addWorkoutExercises(day:string,items:Array<{exerciseName:string;category?:string;exerciseId?:string;timedMode?:DatedExercise["timedMode"]}>){
     return writeDay(day,(rows,manual)=>{
       const seen=new Set(datedExercises(day,{[day]:rows},manual).map(x=>normalizeName(x.exerciseName)));
       return [...rows,...items.flatMap(item=>{
         const name=normalizeName(item.exerciseName);if(seen.has(name))return [];
-        seen.add(name);return [makeDatedExercise(item.exerciseName,item.category??"Custom")];
+        seen.add(name);return [makeDatedExercise(item.exerciseName,item.category??"Custom",{exerciseId:item.exerciseId,timedMode:item.timedMode})];
       })];
     });
   }
@@ -466,7 +486,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   function updateWorkoutExercise(day:string,id:string,fields:Partial<DatedExercise>){
     return writeDay(day,(rows,manual)=>rows.map(r=>{
       if(r.id!==id)return r;
-      if(manual[makeSessionKey(day,r.exerciseName)]?.length&&fields.exerciseName!==r.exerciseName)
+      if((manual[makeSessionKey(day,r.exerciseName)]?.length||timedHistory[makeSessionKey(day,r.exerciseName)]?.length)&&fields.exerciseName!==r.exerciseName)
         throw Error("Can’t replace an exercise with saved sets. Add the new exercise instead.");
       return {...r,...fields};
     }));
@@ -474,7 +494,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   function removeWorkoutExercise(day:string,id:string){
     return writeDay(day,(rows,manual)=>{
       const exercise=datedExercises(day,{[day]:rows},manual).find(r=>r.id===id);
-      if(exercise&&manual[makeSessionKey(day,exercise.exerciseName)]?.length)
+      if(exercise&&(manual[makeSessionKey(day,exercise.exerciseName)]?.length||timedHistory[makeSessionKey(day,exercise.exerciseName)]?.length))
         throw Error("This exercise has saved sets. Remove individual sets first if needed.");
       return rows.filter(r=>r.id!==id);
     });
@@ -517,6 +537,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
       await updateWorkoutExercise(selectedDay.id, replaceTargetExerciseId, {
         exerciseId: exercise.id,
         exerciseName: exercise.name,
+        timedMode:timedExerciseMode(exercise.id,exercise.movementPattern),
         category: exercise.category,
         sets: 3,
         reps: "8-10",
@@ -537,7 +558,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     const existing=selectedDay.exercises.find(item=>exerciseKey(item.exerciseName)===exerciseKey(exercise.name));
     if(existing){openExercise(existing);return;}
     // Open the exact exercise that was saved instead of requiring a tap on the day list.
-    const item=makeDatedExercise(exercise.name,exercise.category);
+    const item=makeDatedExercise(exercise.name,exercise.category,{exerciseId:exercise.id,timedMode:timedExerciseMode(exercise.id,exercise.movementPattern)});
     setSwitchingExercise(true);
     try{
       if(await writeDay(day,(rows,manual)=>{
@@ -552,7 +573,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     const selectedExercises = allExercises.filter((exercise) => librarySelection.includes(exercise.id));
     if(!await addWorkoutExercises(
       selectedDay.id,
-      selectedExercises.map((exercise) => ({ exerciseName: exercise.name, category: exercise.category }))
+      selectedExercises.map((exercise) => ({ exerciseName: exercise.name, category: exercise.category, exerciseId:exercise.id,timedMode:timedExerciseMode(exercise.id,exercise.movementPattern) }))
     ))return;
     setLibrarySelection([]);
     setMode("log");
@@ -878,9 +899,11 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                 const sets = trackSets[sessionKey] ?? [];
                 const planned=(exercise as DatedExercise).routineSets??(exercise as DatedExercise).copiedSets??[];
                 const slots=fitPlanSlots(planned,sets);
+                const cardio=(exercise as DatedExercise).timedMode;
+                const intervals=timedHistory[sessionKey]??[];
                 return (
                   <View key={exercise.id} style={[styles.exerciseCard,{borderRadius:4}, isSelected && styles.exerciseCardSelected]}>
-                    <Pressable
+                    <Pressable accessibilityRole="button" accessibilityLabel={exercise.exerciseName} accessibilityState={{selected:isSelected}}
                       onPress={() => {
                         if (workoutSelection.length) {
                           toggleWorkoutSelection(exercise.id);
@@ -894,11 +917,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                       <View style={styles.exerciseCardTextColumn}>
                         <View style={{flexDirection:"row",alignItems:"center",borderBottomWidth:1,borderBottomColor:"#418bb9",paddingBottom:6}}>
                           <Text style={[styles.exerciseCardTitle,{flex:1}]}>{exercise.exerciseName}</Text>
-                          <FitProgress done={sets.filter(set=>set.completed).length} total={slots.length}/>
+                          <FitProgress done={cardio?intervals.filter(set=>set.complete).length:sets.filter(set=>set.completed).length} total={cardio?intervals.length:slots.length}/>
                         </View>
-                      {!slots.length?<Text style={styles.placeholderText}>No sets logged yet</Text>:null}
-                      {slots.length>0&&!sets.length?<Text style={styles.placeholderText}>Planned sets · not logged</Text>:null}
-                      {slots.map((slot,i)=><View key={slot.id} style={styles.setRow}>
+                      {cardio?intervals.length?intervals.map((interval,i)=><View key={interval.id} style={styles.setRow}><Text style={styles.setRowText}>{i+1}</Text><Text style={styles.setRowText}>{interval.meters!==undefined?timedDistance(interval.meters,"mi")+" mi":""}</Text><Text style={styles.setRowText}>{formatTimedDuration(interval.seconds)}</Text></View>):<Text style={styles.placeholderText}>No sets logged yet</Text>:null}
+                      {!cardio&&!slots.length?<Text style={styles.placeholderText}>No sets logged yet</Text>:null}
+                      {!cardio&&slots.length>0&&!sets.length?<Text style={styles.placeholderText}>Planned sets · not logged</Text>:null}
+                      {!cardio&&slots.map((slot,i)=><View key={slot.id} style={styles.setRow}>
                         <Text style={styles.setRowText}>{i+1}</Text>
                         <Text style={styles.setRowText}>{slot.set?`${slot.set.weightLb.toFixed(1)} lbs`:slot.plan?.durationSeconds!==undefined?`${slot.plan.durationSeconds} seconds`:slot.plan?.weightLb===undefined?"Use previous weight":`${slot.plan.weightLb} lbs`}</Text>
                         <Text style={styles.setRowText}>{slot.set?`${slot.set.reps} reps`:slot.plan?.durationSeconds!==undefined?"":slot.plan?.reps===undefined?"Use previous reps":`${slot.plan.reps} reps`}</Text>
@@ -992,7 +1016,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     return <View style={styles.exerciseHeaderBar}>
         <View style={{flex:1,minWidth:0}}>
           {backToMode==="log"?<WorkoutExerciseNavigation current={selectedExercise.id} title={selectedExercise.exerciseName} disabled={dateBusy||manualSetBusy}
-              items={selectedDay.exercises.map(item=>({id:item.id,name:item.exerciseName,sets:(trackSets[makeSessionKey(selectedDateIso,item.exerciseName)]??[]).length}))}
+              items={selectedDay.exercises.map(item=>({id:item.id,name:item.exerciseName,sets:(trackSets[makeSessionKey(selectedDateIso,item.exerciseName)]??[]).length+(timedHistory[makeSessionKey(selectedDateIso,item.exerciseName)]?.length??0)}))}
               onPick={id=>{const next=selectedDay.exercises.find(item=>item.id===id);if(next&&next.id!==selectedExercise.id)openExercise(next);}}
               onAdd={()=>openLibrary("exercise")} onHome={()=>setMode("log")}
               onGroup={selectedDay.exercises.length>=2?()=>{setWorkoutSelection([selectedExercise.id]);setMode("log");}:undefined}/>
@@ -1018,6 +1042,14 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           {renderExerciseHeader("log")}
           <ScrollView contentContainerStyle={styles.exerciseScrollContent} keyboardShouldPersistTaps="handled">
             <FitTrackTabs tab="Track" onPick={tab=>{if(tab!=="Track")openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab}});}} disabled={manualSetBusy}/>
+            {currentTimedMode?timedReady?<FitTimedTrack key={currentSessionKey} current={currentTimedSets}
+              previous={previousTimedSet(timedHistory,selectedDateIso,selectedExercise.exerciseName,currentTimedMode)}
+              mode={currentTimedMode} unit="mi" save={async change=>{
+                if(!alive.current||dateWrites.current||busy.current)return false;
+                busy.current=true;setManualSetBusy(true);
+                try{const next=await saveTimedChange(appStorage,timedScope,currentSessionKey,change);if(alive.current)setTimedHistory(next);return true;}
+                finally{busy.current=false;if(alive.current)setManualSetBusy(false);}
+              }}/>:<Text style={styles.placeholderText}>Timed workout history is unavailable.</Text>:<>
             <Card style={styles.modeBodySpacing}>
               <FitNumber label="Weight (lb)" field="Weight" value={weightText}
                 change={value=>setDraftWeight(current=>({...current,[currentSessionKey]:value}))}
@@ -1065,6 +1097,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
                 })
               )}
             </Card>
+            </>}
           </ScrollView>
 
         </View>
@@ -1222,13 +1255,13 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           </View>
           <Text style={styles.fieldLabel}>Type</Text>
           <View style={styles.filterChipRow}>
-            {["Weight and Reps", "Distance and Time"].map((option) => (
+            {["Weight and Reps", "Distance and Time", "Time Only"].map((option) => (
               <Pressable key={option} accessibilityRole="button" accessibilityState={{selected:newExerciseType === option}} onPress={() => setNewExerciseType(option)} style={[styles.rangeChip, newExerciseType === option && styles.rangeChipActive]}>
                 <Text style={[styles.rangeChipText, newExerciseType === option && styles.rangeChipTextActive]}>{option}</Text>
               </Pressable>
             ))}
           </View>
-          <Text style={styles.fieldLabel}>Weight Unit</Text>
+          {newExerciseType==="Weight and Reps"?<><Text style={styles.fieldLabel}>Weight Unit</Text>
           <View style={styles.filterChipRow}>
             {["Default (lbs)", "Metric (kgs)", "Imperial (lbs)"].map((unit) => (
               <Pressable key={unit} accessibilityRole="button" accessibilityState={{selected:newExerciseUnit === unit}} onPress={() => setNewExerciseUnit(unit)} style={[styles.rangeChip, newExerciseUnit === unit && styles.rangeChipActive]}>
@@ -1236,6 +1269,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
               </Pressable>
             ))}
           </View>
+          </>:null}
         </Card>
       </ScreenContainer>
     );
