@@ -70,7 +70,7 @@ with sync_playwright() as w:
  p.get_by_role('button',name='Ask coach').click()
  expect(p.get_by_text('Working…',exact=True)).to_be_visible()
  assert started_a.wait(3),'first fictional request did not start'
- tab=ctx.new_page();tab.goto(base+'/settings');tab.get_by_text('Sign out',exact=True).click()
+ tab=ctx.new_page();tab.goto(base+'/settings?section=account');tab.get_by_text('Sign out',exact=True).click()
  signin(tab,'b')
  p.get_by_role('button',name='Open AI coach').wait_for();release_a.set()
  assert not p.get_by_text('A isolated fictional sum 8',exact=True).is_visible()

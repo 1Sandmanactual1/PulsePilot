@@ -88,6 +88,6 @@ export function nativeBrowseRows(rows:readonly NativeRow[]):BrowseSet[]{
     if(r.kind==="strength")return {...base,weight:r.storedKg,unit:"kg",reps:r.reps};
     if(r.kind==="timed"||r.kind==="distance-time-review")return {...base,seconds:r.durationSeconds,
       detail:[base.detail,r.kind==="distance-time-review"?"Distance not verified":null].filter(Boolean).join(" · ")||undefined};
-    return {...base,summaryOnly:true,detail:base.detail??"Imported entry needs review"};
+    return {...base,summaryOnly:true,detail:base.detail??"Entry needs review"};
   });
 }

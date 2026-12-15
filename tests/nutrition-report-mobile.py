@@ -6,6 +6,8 @@ import io
 import zipfile
 from runpy import run_path
 import os
+import re
+import sqlite3
 import sys
 import threading
 import time
@@ -98,6 +100,9 @@ with sync_playwright() as p:
     def open_settings():
         btn("Account menu").click()
         btn("Settings").click()
+    def open_account():
+        btn("Account menu").click()
+        btn("Account").click()
     def words(value): return tab.get_by_text(value,exact=True)
     def chart(): return tab.get_by_role("heading",name="Nutrition report",exact=True)
     def go(page): tab.goto(base+page,wait_until="domcontentloaded")
@@ -149,7 +154,7 @@ with sync_playwright() as p:
     expect(tab.get_by_text("lunch · 9 g",exact=False)).to_be_visible()
     tab.get_by_label("Period ending").fill(past)
     expect(words("No foods logged in this period.")).to_be_visible()
-    open_settings()
+    open_account()
     tab.get_by_text("Sign out",exact=True).click()
     tab.get_by_placeholder("you@example.com").wait_for(timeout=10000)
     signin("b")
@@ -184,7 +189,7 @@ with sync_playwright() as p:
         return tab.evaluate("(key) => JSON.parse(localStorage.getItem(key))",key)
 
     # Sign out, then verify guest writes touch only the guest ledger.
-    open_settings()
+    open_account()
     words("Sign out").click()
     tab.get_by_placeholder("you@example.com").wait_for()
     go("/food-log?day="+target)
@@ -253,7 +258,7 @@ with sync_playwright() as p:
     btn("Today").click()
     expect(words(names[1])).to_have_count(0)
     assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    open_settings()
+    open_account()
     words("Sign out").click()
     tab.get_by_placeholder("you@example.com").wait_for()
     signin("b")
@@ -285,7 +290,7 @@ with sync_playwright() as p:
     dock("Today").click()
     btn("Open training").click()
     expect(btn("Return to today’s workout")).to_have_text("TODAY")
-    open_settings()
+    open_account()
     words("Sign out").click()
     tab.get_by_placeholder("you@example.com").wait_for()
     go("/")
@@ -414,8 +419,9 @@ with sync_playwright() as p:
     go("/insights")
     expect(words("Imported weight history")).to_be_visible()
     expect(tab.get_by_text("· 88.5 kg",exact=False)).to_be_visible()
-    go("/settings")
+    go("/settings?section=profile")
     expect(tab.get_by_label("Current weight (lb)",exact=True)).to_have_value("170")
+    open_account()
     words("Sign out").click()
     tab.get_by_placeholder("you@example.com").wait_for()
 
@@ -513,7 +519,7 @@ with sync_playwright() as p:
     expect(tab.get_by_text("Cycling · 45 min",exact=False)).to_be_visible()
     go("/insights")
     expect(tab.get_by_text("· 191.5 lb",exact=False)).to_be_visible()
-    open_settings();words("Sign out").click();tab.get_by_placeholder("you@example.com").wait_for()
+    open_account();words("Sign out").click();tab.get_by_placeholder("you@example.com").wait_for()
     signin("b")
     go("/training?date="+csv_date)
     expect(tab.get_by_text("Cycling · 45 min",exact=False)).to_have_count(0)
@@ -547,7 +553,40 @@ with sync_playwright() as p:
     open_settings()
     expect(tab.get_by_role("heading",name="Apps & Devices")).to_be_visible()
     expect(tab.get_by_label("Choose history file",exact=True)).to_have_count(1)
+    expect(btn("Save profile")).to_have_count(0)
+    expect(tab.get_by_label("Full name",exact=True)).to_have_count(0)
+    expect(tab.get_by_label("Age",exact=True)).to_have_count(0)
+    expect(tab.get_by_label("Current weight (lb)",exact=True)).to_have_count(0)
+    expect(words("Sign out")).to_have_count(0)
     print("PASS: already-signed-in root and account avatar menu; direct profile, account, import, help, settings")
+    db=sqlite3.connect(":memory:")
+    db.executescript("""
+      PRAGMA user_version=22;
+      CREATE TABLE training_log(_id INTEGER PRIMARY KEY,exercise_id INTEGER,date TEXT,metric_weight REAL,reps INTEGER,unit INTEGER,is_complete INTEGER,distance REAL,duration_seconds REAL);
+      CREATE TABLE exercise(_id INTEGER PRIMARY KEY,name TEXT,category_id INTEGER,exercise_type_id INTEGER,weight_unit_id INTEGER);
+      CREATE TABLE Category(_id INTEGER PRIMARY KEY,name TEXT);
+      CREATE TABLE Comment(date TEXT,owner_type_id INTEGER,owner_id INTEGER,comment TEXT);
+      CREATE TABLE WorkoutComment(date TEXT,comment TEXT);
+      CREATE TABLE WorkoutTime(workout_date TEXT,start_date_time TEXT,end_date_time TEXT);
+      INSERT INTO Category VALUES(1,'Legs');
+      INSERT INTO exercise VALUES(1,'Fictional Squat',1,0,0);
+    """)
+    db.execute("INSERT INTO training_log VALUES(1,1,?,85,7,0,1,NULL,NULL)",(csv_date,))
+    db.execute("INSERT INTO Comment VALUES(?,1,1,'Keep this set note')",(csv_date,))
+    db.commit()
+    tab.get_by_label("Choose history file",exact=True).set_input_files({"name":"fictional.fitnotes","mimeType":"application/octet-stream","buffer":db.serialize()})
+    db.close()
+    btn("Import native backup to original dates").click()
+    expect(words("Imported 1 native backup sets on their original dates.")).to_be_visible()
+    go("/training?date="+csv_date)
+    btn("Calendar").click()
+    tab.get_by_role("button",name=re.compile(r"^[1-9][0-9]* workouts?$")).click()
+    tab.get_by_role("button",name=re.compile(r"^View workout on .*"+datetime.date.fromisoformat(csv_date).strftime("%b %-d")+r"\b")).click()
+    btn("View Fictional Squat exercise overview").click()
+    expect(btn("History")).to_be_visible()
+    expect(words("85 kg × 7 reps · Keep this set note")).to_be_visible()
+    expect(tab.get_by_text("Imported backup",exact=False)).to_have_count(0)
+    print("PASS: native workout history keeps weight, reps, and user notes without import labels")
     go("/check-ins")
     expect(words("No weekly strength check-in has been recorded yet.")).to_be_visible()
     expect(tab.get_by_text("You feel about the same.",exact=False)).to_have_count(0)

@@ -141,14 +141,14 @@ export default function SettingsScreen() {
         </View>
       ) : null}
       <SectionHeader
-        eyebrow="Settings"
+        eyebrow="PulsePilot"
         title={focused === "profile" ? "Your profile" : focused === "account" ? "Your account" :
           focused === "import" ? "Import history" : focused === "help" ? "PulsePilot help" : "Settings"}
-        description={focused ? undefined : "Manage your profile, imports, devices, and reminders."}
+        description={focused ? undefined : "Manage your imports, devices, and reminders."}
       />
 
       {focused === "help" ? <Card><AccountHelp colors={darkGuestColors} /></Card> : null}
-      {!focused || focused === "profile" ? (
+      {focused === "profile" ? (
       <Card>
         <Text style={styles.cardTitle}>Profile</Text>
         <Text style={styles.helper}>This is the basic account profile PulsePilot keeps with your email-linked account. PulsePilot should be the main place you edit shared profile values like age and current weight.</Text>
@@ -281,7 +281,7 @@ export default function SettingsScreen() {
 
       </> : null}
 
-      {!focused || focused === "account" ? (
+      {focused === "account" ? (
       <Card>
         <Text style={styles.cardTitle}>Account</Text>
         <Text style={styles.helper}>Your account profile is linked to your email. Imported backups and logs saved on this browser aren’t synced to another device.</Text>

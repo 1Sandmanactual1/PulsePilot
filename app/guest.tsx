@@ -488,7 +488,7 @@ function GuestScreen() {
                 item.seconds===undefined?null:`${Math.round(item.seconds/60)} min`,
                 item.meters===undefined?null:`${item.meters/1000} km`,
                 item.detail,item.completed===false?"Not complete":null
-              ].filter(Boolean).join(" · ")||"Imported entry"}</Text>)}
+              ].filter(Boolean).join(" · ")||"Workout entry"}</Text>)}
             </View>;
           })}
         </Card>:null}

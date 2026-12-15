@@ -131,6 +131,8 @@ with sync_playwright() as w:
  p.get_by_role('button',name='Back to training',exact=True).click()
  p.get_by_role('button',name='Account menu',exact=True).click();p.get_by_role('button',name='Settings',exact=True).click()
  ask('Fictional provider saw 2 completed imported sets.')
+ p.get_by_role('button',name='Account menu',exact=True).click()
+ p.get_by_role('button',name='Account',exact=True).click()
  p.get_by_text('Sign out',exact=True).click()
  p.get_by_placeholder("you@example.com").wait_for(timeout=10000)
  signin('b')

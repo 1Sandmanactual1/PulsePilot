@@ -79,6 +79,8 @@ with sync_playwright() as w:
  p.get_by_role('button',name='Import native backup to original dates').click(timeout=18000)
  p.get_by_text('This native backup was already imported. No changes made.',exact=True).wait_for()
  ask('Fictional provider saw 2 completed imported sets.')
+ p.get_by_role('button',name='Account menu',exact=True).click()
+ p.get_by_role('button',name='Account',exact=True).click()
  p.get_by_text('Sign out',exact=True).click()
  p.get_by_placeholder("you@example.com").wait_for(timeout=10000)
  signin('b')

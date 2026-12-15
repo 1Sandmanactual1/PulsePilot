@@ -343,7 +343,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     const summaries=(fitNotesSummary?.recentSessions??[]).flatMap(entry=>{
       const date=entry.date.slice(0,10);
       return entry.exercises.map(e=>({date,name:e.exerciseName,category:e.category,summaryOnly:true,
-        detail:`Imported summary · ${e.setCount} sets reported (individual sets not available)`}));
+        detail:`Workout summary · ${e.setCount} sets reported (individual sets not available)`}));
     });
     return [...manual,...nativeBrowseRows(nativeRows),...importedStrength,...summaries,...activities.rows.map(row=>({
       date:row.date,name:row.sport.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/_/g," "),category:"Cardio",
@@ -813,7 +813,6 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           <Text accessibilityRole="header" style={styles.cardTitle}>Imported activities on {formatHistoryLabel(selectedDateIso)}</Text>
           <Text style={styles.placeholderText}>These completed activity summaries stay separate from strength sets and from each other across formats.</Text>
           {selectedActivities.slice(0,activityPage*20).map(row=><View key={row.key} style={styles.modeBodySpacing}>
-            <Text style={styles.exerciseCardTitle}>{row.source}</Text>
             <Text style={styles.setRowText}>{activityDescription(row)}</Text>
           </View>)}
           {selectedActivities.length>activityPage*20?<Pressable accessibilityRole="button" onPress={()=>setActivityPage(page=>page+1)}><Text style={styles.exerciseCardTitle}>Show more imported activities</Text></Pressable>:null}

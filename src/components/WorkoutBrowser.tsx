@@ -16,14 +16,14 @@ const categoryColor:Record<string,string>={Abs:"#9eabff",Back:"#70b6ff",Biceps:"
 const numeric=(n:number|undefined)=>n===undefined?"":format.format(n);
 const pointLabel=(metric:BrowseMetric,v:number,unit:"lb"|"kg")=>format.format(v)+" "+metricUnit(metric,unit);
 function itemLabel(item:BrowseSet){
-  if(item.summaryOnly)return item.detail??"Imported summary · no individual sets available";
+  if(item.summaryOnly)return item.detail??"Workout summary · no individual sets available";
   const pieces=[
     item.weight!==undefined&&item.unit?`${numeric(item.weight)} ${item.unit}`:null,
     item.reps!==undefined?`${numeric(item.reps)} reps`:null,
     item.seconds!==undefined?`${numeric(item.seconds/60)} min`:null,
     item.meters!==undefined?`${numeric(item.meters/1000)} km`:null
   ].filter(Boolean);
-  return [pieces.join(" × "),item.detail,item.source].filter(Boolean).join(" · ")||"No verified set details";
+  return [pieces.join(" × "),item.detail].filter(Boolean).join(" · ")||"No verified set details";
 }
 function Button({label,action,active=false,disabled=false,accessible}:{
   label:string;action:()=>void;active?:boolean;disabled?:boolean;accessible?:string
