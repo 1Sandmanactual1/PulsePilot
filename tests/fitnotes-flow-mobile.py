@@ -506,6 +506,20 @@ with sync_playwright() as p:
  go("/training?date="+target)
  expect(page.get_by_text("Workout duration: 00:25:00",exact=True)).to_be_visible()
  print("PASS: workout timer across day changes and reload, manual midnight duration and calendar readback, guest/account separation")
+ # Duration is based on the appropriate scope's saved workout clock, not sets.
+ analysis("/training?date="+target)
+ atab("Duration").click()
+ expect(page.get_by_text("00:25:00",exact=True)).to_be_visible()
+ expect(page.get_by_text("00:42:00",exact=True)).to_have_count(0)
+ analysis("/guest?day="+target)
+ atab("Duration").click()
+ expect(page.get_by_text("00:42:00",exact=True)).to_be_visible()
+ btn("Weekly Totals").click()
+ expect(page.get_by_text(re.compile(r"Week of .*00:42:00 · 1 timed workout"))).to_be_visible()
+ btn("Monthly Totals").click()
+ expect(page.get_by_text(re.compile(r".*00:42:00 · 1 timed workout"))).to_be_visible()
+ expect(page.get_by_text(re.compile(r".*00:25:00.*"))).to_have_count(0)
+ print("PASS: duration Analysis in guest and signed-in modes with separate clocks and weekly/monthly totals")
  # Display precision only: a synthetic imported/persisted load stays byte-for-byte unchanged.
  weightsDay=(datetime.date.fromisoformat(target)-datetime.timedelta(days=2)).isoformat()
  journal="pulsepilot.training-days.v1."+owner

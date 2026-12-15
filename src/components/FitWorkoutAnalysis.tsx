@@ -1,3 +1,4 @@
+import {FitWorkoutDuration} from "@/components/FitWorkoutDuration";
 import {useMemo,useState} from "react";
 import {Pressable,StyleSheet,Text,View} from "react-native";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
@@ -21,7 +22,7 @@ export function FitWorkoutAnalysis({rows,date,scope,back,openDay,incomplete=fals
  rows:readonly BrowseSet[];date:string;scope:string;back:()=>void;openDay:(date:string)=>void;incomplete?:boolean;
 }){
  const {colors}=useGuestAppearance();
- const [tab,setTab]=useState<"breakdown"|"yearly">("breakdown");
+ const [tab,setTab]=useState<"breakdown"|"yearly"|"duration">("breakdown");
  const [metric,setMetric]=useState<Metric>("workouts"),[period,setPeriod]=useState<AnalysisPeriod>("month");
  const [category,setCategory]=useState(""),[exercise,setExercise]=useState(""),[unit,setUnit]=useState<"lb"|"kg">("lb");
  const [choose,setChoose]=useState<null|"category"|"exercise"|"metric"|"period">(null);
@@ -52,10 +53,11 @@ export function FitWorkoutAnalysis({rows,date,scope,back,openDay,incomplete=fals
  return <View style={s.root}>
   {button("Back to Training",back)}
   <Text accessibilityRole="header" style={{color:colors.text,fontSize:20,fontWeight:"700"}}>Analysis</Text>
-  <View accessibilityRole="tablist" style={s.actions}>{([["breakdown","Breakdown"],["yearly","Yearly"]] as const).map(([k,label])=><Pressable
+  <View accessibilityRole="tablist" style={s.actions}>{([["breakdown","Breakdown"],["yearly","Yearly"],["duration","Duration"]] as const).map(([k,label])=><Pressable
    key={k} accessibilityRole="tab" accessibilityState={{selected:k===tab}} aria-selected={k===tab} onPress={()=>{setTab(k);setChoose(null);}}
    style={[s.tab,{borderColor:k===tab?colors.action:colors.border}]}><Text style={{color:colors.text,fontWeight:"700"}}>{label}</Text></Pressable>)}</View>
   {incomplete?<Text accessibilityRole="alert" style={{color:colors.muted}}>Some workout history is unavailable. Totals may be incomplete.</Text>:null}
+  {tab==="duration"?<FitWorkoutDuration key={scope} scope={scope} openDay={openDay}/>:<>
   <View style={s.actions}>{button(category||"All Categories",()=>setChoose(choose==="category"?null:"category"))}
    {button(exercise||"All Exercises",()=>setChoose(choose==="exercise"?null:"exercise"))}
    {tab==="yearly"?button(metrics[metric],()=>setChoose(choose==="metric"?null:"metric")):
@@ -83,6 +85,7 @@ export function FitWorkoutAnalysis({rows,date,scope,back,openDay,incomplete=fals
    {split.length?split.map(({name,totals:r})=><FitListRow key={name} name={name}
     sub={`${r.workouts} workout${r.workouts===1?"":"s"} · ${r.sets} set${r.sets===1?"":"s"}${r.strengthSets?" · "+display.format(volumeIn(r,unit))+" "+unit:""}`}
     onPress={()=>setDrill(name)}/>):<Text style={{color:colors.muted}}>No recorded workouts in this period.</Text>}
+  </>}
   </>}
  </View>;
 }
