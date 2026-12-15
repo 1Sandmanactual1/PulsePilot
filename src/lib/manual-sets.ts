@@ -90,12 +90,18 @@ type ManualSetStorage = {
 };
 const writes = new Map<string, Promise<unknown>>();
 
-export async function saveManualSetChange(storage: ManualSetStorage, ownerId: string, key: string, change: SetChange) {
+export async function saveManualSetChange(storage: ManualSetStorage, ownerId: string, key: string, change: SetChange, firstCompleted?:()=>void) {
   const storageKey = manualSetsKey(ownerId);
   const previous = writes.get(storageKey) ?? Promise.resolve();
   const mutate = async () => {
-    const next = applySetChange(decodeManualSets(await storage.getItem(storageKey)), key, change);
+    const prior=decodeManualSets(await storage.getItem(storageKey));
+    const next = applySetChange(prior, key, change);
+    const [day]=splitSessionKey(key);
+    const candidate=firstCompleted&&(change.type==="add"||change.type==="toggle")&&
+      !Object.entries(prior).some(([k,sets])=>splitSessionKey(k)[0]===day&&sets.some(x=>x.completed))&&
+      next[key]?.some(x=>x.completed);
     await storage.setItem(storageKey, JSON.stringify(next));
+    if(candidate)firstCompleted();
     return next;
   };
   const pending = previous.catch(() => undefined).then(async () => {

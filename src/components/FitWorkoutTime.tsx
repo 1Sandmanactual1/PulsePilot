@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {Modal,Pressable,StyleSheet,Text,TextInput,View} from "react-native";
+import {Modal,Platform,Pressable,StyleSheet,Text,TextInput,View} from "react-native";
 import {useGuestAppearance} from "@/components/GuestAppearance";
 import {appStorage} from "@/lib/storage";
 import {labelGuestDay} from "@/lib/guest-workout";
@@ -26,8 +26,9 @@ export function FitWorkoutTime({scope,day,ticket}:{scope:string;day:string;ticke
   }).catch(()=>{if(alive&&n===readFresh.current){setClock(null);setNote("Workout times could not be read.");}});};
   refresh();
   const changes=(e:StorageEvent)=>{if(e.key===key&&!inFlight.current)refresh();};
-  if(typeof window!=="undefined")window.addEventListener("storage",changes);
-  return()=>{alive=false;if(typeof window!=="undefined")window.removeEventListener("storage",changes);};
+  const local=(e:Event)=>{if((e as CustomEvent).detail===key&&!inFlight.current)refresh();};
+  if(typeof window!=="undefined"){window.addEventListener("storage",changes);window.addEventListener("pulsepilot-workout-clock",local);}
+  return()=>{alive=false;if(typeof window!=="undefined"){window.removeEventListener("storage",changes);window.removeEventListener("pulsepilot-workout-clock",local);}};
  },[key,day,open]);
  useEffect(()=>{
   if(!ticket||ticket===seen.current)return;
@@ -73,6 +74,11 @@ export function FitWorkoutTime({scope,day,ticket}:{scope:string;day:string;ticke
      disabled={busy||!clock} onPress={()=>setNextDay(!nextDay)} style={s.button}><Text style={{color:colors.text}}>{nextDay?"☑":"☐"} End time is next day</Text></Pressable>
     <Text style={{color:colors.text}}>Duration: {manual===undefined?"Not set":formatWorkoutTime(manual)}</Text>
    </>}
+   {Platform.OS==="web"?<Pressable accessibilityRole="checkbox" accessibilityLabel="Auto-start on first completed strength set"
+     accessibilityState={{checked:!!clock?.autoStart,disabled:busy||!clock}} aria-checked={!!clock?.autoStart}
+     disabled={busy||!clock} onPress={()=>void write({type:"preference",enabled:!clock?.autoStart})} style={s.button}>
+    <Text style={{color:colors.text}}>{clock?.autoStart?"☑":"☐"} Auto-start on first completed strength set</Text>
+   </Pressable>:null}
    {note?<Text accessibilityRole="alert" style={{color:colors.text}}>{note}</Text>:null}
    <View style={[s.row,{justifyContent:"space-between"}]}>{button(active?"Done":"Cancel",()=>setOpen(false))}
     {!active?button("Save workout times",()=>void write({type:"manual",start,end,nextDay,expected:saved??null},true),busy||!clock||manual===undefined):null}</View>

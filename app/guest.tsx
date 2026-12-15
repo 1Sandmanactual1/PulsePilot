@@ -1,3 +1,4 @@
+import {autoStartWorkoutClock,readWorkoutClock,workoutClockKey} from "@/lib/fit-workout-timer";
 import {formatFitWeight} from "@/lib/fit-weight-display";
 import type {HistoryMeasurements} from "@/components/FitHistoryActions";
 import {historyMeasurementKind} from "@/lib/fit-history-details";
@@ -227,8 +228,25 @@ function GuestScreen() {
     finally { savingRef.current = false; setSaving(false); }
   }
 
-  function saveRows(next: GuestSet[], done: () => void) {
-    void persist(GUEST_WORKOUT_KEY, next, () => { setRows(next); done(); });
+  function saveRows(next: GuestSet[], done: () => void,firstCandidate?:{day:string;id:string}) {
+    const prior=rows;
+    void persist(GUEST_WORKOUT_KEY, next, () => {
+      setRows(next); done();
+      if(!firstCandidate||Platform.OS!=="web")return;
+      const {day,id}=firstCandidate;
+      if(day!==localDay()||prior.some(r=>r.date===day&&r.completed!==false)||
+        !next.some(r=>r.date===day&&r.id===id&&r.completed!==false))return;
+      const committedNow=Date.now();
+      void (async()=>{
+        if(!readWorkoutClock(await appStorage.getItem(workoutClockKey("guest"))).autoStart)return;
+        const [native,activity,timed]=await Promise.all([
+          guestNativeStore.load("guest"),loadGuestActivities(),appStorage.getItem(timedScopeKey("guest")).then(decodeTimedHistory)
+        ]);
+        if(activity.incomplete||native.rows.some(r=>r.date===day)||activity.rows.some(r=>r.date===day)||
+          Object.entries(timed).some(([k,sets])=>k.slice(0,10)===day&&sets.some(r=>r.complete)))return;
+        await autoStartWorkoutClock(appStorage,"guest",day,localDay,committedNow);
+      })().catch(()=>{}); // The strength set is already durable; do not invite a duplicate retry.
+    });
   }
 
   const importedName=(id:string)=>rows.find(r=>r.exerciseId===id&&r.exerciseName)?.exerciseName;
@@ -312,13 +330,13 @@ function GuestScreen() {
     if(!exerciseId)return;
     if(slot.set){
       const id=slot.set.id;
-      saveRows(rows.map(r=>r.id===id?{...r,completed:r.completed===false}:r),()=>setNotice("Set updated."));
+      saveRows(rows.map(r=>r.id===id?{...r,completed:r.completed===false}:r),()=>setNotice("Set updated."),{day:date,id:slot.set.id});
       return;
     }
     if(!slot.plan)return;
     const {weight,reps,unit}=guestPlanValues(exerciseId,slot.plan);
     if(weight===undefined||reps===undefined||reps<1){editGuestSlot(slot);setNotice("Enter weight and reps to complete this set.");return;}
-    saveRows([...rows,{id:slot.id,exerciseId,date,weight,reps,completed:true,unit,notes:slot.plan.note}],()=>setNotice("Set updated."));
+    saveRows([...rows,{id:slot.id,exerciseId,date,weight,reps,completed:true,unit,notes:slot.plan.note}],()=>setNotice("Set updated."),{day:date,id:slot.id});
   }
 
   function openExercise(id: string) {
@@ -390,7 +408,7 @@ function GuestScreen() {
         const at=group.exerciseIds.indexOf(selected.id);
         openExercise(group.exerciseIds[(at+1)%group.exerciseIds.length]);
       }
-    });
+    },!editingRow&&row.completed?{day:saveDay,id:row.id}:undefined);
   }
 
   function createSuperset() {

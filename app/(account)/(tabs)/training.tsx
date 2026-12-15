@@ -1,3 +1,4 @@
+import {autoStartWorkoutClock,readWorkoutClock,workoutClockKey} from "@/lib/fit-workout-timer";
 import {formatFitWeight} from "@/lib/fit-weight-display";
 import type {HistoryMeasurements} from "@/components/FitHistoryActions";
 import {historyMeasurementKind} from "@/lib/fit-history-details";
@@ -598,7 +599,23 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     busy.current = true;
     setManualSetBusy(true);
     try {
-      const next = await saveManualSetChange(appStorage, ownerId, key, change);
+      const [day]=splitSessionKey(key);
+      let first=false;
+      const next = await saveManualSetChange(appStorage, ownerId, key, change,change.type==="toggle"&&!trackSets[key]?.some(x=>x.id===change.id&&!x.completed)?undefined:()=>{first=true;});
+      if(first&&alive.current&&day===localDay()&&Platform.OS==="web"){
+        const scope="account:"+ownerId, committedNow=Date.now();
+        void (async()=>{
+          if(!readWorkoutClock(await appStorage.getItem(workoutClockKey(scope))).autoStart)return;
+          const [native,strength,activity,timed]=await Promise.all([
+            ownerNativeStore.load(ownerId),loadImportedStrength(ownerId).then(importedStrengthBrowse),
+            loadAccountActivities(ownerId),appStorage.getItem(timedScopeKey(scope)).then(decodeTimedHistory)
+          ]);
+          if(!alive.current||activity.incomplete||native.rows.some(r=>r.date===day)||strength.some(r=>r.date===day)||
+            activity.rows.some(r=>r.date===day)||fitNotesSummary?.recentSessions.some(r=>r.date.slice(0,10)===day)||
+            Object.entries(timed).some(([k,sets])=>splitSessionKey(k)[0]===day&&sets.some(r=>r.complete)))return;
+          await autoStartWorkoutClock(appStorage,scope,day,localDay,committedNow);
+        })().catch(()=>{}); // A timer failure must not turn a committed set into a failed save.
+      }
       setTrackSets(next);
       setManualSetStatus("Saved to this account on this device.");
       return true;

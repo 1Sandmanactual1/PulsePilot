@@ -93,12 +93,21 @@ with sync_playwright() as p:
  btn("Account menu").wait_for()
  go("/training?date="+date)
  expect(ring(0)).to_be_visible()
+ def enable_auto():
+  btn("Workout options").click();btn("Time Workout").click()
+  setting=page.get_by_role("checkbox",name="Auto-start on first completed strength set")
+  expect(setting).not_to_be_checked();setting.click();expect(setting).to_be_checked();btn("Cancel").click()
+ account_clock="pulsepilot.workout-clock.v1.account:"+owner
+ guest_clock="pulsepilot.workout-clock.v1.guest"
+ enable_auto()
  page.get_by_text(exercise,exact=True).click()
  expect(btn("Track")).to_have_attribute("aria-selected","true")
  for i in range(1,5): expect(check(i)).not_to_be_checked()
  # Out-of-order completion and an edit on a different slot must not renumber or complete it.
  check(3).click()
  expect(check(3)).to_be_checked()
+ page.wait_for_function("k=>JSON.parse(localStorage.getItem(k)).active!==null",arg=account_clock)
+ assert page.evaluate("k=>localStorage.getItem(k)",guest_clock) is None
  expect(check(1)).not_to_be_checked()
  btn("Edit set 2").click()
  expect(page.get_by_label("Weight",exact=True)).to_have_value("105")
@@ -149,10 +158,16 @@ with sync_playwright() as p:
  expect(ring(1)).to_be_visible()
  assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
  print("PASS: signed-in four-slot ring, out-of-order completion, independent edits, persistent tabs, metric dropdown, graph options, date range, day menu and saved workout note")
+ page.evaluate("k=>localStorage.removeItem(k)",account_clock)
+ page.evaluate("d=>{const k='pulsepilot.guest-workouts.v1';const rows=JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(rows.map(r=>r.date===d?{...r,completed:false}:r)));}",date)
  go("/guest?day="+date)
- expect(ring(1)).to_be_visible()
+ expect(ring(0)).to_be_visible()
+ enable_auto()
  page.get_by_role("button",name=re.compile("Bench Press",re.I)).first.click()
- expect(check(1)).to_be_checked()
+ expect(check(1)).not_to_be_checked()
+ check(1).click()
+ page.wait_for_function("k=>JSON.parse(localStorage.getItem(k)).active!==null",arg=guest_clock)
+ started=page.evaluate("k=>JSON.parse(localStorage.getItem(k)).active.startMs",guest_clock)
  expect(check(2)).not_to_be_checked()
  check(2).click()
  expect(check(2)).to_be_checked()
@@ -162,7 +177,9 @@ with sync_playwright() as p:
  expect(check(2)).to_be_checked()
  go("/guest?day="+date)
  expect(ring(2)).to_be_visible()
- print("PASS: guest completion and shared Graph and Track navigation")
+ assert page.evaluate("k=>JSON.parse(localStorage.getItem(k)).active.startMs",guest_clock)==started
+ page.evaluate("k=>localStorage.removeItem(k)",guest_clock)
+ print("PASS: guest completion and shared Graph and Track navigation; guest and signed-in Auto Start opt-in and first completion")
  # Native backups: the same exercise card opens editable Track for both account scopes.
  import sqlite3
  db=sqlite3.connect(":memory:")

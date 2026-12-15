@@ -1,8 +1,8 @@
 /** A held timer and its saved workout times belong to one owner and one civil workout date. */
 export type WorkoutTime={kind:"timer";startMs:number;endMs:number}|{kind:"manual";start:string;end:string;nextDay:boolean};
-export type WorkoutClock={active:{day:string;startMs:number}|null;entries:Record<string,WorkoutTime>};
+export type WorkoutClock={active:{day:string;startMs:number}|null;entries:Record<string,WorkoutTime>;autoStart?:boolean};
 type Store={getItem(key:string):Promise<string|null>;setItem(key:string,value:string):Promise<void>};
-type Change={type:"start";now:number}|{type:"stop";now:number;expectedStart:number}|{type:"manual";start:string;end:string;nextDay:boolean;expected:WorkoutTime|null};
+type Change={type:"preference";enabled:boolean}|{type:"auto";now:number;today:()=>string}|{type:"start";now:number}|{type:"stop";now:number;expectedStart:number}|{type:"manual";start:string;end:string;nextDay:boolean;expected:WorkoutTime|null};
 const writes=new Map<string,Promise<unknown>>();
 const dayFormat=/^\d{4}-\d{2}-\d{2}$/;
 function validDay(day:unknown):day is string{
@@ -37,6 +37,7 @@ export function readWorkoutClock(raw:string|null):WorkoutClock{
  const w=JSON.parse(raw);
  if(!w||Array.isArray(w)||!w.entries||typeof w.entries!=="object"||Array.isArray(w.entries)||
    w.active!==null&&(!w.active||!validDay(w.active.day)||!moment(w.active.startMs)))throw Error("Workout times could not be read.");
+ if(w.autoStart!==undefined&&typeof w.autoStart!=="boolean")throw Error("Workout times could not be read.");
  for(const [day,v] of Object.entries(w.entries)){
    const t=v as WorkoutTime;
    if(!validDay(day)||!t||t.kind!=="timer"&&t.kind!=="manual")throw Error("Workout times could not be read.");
@@ -47,6 +48,8 @@ export function readWorkoutClock(raw:string|null):WorkoutClock{
 }
 export function applyWorkoutClock(w:WorkoutClock,day:string,c:Change):WorkoutClock{
  if(!validDay(day))throw Error("Choose a workout date.");
+ if(c.type==="preference")return {...w,autoStart:c.enabled};
+ if(c.type==="auto")return day!==c.today()||!w.autoStart||w.active||w.entries[day]?w:applyWorkoutClock(w,day,{type:"start",now:c.now});
  if(c.type==="start"){
   if(w.active)throw Error(w.active.day===day?"A timer is already running for this workout.":"Stop the timer on the other workout date before starting another.");
   if(w.entries[day])throw Error("This workout already has a saved duration. Edit its times instead.");
@@ -56,7 +59,7 @@ export function applyWorkoutClock(w:WorkoutClock,day:string,c:Change):WorkoutClo
  if(c.type==="stop"){
   if(!w.active||w.active.day!==day||w.active.startMs!==c.expectedStart)throw Error("The active timer changed. Reopen it before stopping.");
   if(!moment(c.now)||c.now<=w.active.startMs)throw Error("The device clock moved backwards. The timer was not changed.");
-  return {active:null,entries:{...w.entries,[day]:{kind:"timer",startMs:w.active.startMs,endMs:c.now}}};
+  return {...w,active:null,entries:{...w.entries,[day]:{kind:"timer",startMs:w.active.startMs,endMs:c.now}}};
  }
  if(w.active?.day===day)throw Error("Stop the active timer before changing its times.");
  if(JSON.stringify(w.entries[day]??null)!==JSON.stringify(c.expected))throw Error("The workout time changed in another view. Reopen it before editing.");
@@ -66,10 +69,20 @@ export function applyWorkoutClock(w:WorkoutClock,day:string,c:Change):WorkoutClo
 export async function saveWorkoutClock(store:Store,scope:string,day:string,change:Change){
  const key=workoutClockKey(scope);
  const write=async()=>{
-  const result=applyWorkoutClock(readWorkoutClock(await store.getItem(key)),day,change);
-  const raw=JSON.stringify(result);readWorkoutClock(raw);await store.setItem(key,raw);return result;
+  const previous=readWorkoutClock(await store.getItem(key));
+  const result=applyWorkoutClock(previous,day,change);
+  if(result===previous)return result;
+  const raw=JSON.stringify(result);readWorkoutClock(raw);await store.setItem(key,raw);
+  if(typeof window!=="undefined")window.dispatchEvent(new CustomEvent("pulsepilot-workout-clock",{detail:key}));
+  return result;
  };
  const next=(writes.get(key)??Promise.resolve()).catch(()=>{}).then(async()=>typeof navigator!=="undefined"&&navigator.locks?await navigator.locks.request(key,write):await write());
  writes.set(key,next);
  try{return await next;}finally{if(writes.get(key)===next)writes.delete(key);}
+}
+
+export async function autoStartWorkoutClock(store:Store,scope:string,day:string,today:()=>string,now=Date.now()){
+ if(day!==today())return;
+ // Preference, active timer, and already-saved duration are rechecked inside the clock lock.
+ await saveWorkoutClock(store,scope,day,{type:"auto",now,today});
 }
