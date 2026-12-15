@@ -632,3 +632,37 @@ with sync_playwright() as p:
  btn("History").click()
  expect(btn("History")).to_have_attribute("aria-selected","true")
  print("PASS: legacy malformed ID keeps History/Graph and disables only persistent configuration")
+ # Dated next-exercise prompts only after the final planned checkbox commits.
+ prompt_first="Flat Barbell Bench Press"
+ prompt_next="Floor Press"
+ page.evaluate("""([owner,day,first,next])=>{
+   const plans=[{weightLb:40,reps:8},{weightLb:45,reps:8}];
+   const make=(exerciseName,exerciseId)=>({id:exerciseId,exerciseId,exerciseName,category:'Chest',sets:2,reps:'8',weightLb:40,routineSets:plans});
+   localStorage.setItem('pulsepilot.training-days.v1.'+owner,JSON.stringify({[day]:[make(first,'flat-barbell-bench-press'),make(next,'floor-press')]}));
+   localStorage.setItem('pulsepilot.manual-sets.v1.'+owner,'{}');
+   localStorage.setItem('pulsepilot.guest-training-layout.v1',JSON.stringify({days:{[day]:['flat-barbell-bench-press','floor-press']},routinePlans:{[day]:{'flat-barbell-bench-press':plans,'floor-press':plans}},routines:[]}));
+   localStorage.setItem('pulsepilot.guest-workouts.v1','[]');
+ }""",[ids["b"],date,prompt_first,prompt_next])
+ for path,stay in (("/training?date="+date,True),("/guest?day="+date,False)):
+  go(path);btn(prompt_first).click()
+  heading=page.get_by_role("heading",name="Next exercise",exact=True)
+  expect(heading).to_have_count(0)
+  check(1).click();expect(check(1)).to_be_checked();expect(heading).to_have_count(0)
+  check(2).click();expect(heading).to_be_visible()
+  expect(btn("Open "+prompt_next)).to_be_visible()
+  if stay:
+   btn("Stay here").click();expect(heading).to_have_count(0);expect(check(2)).to_be_checked()
+   go(path);btn(prompt_first).click();expect(heading).to_have_count(0)
+  else:
+   before=page.evaluate("()=>localStorage.getItem('pulsepilot.guest-workouts.v1')")
+   btn("Open "+prompt_next).click();expect(heading).to_have_count(0);expect(check(1)).not_to_be_checked()
+   assert page.evaluate("()=>localStorage.getItem('pulsepilot.guest-workouts.v1')")==before
+   check(1).click();check(2).click();expect(check(2)).to_be_checked();expect(heading).to_have_count(0)
+ page.evaluate("""([owner,today,old])=>{
+   const k='pulsepilot.training-days.v1.'+owner;const j=JSON.parse(localStorage.getItem(k));j[old]=j[today];localStorage.setItem(k,JSON.stringify(j));
+ }""",[ids["b"],date,target])
+ go("/training?date="+target);btn(prompt_first).click()
+ check(1).click();expect(check(1)).to_be_checked()
+ check(2).click();expect(check(2)).to_be_checked()
+ expect(page.get_by_role("heading",name="Next exercise",exact=True)).to_have_count(0)
+ print("PASS: next planned exercise prompt after durable final set, dismiss/reload, explicit no-write navigation and last exercise no prompt")

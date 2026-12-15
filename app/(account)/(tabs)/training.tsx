@@ -1,3 +1,5 @@
+import {nextPlannedExercise} from "@/lib/fit-next-exercise";
+import {FitNextExercise} from "@/components/FitNextExercise";
 import {autoStartWorkoutClock,readWorkoutClock,workoutClockKey} from "@/lib/fit-workout-timer";
 import {formatFitWeight} from "@/lib/fit-weight-display";
 import type {HistoryMeasurements} from "@/components/FitHistoryActions";
@@ -326,6 +328,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
   const currentTimedSets=currentSessionKey?[...((selectedExercise as DatedExercise|null)?.copiedTimed??[]),...(timedHistory[currentSessionKey]??[])]:[];
   const currentPlan=(selectedExercise as DatedExercise|null)?.routineSets??(selectedExercise as DatedExercise|null)?.copiedSets??[];
   const currentSlots=fitPlanSlots(currentPlan,currentSets,undefined,Boolean((selectedExercise as DatedExercise|null)?.copiedSets?.some(r=>r.unit)));
+  const promptScope=mode==="exercise"&&selectedExerciseId?selectedDateIso+":"+selectedExerciseId:"";
+  const scopeRef=useRef(promptScope);scopeRef.current=promptScope;
+  const [nextPrompt,setNextPrompt]=useState<{scope:string;id:string}|null>(null);
+  const offered=useRef(new Set<string>());
+  useEffect(()=>{setNextPrompt(null);},[promptScope]);
+
 
   const allHistoryRows = useMemo(() => {
     if (!selectedExercise) return [];
@@ -595,14 +603,14 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     setMode("log");
   }
 
-  async function persistManualSet(key: string, change: SetChange) {
+  async function persistManualSet(key: string, change: SetChange, durable?:Parameters<typeof saveManualSetChange>[5]) {
     if (!manualSetsReady || busy.current || dateWrites.current) return false;
     busy.current = true;
     setManualSetBusy(true);
     try {
       const [day]=splitSessionKey(key);
       let first=false;
-      const next = await saveManualSetChange(appStorage, ownerId, key, change,change.type==="toggle"&&!trackSets[key]?.some(x=>x.id===change.id&&!x.completed)?undefined:()=>{first=true;});
+      const next = await saveManualSetChange(appStorage, ownerId, key, change,change.type==="toggle"&&!trackSets[key]?.some(x=>x.id===change.id&&!x.completed)?undefined:()=>{first=true;},durable);
       if(first&&alive.current&&day===localDay()&&Platform.OS==="web"){
         const scope="account:"+ownerId, committedNow=Date.now();
         void (async()=>{
@@ -690,11 +698,33 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
 
   async function completeExerciseSlot(slot:typeof currentSlots[number]){
     if(!currentSessionKey||!selectedExercise)return;
-    if(slot.set){await toggleSetComplete(selectedExercise.exerciseName,slot.set.id);return;}
-    if(!slot.plan||slot.plan.durationSeconds!==undefined)return;
-    const {weightLb,reps}=resolvePlan(slot.plan);
-    if(weightLb===undefined||reps===undefined||reps<1){selectExerciseSlot(slot);setManualSetStatus("Enter weight and reps before marking this set complete.");return;}
-    await persistManualSet(currentSessionKey,{type:"add",set:{id:slot.id,weightLb,reps,completed:true,comment:slot.plan.note}});
+    const day=selectedDateIso,id=selectedExercise.id,scope=promptScope;
+    let nextId:string|null=null;
+    const receipt:Parameters<typeof saveManualSetChange>[5]=(prior,next)=>{
+      if(day!==localDay()||!scope||!(slot.plan))return;
+      const slots=(exercise:WorkoutExercise,sets:typeof trackSets)=>{
+        const item=exercise as DatedExercise;
+        if(item.timedMode)return [];
+        const plan=item.routineSets??item.copiedSets??[];
+        return fitPlanSlots(plan,sets[makeSessionKey(day,item.exerciseName)]??[],undefined,!!item.copiedSets?.some(r=>r.unit))
+          .map(r=>({id:r.id,plan:r.plan,complete:r.set?.completed===true}));
+      };
+      nextId=nextPlannedExercise(id,slot.id,slots(selectedExercise,prior),slots(selectedExercise,next),
+        selectedDay.exercises.map(row=>({id:row.id,slots:slots(row,next)})));
+    };
+    let saved=false;
+    if(slot.set){
+      saved=await persistManualSet(currentSessionKey,{type:"toggle",id:slot.set.id},receipt);
+    }else{
+      if(!slot.plan||slot.plan.durationSeconds!==undefined)return;
+      const {weightLb,reps}=resolvePlan(slot.plan);
+      if(weightLb===undefined||reps===undefined||reps<1){selectExerciseSlot(slot);setManualSetStatus("Enter weight and reps before marking this set complete.");return;}
+      saved=await persistManualSet(currentSessionKey,{type:"add",set:{id:slot.id,weightLb,reps,completed:true,comment:slot.plan.note}},receipt);
+    }
+    if(saved&&nextId&&alive.current&&scopeRef.current===scope&&!offered.current.has(scope)){
+      offered.current.add(scope);
+      setNextPrompt({scope,id:nextId});
+    }
   }
 
   function clearTrackDraft() {
@@ -1060,10 +1090,12 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     const currentLabel = getRelativeDayLabel(selectedDate);
     const previousRow = previousHistoryRows[0] ?? null;
 
+    const suggested=nextPrompt?.scope===promptScope?selectedDay.exercises.find(e=>e.id===nextPrompt.id):undefined;
     return (
       <SafeAreaView style={styles.exerciseSafeArea}>
         <View style={styles.exerciseRoot}>
           {renderExerciseHeader("log")}
+        {suggested?<FitNextExercise name={suggested.exerciseName} stay={()=>setNextPrompt(null)} open={()=>{setNextPrompt(null);openExercise(suggested);}}/>:null}
           <ScrollView contentContainerStyle={styles.exerciseScrollContent} keyboardShouldPersistTaps="handled">
             <FitTrackTabs tab="Track" onPick={tab=>{if(tab!=="Track")openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab}});}} disabled={manualSetBusy}/>
             {currentTimedMode?timedReady?<FitTimedTrack key={currentSessionKey} current={currentTimedSets}

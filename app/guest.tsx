@@ -1,3 +1,5 @@
+import {nextPlannedExercise} from "@/lib/fit-next-exercise";
+import {FitNextExercise} from "@/components/FitNextExercise";
 import {autoStartWorkoutClock,readWorkoutClock,workoutClockKey} from "@/lib/fit-workout-timer";
 import {formatFitWeight} from "@/lib/fit-weight-display";
 import type {HistoryMeasurements} from "@/components/FitHistoryActions";
@@ -151,6 +153,11 @@ function GuestScreen() {
   }, [day, visit, dateLocked, start]));
 
   const dayRows = guestRowsForDay(rows, date);
+  const promptScope=mode==="exercise"&&exerciseId?date+":"+exerciseId:"";
+  const scopeRef=useRef(promptScope);scopeRef.current=promptScope;
+  const [nextPrompt,setNextPrompt]=useState<{scope:string;id:string}|null>(null);
+  const offered=useRef(new Set<string>());
+  useEffect(()=>{setNextPrompt(null);},[promptScope]);
   const exerciseOrder = guestExerciseOrder(training, date, rows);
   const activeSelection = groupOnDay === date ? groupSelection : null;
   const groups = training.supersets?.[date] ?? [];
@@ -305,8 +312,8 @@ function GuestScreen() {
     setPendingUnit(null);
   }
 
-  function guestSlots(id:string,day:string){
-    const saved=guestRowsForDay(rows,day).filter(row=>row.exerciseId===id);
+  function guestSlots(id:string,day:string,values=rows){
+    const saved=guestRowsForDay(values,day).filter(row=>row.exerciseId===id);
     return fitPlanSlots(training.copied?.[day]?.[id]?.sets??training.routinePlans?.[day]?.[id]??[],saved,index=>`planned:${day}:${id}:${index}`,!!training.copied?.[day]?.[id]);
   }
 
@@ -328,15 +335,27 @@ function GuestScreen() {
 
   function completeGuestSlot(slot:ReturnType<typeof guestSlots>[number]){
     if(!exerciseId)return;
+    const id=exerciseId,day=date,scope=promptScope;
+    function save(next:GuestSet[],setId:string){
+      saveRows(next,()=>{
+        setNotice("Set updated.");
+        if(day!==localDay()||!scope||scopeRef.current!==scope||offered.current.has(scope)||!slot.plan||layoutUnavailable)return;
+        const planned=(e:string, ledger:GuestSet[])=>guestTimedMode(e)?[]:
+          guestSlots(e,day,ledger).map(r=>({id:r.id,plan:r.plan,complete:!!r.set&&r.set.completed!==false}));
+        const nextId=nextPlannedExercise(id,slot.id,planned(id,rows),planned(id,next),
+          exerciseOrder.filter(e=>byId.has(e)).map(e=>({id:e,slots:planned(e,next)})));
+        if(nextId){offered.current.add(scope);setNextPrompt({scope,id:nextId});}
+      },{day,id:setId});
+    }
     if(slot.set){
-      const id=slot.set.id;
-      saveRows(rows.map(r=>r.id===id?{...r,completed:r.completed===false}:r),()=>setNotice("Set updated."),{day:date,id:slot.set.id});
+      const key=slot.set.id;
+      save(rows.map(r=>r.id===key?{...r,completed:r.completed===false}:r),key);
       return;
     }
     if(!slot.plan)return;
     const {weight,reps,unit}=guestPlanValues(exerciseId,slot.plan);
     if(weight===undefined||reps===undefined||reps<1){editGuestSlot(slot);setNotice("Enter weight and reps to complete this set.");return;}
-    saveRows([...rows,{id:slot.id,exerciseId,date,weight,reps,completed:true,unit,notes:slot.plan.note}],()=>setNotice("Set updated."),{day:date,id:slot.id});
+    save([...rows,{id:slot.id,exerciseId,date,weight,reps,completed:true,unit,notes:slot.plan.note}],slot.id);
   }
 
   function openExercise(id: string) {
@@ -706,6 +725,8 @@ function GuestScreen() {
 
       {mode === "exercise" && exerciseId ? <Card>
         {exerciseHeader()}
+        {nextPrompt?.scope===promptScope&&byId.has(nextPrompt.id)?<FitNextExercise name={byId.get(nextPrompt.id)!.name}
+          stay={()=>setNextPrompt(null)} open={()=>{setNextPrompt(null);openExercise(nextPrompt.id);}}/>:null}
         <FitTrackTabs tab="Track" disabled={dateLocked} onPick={tab=>{
           if(tab==="Track")return;
           setCopyMode(false);setReviewDate(undefined);setReturnTo("exercise");
