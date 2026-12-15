@@ -29,5 +29,8 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Stage checked FitNotes browser assets
+        run: sh scripts/fetch-native-fitnotes-wasm.sh
+
       - name: Export web build
         run: npm run export:web
