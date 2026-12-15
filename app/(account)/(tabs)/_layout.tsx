@@ -2,6 +2,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { Redirect, Tabs, useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { AccountMenu } from "@/components/AccountMenu";
 import { OwnerCoachLauncher } from "@/components/OwnerCoachLauncher";
 import { useAuth } from "@/providers/AuthProvider";
 import { darkGuestColors as ui, radius } from "@/theme/guest-theme";
@@ -45,9 +46,13 @@ export default function TabsLayout() {
           <View style={styles.brandIcon}><Ionicons name="pulse" color="#fff" size={22}/></View>
           <Text style={styles.wordmark}>PulsePilot</Text>
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Account settings" onPress={() => router.push("/settings")} style={styles.hit}>
-          <Ionicons name="person-circle-outline" color={ui.accent} size={26}/>
-        </Pressable>
+        <AccountMenu colors={ui} links={[
+          {label:"Profile", icon:"person-outline", onPress:()=>router.push({pathname:"/settings",params:{section:"profile"}})},
+          {label:"Account", icon:"shield-checkmark-outline", onPress:()=>router.push({pathname:"/settings",params:{section:"account"}})},
+          {label:"Settings", icon:"settings-outline", onPress:()=>router.push({pathname:"/settings",params:{section:"all"}})},
+          {label:"Import history", icon:"download-outline", onPress:()=>router.push({pathname:"/settings",params:{section:"import"}})},
+          {label:"Help", icon:"help-circle-outline", onPress:()=>router.push({pathname:"/settings",params:{section:"help"}})},
+        ]}/>
       </View>
     </View>
     <Tabs screenOptions={{headerShown:false,sceneStyle:{backgroundColor:ui.background}}}
@@ -69,7 +74,6 @@ const styles = StyleSheet.create({
   brand:{flexDirection:"row",alignItems:"center",gap:9},
   brandIcon:{width:34,height:34,borderRadius:11,alignItems:"center",justifyContent:"center",backgroundColor:ui.action},
   wordmark:{fontWeight:"900",fontSize:21,color:ui.text,letterSpacing:-0.7},
-  hit:{minWidth:44,minHeight:44,alignItems:"center",justifyContent:"center"},
   tabsShell:{backgroundColor:ui.card,borderTopWidth:1,borderTopColor:ui.border},
   tabs:{alignSelf:"center",width:"100%",maxWidth:788,paddingHorizontal:8,paddingVertical:5,flexDirection:"row",alignItems:"center",gap:2},
   tab:{flex:1,minWidth:0,minHeight:55,alignItems:"center",justifyContent:"center",borderRadius:radius.sm,gap:4},

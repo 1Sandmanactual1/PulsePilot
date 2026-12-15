@@ -1,9 +1,11 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRouter } from "expo-router";
-import { useState, type ComponentProps, type PropsWithChildren } from "react";
+import { useRef, useState, type ComponentProps, type PropsWithChildren } from "react";
 import { Modal, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View, type TextProps, type ViewStyle } from "react-native";
 import { StatusBar } from "expo-status-bar";
 
+import { AccountMenu, type AccountMenuLink } from "@/components/AccountMenu";
+import { getAccountClient } from "@/lib/supabase";
 import { useGuestAppearance } from "@/components/GuestAppearance";
 import { radius, type GuestColors } from "@/theme/guest-theme";
 
@@ -24,6 +26,35 @@ export function GuestFrame({ tab, title, subtitle, locked, compactHeader, childr
   const { colors, appearance, toggle } = useGuestAppearance();
   const styles = makeStyles(colors);
   const [openCoach, setOpenCoach] = useState(false);
+  const [menuSignedIn, setMenuSignedIn] = useState(false);
+  const [menuChecking, setMenuChecking] = useState(false);
+  const menuRequest = useRef(0);
+  async function checkMenuSession() {
+    const request = ++menuRequest.current;
+    setMenuChecking(true);
+    try {
+      const result = await getAccountClient()?.auth.getSession();
+      if (request === menuRequest.current) setMenuSignedIn(Boolean(!result?.error && result?.data.session));
+    } catch {
+      if (request === menuRequest.current) setMenuSignedIn(false);
+    } finally {
+      if (request === menuRequest.current) setMenuChecking(false);
+    }
+  }
+
+  const accountItems: AccountMenuLink[] = menuSignedIn ? [
+    { label: "Profile", icon: "person-outline", onPress: () => router.push({pathname:"/settings", params:{section:"profile"}}) },
+    { label: "Account", icon: "shield-checkmark-outline", onPress: () => router.push({pathname:"/settings", params:{section:"account"}}) },
+    { label: "Settings", icon: "settings-outline", onPress: () => router.push({pathname:"/settings",params:{section:"all"}}) },
+    { label: "Import history", icon: "download-outline", onPress: () => router.push({pathname:"/settings", params:{section:"import"}}) },
+    { label: "Help", icon: "help-circle-outline", onPress: () => router.push({pathname:"/settings", params:{section:"help"}}) }
+  ] : [
+    { label: "Sign in", icon: "person-outline", onPress: () => router.push("/sign-in") },
+    { label: "Settings", icon: "settings-outline", onPress: () => router.push({pathname:"/guest-settings",params:{section:"all"}}) },
+    { label: "Import history", icon: "download-outline", onPress: () => router.push({pathname:"/guest-settings",params:{section:"all"}}) },
+    { label: "Help", icon: "help-circle-outline", onPress: () => router.push({pathname:"/guest-settings", params:{section:"help"}}) }
+  ];
+
 
   function renderTab(item: typeof tabs[number]) {
     const selected = tab === item.id;
@@ -49,10 +80,7 @@ export function GuestFrame({ tab, title, subtitle, locked, compactHeader, childr
             onPress={toggle} style={styles.account}>
             <Ionicons name={appearance === "dark" ? "sunny-outline" : "moon-outline"} size={22} color={colors.accent} />
           </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel="Account sign-in (optional)" accessibilityState={{ disabled: locked }}
-            disabled={locked} onPress={() => router.push("/sign-in")} style={[styles.account, locked && styles.disabled]}>
-            <Ionicons name="person-circle-outline" size={25} color={colors.accent} />
-          </Pressable>
+          <AccountMenu colors={colors} disabled={locked} links={accountItems} loading={menuChecking} onOpen={()=>void checkMenuSession()} />
         </View>
       </View>
     </View>

@@ -54,9 +54,9 @@ with sync_playwright() as w:
  b=w.chromium.launch(executable_path=os.environ.get('CHROMIUM','/tmp/chromium'),headless=True,args=['--no-sandbox'])
  ctx=b.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True,device_scale_factor=2)
  p=ctx.new_page()
- p.goto(base+'/guest');p.get_by_role('button',name='Account sign-in (optional)').wait_for()
+ p.goto(base+'/guest');p.get_by_role('button',name='Account menu').wait_for()
  assert p.get_by_role('button',name='Open AI coach').count()==0
- p.get_by_role('button',name='Account sign-in (optional)').click()
+ p.get_by_role('button',name='Account menu').click();p.get_by_role('button',name='Sign in',exact=True).click()
  def signin(page,w):
   page.get_by_placeholder('you@example.com').fill(w+'@example.invalid');page.get_by_placeholder('At least 8 characters').fill('fictional-local-only')
   page.get_by_text('Sign in to PulsePilot',exact=True).click()

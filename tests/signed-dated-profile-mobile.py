@@ -79,8 +79,8 @@ with sync_playwright() as w:
   if not p.url.endswith('/sign-in'):p.goto(base+'/sign-in')
   p.get_by_placeholder('you@example.com').fill(who+'@example.invalid')
   p.get_by_placeholder('At least 8 characters').fill('fictional-local-only')
-  p.get_by_text('Sign in to PulsePilot',exact=True).click();button('Account settings').wait_for(timeout=10000)
- def settings():button('Account settings').click()
+  p.get_by_text('Sign in to PulsePilot',exact=True).click();button('Account menu').wait_for(timeout=10000)
+ def settings():button('Account menu').click();button('Settings').click()
  def training():p.get_by_role('tab',name='Training',exact=True).click()
  def day(d):
   if not p.get_by_label('Workout date',exact=True).is_visible():

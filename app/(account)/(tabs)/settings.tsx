@@ -1,7 +1,9 @@
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
+import { AccountHelp } from "@/components/AccountHelp";
+import { darkGuestColors } from "@/theme/guest-theme";
 import { HealthHistoryImport } from "@/components/HealthHistoryImport";
 import { Card } from "@/components/Card";
 import { ScreenContainer } from "@/components/ScreenContainer";
@@ -26,6 +28,8 @@ const providerContent = {
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const { section } = useLocalSearchParams<{section?: string}>();
+  const focused = section === "profile" || section === "account" || section === "import" || section === "help" ? section : undefined;
   const { preferences, updatePreferences, profile, updateProfile, refreshFoodLog } = useAppState();
   const { signOut, session } = useAuth();
   const [hydrationTime, setHydrationTime] = useState(preferences.hydration.reminderTime);
@@ -138,10 +142,13 @@ export default function SettingsScreen() {
       ) : null}
       <SectionHeader
         eyebrow="Settings"
-        title="Prompt controls, reminders, and account session"
-        description="Prompts can be fully off, in-app only, or shown as popup notifications when the app is not open. These settings apply to PulsePilot only."
+        title={focused === "profile" ? "Your profile" : focused === "account" ? "Your account" :
+          focused === "import" ? "Import history" : focused === "help" ? "PulsePilot help" : "Settings"}
+        description={focused ? undefined : "Manage your profile, imports, devices, and reminders."}
       />
 
+      {focused === "help" ? <Card><AccountHelp colors={darkGuestColors} /></Card> : null}
+      {!focused || focused === "profile" ? (
       <Card>
         <Text style={styles.cardTitle}>Profile</Text>
         <Text style={styles.helper}>This is the basic account profile PulsePilot keeps with your email-linked account. PulsePilot should be the main place you edit shared profile values like age and current weight.</Text>
@@ -186,6 +193,9 @@ export default function SettingsScreen() {
         </Text>:null}
       </Card>
 
+      ) : null}
+
+      {!focused ? (
       <Card>
         <Text accessibilityRole="header" style={styles.cardTitle}>Apps &amp; Devices</Text>
         <Text style={styles.helper}>Live device sync is unavailable. To bring in supported files from another app or watch, use Import health & fitness history below.</Text>
@@ -202,7 +212,10 @@ export default function SettingsScreen() {
         <Text style={styles.helper}>Food and nutrition tracking are built in. No external account is connected. PulsePilot does not send changes back to other apps.</Text>
       </Card>
 
-      {session ? <Card><HealthHistoryImport key={session.user.id} ownerId={session.user.id} onOwnerFoods={() => { void refreshFoodLog(); }}/></Card> : null}
+      ) : null}
+
+      {session && (!focused || focused === "import") ? <Card><HealthHistoryImport key={session.user.id} ownerId={session.user.id} onOwnerFoods={() => { void refreshFoodLog(); }}/></Card> : null}
+      {!focused ? <>
       <Card>
         <Text style={styles.cardTitle}>Hydration prompt behavior</Text>
         <ToggleRow
@@ -266,6 +279,9 @@ export default function SettingsScreen() {
         ))}
       </Card>
 
+      </> : null}
+
+      {!focused || focused === "account" ? (
       <Card>
         <Text style={styles.cardTitle}>Account</Text>
         <Text style={styles.helper}>Your account profile is linked to your email. Imported backups and logs saved on this browser aren’t synced to another device.</Text>
@@ -273,6 +289,7 @@ export default function SettingsScreen() {
           <Text style={styles.signOutText}>Sign out</Text>
         </Pressable>
       </Card>
+      ) : null}
     </ScreenContainer>
   );
 }
