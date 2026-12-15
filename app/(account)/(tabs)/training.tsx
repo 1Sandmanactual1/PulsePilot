@@ -1,5 +1,6 @@
 import type {HistoryMeasurements} from "@/components/FitHistoryActions";
 import {historyMeasurementKind} from "@/lib/fit-history-details";
+import {FitBodyTracker} from "@/components/FitBodyTracker";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import {FitTimedTrack} from "@/components/FitTimedTrack";
 import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,type TimedChange,type TimedHistory} from "@/lib/fit-timed-sets";
@@ -38,7 +39,7 @@ import type { LoggedSetHistory, SetChange } from "@/lib/manual-sets";
 import { ExerciseCategory, ExerciseDefinition, WorkoutDay, WorkoutExercise } from "@/types/domain";
 import { colors, radius, spacing } from "@/theme/theme";
 
-type ScreenMode =
+type ScreenMode = "body"
   | "log"
   | "categories"
   | "category-detail"
@@ -185,7 +186,7 @@ export default function TrainingScreen() {
 }
 
 function TrainingWorkspace({ ownerId }: { ownerId: string }) {
-  const { fitNotesSummary, weeklyPlan } = useAppState();
+  const { fitNotesSummary, weeklyPlan, weightHistory } = useAppState();
 
   const router=useRouter();
   const { quick, date, visit } = useLocalSearchParams<{quick?:string;date?:string;visit?:string}>();
@@ -793,7 +794,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           menu={[
             {label:"Settings",icon:"settings-outline",action:()=>router.push("/settings")},
             {label:"Copy workout from another date",icon:"copy-outline" as const,action:()=>openBrowser("log",{copy:true}),disabled:dateBusy},
-            {label:"Body Tracker",icon:"body-outline",action:()=>router.push("/insights")},
+            {label:"Body Tracker",icon:"body-outline",action:()=>setMode("body")},
             {label:"Analysis",icon:"analytics-outline",action:()=>openBrowser("log")},
             {label:"Routines",icon:"list-outline",action:()=>openRoutines()},
             {label:"Jump to date",icon:"calendar-number-outline",action:()=>setJumpOpen(!jumpOpen)},
@@ -1349,6 +1350,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     </ScreenContainer>;
   }
 
+  if (mode === "body") return <ScreenContainer><Card><FitBodyTracker key={ownerId} scope={"account:"+ownerId} day={selectedDateIso} manualWeight={weightHistory} onBack={()=>setMode("log")}/></Card></ScreenContainer>;
   if (mode === "native-history") return <ScreenContainer>
     <Card>
       <Pressable accessibilityRole="button" onPress={() => setMode("log")} style={styles.secondaryActionButton}>
