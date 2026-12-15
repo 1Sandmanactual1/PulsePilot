@@ -10,7 +10,8 @@ export type LoggedSetHistory = Record<string, LoggedSet[]>;
 type SetFields = Pick<LoggedSet, "weightLb" | "reps">;
 export type SetChange =
   | { type: "add"; set: LoggedSet }
-  | { type: "edit"; id: string; fields: SetFields }
+  | { type: "add-many"; sets: LoggedSet[] }
+  | { type: "edit"; id: string; fields: SetFields; expected?:SetFields }
   | { type: "toggle"; id: string }
   | { type: "comment"; id: string; comment: string }
   | { type: "delete"; id: string };
@@ -58,6 +59,10 @@ export function decodeManualSets(raw: string | null): LoggedSetHistory {
 export function applySetChange(history: LoggedSetHistory, key: string, change: SetChange): LoggedSetHistory {
   const existing = history[key] ?? [];
   let next: LoggedSet[];
+  if(change.type==="add-many"){
+    if(!change.sets.length||change.sets.length>300)throw Error("Select up to 300 sets to copy.");
+    return change.sets.reduce((h,set)=>applySetChange(h,key,{type:"add",set}),history);
+  }
   if (change.type === "add") {
     if (!isLoggedSet(change.set) || existing.some((set) => set.id === change.set.id)) {
       throw new Error("Could not add this set. No other sets were changed.");
@@ -66,6 +71,7 @@ export function applySetChange(history: LoggedSetHistory, key: string, change: S
   } else {
     if (!existing.some((set) => set.id === change.id)) throw new Error("That set no longer exists.");
     if (change.type === "edit" && !validFields(change.fields)) throw new Error("Enter valid weight and reps.");
+    if(change.type==="edit"&&change.expected&&!existing.some(set=>set.id===change.id&&set.weightLb===change.expected!.weightLb&&set.reps===change.expected!.reps))throw Error("This set changed. Reopen its history before editing.");
     if (change.type === "comment" && (typeof change.comment!=="string"||change.comment.length>500))throw Error("Comments may contain up to 500 characters.");
     next = change.type === "delete" ? existing.filter((set) => set.id !== change.id)
       : existing.map((set) => set.id !== change.id ? set : change.type === "toggle"

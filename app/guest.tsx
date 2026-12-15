@@ -1,3 +1,5 @@
+import type {HistoryMeasurements} from "@/components/FitHistoryActions";
+import {historyMeasurementKind} from "@/lib/fit-history-details";
 import {FitTimedTrack} from "@/components/FitTimedTrack";
 import {decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,timedSetKey,type TimedHistory} from "@/lib/fit-timed-sets";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
@@ -6,7 +8,7 @@ import {FitProgress,FitCompletion,FitDayBar,FitEmpty,FitListRow,FitTrackTabs,Fit
 import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
 import {fitPlanSlots,type FitPlanSet} from "@/lib/fit-plan-slots";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
-import {exerciseKey,nativeBrowseRows,type BrowseSet} from "@/lib/workout-browse";
+import {civilDate,exerciseKey,nativeBrowseRows,type BrowseSet} from "@/lib/workout-browse";
 import {loadGuestActivities} from "@/lib/account-activity-history";
 import {GuestApple} from "@/components/GuestApple";
 import {GuestFit} from "@/components/GuestFit";
@@ -174,10 +176,10 @@ function GuestScreen() {
   const browseRows=useMemo<BrowseSet[]>(()=>[...rows.map(row=>{
     const known=byId.get(row.exerciseId);
     return {date:row.date,name:known?.name??row.exerciseName??row.exerciseId,category:known?.category,
-      weight:row.weight,unit:row.unit,reps:row.reps,completed:row.completed,detail:row.notes};
+      weight:row.weight,unit:row.unit,reps:row.reps,completed:row.completed,detail:row.notes,historySetId:row.id,historySetKind:"strength" as const};
   }),...Object.entries(timedHistory).flatMap(([key,sets])=>sets.map(set=>({
     date:key.slice(0,10),name:key.slice(12),category:"Cardio",completed:set.complete,
-    seconds:set.seconds,meters:set.meters,detail:set.note
+    seconds:set.seconds,meters:set.meters,detail:set.note,historySetId:set.id,historySetKind:"timed" as const
   }))),...extraRows],[rows,extraRows,timedHistory]);
   const search = query.trim().toLowerCase();
   useEffect(()=>setLimit(40),[query,category]);
@@ -460,6 +462,52 @@ function GuestScreen() {
   const saveDisabled = readStatus !== "ready" || saving;
   const layoutDisabled = saveDisabled || layoutUnavailable;
 
+  function canCopyHistory(row:BrowseSet){
+    if(!exerciseId||!selected||returnTo!=="exercise"||row.date===date||exerciseKey(row.name)!==exerciseKey(selected.name))return false;
+    return historyMeasurementKind(row)===(currentTimedMode??"strength");
+  }
+
+  async function copyHistory(items:readonly BrowseSet[]){
+    if(!selected||!exerciseId||date>localDay()||!items.length||!items.every(canCopyHistory))throw Error("Return to the current exercise before copying.");
+    if(currentTimedMode&&currentTimedKey){
+      if(savingRef.current||!timedReady||readStatus!=="ready")throw Error("The current workout is not ready.");
+      savingRef.current=true;setSaving(true);
+      try{setTimedHistory(await saveTimedChange(appStorage,"guest",currentTimedKey,{type:"add-many",sets:items.map(r=>({
+        id:newId(),seconds:r.seconds!,meters:r.meters,complete:false,note:r.detail
+      }))}));}
+      finally{savingRef.current=false;setSaving(false);}
+    }else{
+      const next:GuestSet[]=[...rows,...items.map(r=>({id:newId(),exerciseId,date,weight:r.weight!,reps:r.reps!,
+        unit:r.unit!,completed:false,notes:r.detail}))];
+      readGuestLedger(JSON.stringify(next));
+      if(!await persist(GUEST_WORKOUT_KEY,next,()=>setRows(next)))throw Error("Couldn’t copy these sets. Reopen the workout before retrying.");
+    }
+  }
+
+  async function editHistory(row:BrowseSet,value:HistoryMeasurements){
+    if(!civilDate(row.date)||row.date>localDay()||savingRef.current||readStatus!=="ready")throw Error("The selected workout is not ready.");
+    if(row.nativeStrengthId!==undefined){
+      if(row.weight===undefined||row.reps===undefined||value.weight===undefined||value.reps===undefined)throw Error("This backup set has missing measurements.");
+      const next=await guestNativeStore.saveStrengthEdit("guest",{date:row.date,exercise:row.name,sourceSetId:row.nativeStrengthId,
+        expected:{storedKg:row.weight,reps:row.reps,complete:row.completed!==false},patch:{storedKg:value.weight,reps:value.reps}});
+      setExtraRows(current=>[...nativeBrowseRows(next.rows),...current.filter(row=>row.source!=="Imported backup")]);
+      return;
+    }
+    if(!row.historySetId)throw Error("This source does not allow editing.");
+    if(row.historySetKind==="timed"){
+      if(!timedReady||row.seconds===undefined||value.seconds===undefined)throw Error("This set has missing measurements.");
+      savingRef.current=true;setSaving(true);
+      try{setTimedHistory(await saveTimedChange(appStorage,"guest",timedSetKey(row.date,row.name),{type:"edit",id:row.historySetId,
+        seconds:value.seconds,meters:value.meters,expected:{seconds:row.seconds,meters:row.meters}}));}
+      finally{savingRef.current=false;setSaving(false);}
+      return;
+    }
+    const old=rows.find(r=>r.id===row.historySetId&&r.date===row.date&&exerciseKey(byId.get(r.exerciseId)?.name??r.exerciseName??r.exerciseId)===exerciseKey(row.name)&&r.weight===row.weight&&r.reps===row.reps&&r.unit===row.unit);
+    if(!old||value.weight===undefined||value.reps===undefined)throw Error("This set changed. Reopen its history before editing.");
+    const next=rows.map(r=>r.id===old.id&&r.date===old.date?{...r,weight:value.weight!,reps:value.reps!}:r);
+    if(!await persist(GUEST_WORKOUT_KEY,next,()=>setRows(next)))throw Error("Couldn’t update this set. Reopen its history before retrying.");
+  }
+
   function exerciseHeader(){
     if(!exerciseId)return null;
     return <View style={styles.split}>
@@ -585,6 +633,7 @@ function GuestScreen() {
           const next=await guestNativeStore.saveStrengthEdit("guest",change);
           setExtraRows(current=>[...nativeBrowseRows(next.rows),...current.filter(row=>row.source!=="Imported backup")]);
         }}
+        onHistoryEdit={editHistory} onHistoryCopy={copyHistory} canHistoryCopy={canCopyHistory}
         onClose={()=>{setCopyMode(false);setMode(returnTo);}} onEditDay={chooseDay}
         onUseSource={copyMode?(source)=>{setCopySource(source);setCopyMode(false);setMode("log");}:undefined}/> : null}
 

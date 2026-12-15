@@ -2,7 +2,7 @@ import type { NativeRow } from "./fitnotes-native-browser";
 export type BrowseSet = {
   date: string; name: string; category?: string; completed?: boolean;
   weight?: number; unit?: "lb" | "kg"; reps?: number; seconds?: number; meters?: number;
-  nativeStrengthId?: number; source?: string; detail?: string; summaryOnly?: boolean; summaryCount?: number;
+  nativeStrengthId?: number; historySetId?: string; historySetKind?: "strength" | "timed"; source?: string; detail?: string; summaryOnly?: boolean; summaryCount?: number;
 };
 export type BrowseExercise = {key:string;name:string;category:string;items:BrowseSet[]};
 export type BrowseDay = {date:string;exercises:BrowseExercise[]};

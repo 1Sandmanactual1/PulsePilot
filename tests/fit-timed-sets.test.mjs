@@ -55,3 +55,10 @@ test("prefill takes first completed set from latest eligible earlier workout",()
  assert.equal(previousTimedSet(h,"2026-12-15","Running (Outdoor)","distance-time")?.id,"first");
  assert.equal(previousTimedSet(h,"2026-12-15","Running (Outdoor)","time-only"),undefined);
 });
+test("mixed-validity copy never partially writes, and an outdated edit refuses to overwrite",async()=>{
+ const original=JSON.stringify({[day]:[row("exists")]});
+ const storage={getItem:async()=>original,setItem:async()=>assert.fail("must not write partial or stale changes")};
+ await assert.rejects(saveTimedChange(storage,"guest",day,{type:"add-many",sets:[row("good"),row("invalid",0)]}));
+ await assert.rejects(saveTimedChange(storage,"guest",day,{type:"edit",id:"exists",seconds:101,meters:1609,
+  expected:{seconds:96,meters:1609.344}}),/changed/);
+});

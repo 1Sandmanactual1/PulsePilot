@@ -74,7 +74,8 @@ seed={
  ledger_key: {
    earlier+"::"+exercise:[{"id":"previous","weightLb":95,"reps":8,"completed":True}]
  },
- "pulsepilot.guest-workouts.v1":[{"id":f"g{i}","exerciseId":exercise_id,"date":date,"weight":100+i*5,"unit":"lb","reps":8,"completed":i==0} for i in range(4)]
+ "pulsepilot.timed-sets.v1.account%3A"+owner: {earlier+"::Running (Outdoor)":[{"id":"timed-before","seconds":300,"meters":1000,"complete":True}]},
+ "pulsepilot.guest-workouts.v1":[{"id":f"g{i}","exerciseId":exercise_id,"date":date,"weight":100+i*5,"unit":"lb","reps":8,"completed":i==0} for i in range(4)]+[{"id":"guest-history-old","exerciseId":exercise_id,"date":earlier,"weight":72.5,"unit":"kg","reps":6,"completed":True}]
 }
 with sync_playwright() as p:
  browser=p.chromium.launch(executable_path=os.environ.get("CHROMIUM"),args=["--no-sandbox"])
@@ -260,3 +261,70 @@ with sync_playwright() as p:
  btn("Running (Outdoor)").click()
  expect(page.get_by_text("16:00",exact=True)).to_be_visible()
  print("PASS: typed cardio Track, separate intervals and completion, dated cards, Graph and signed/guest isolation")
+ # History rows and date headers open different detail views.
+ from zoneinfo import ZoneInfo
+ def history_date(day):
+  # Use visible route ground truth: the date button has an accessible qualifier.
+  date_result=page.get_by_role("button",name=re.compile(r"^Workout details on "))
+  return date_result.last
+ def training_strength(path,role):
+  go(path)
+  if role=="guest":
+   page.get_by_role("button",name=re.compile("Bench Press",re.I)).first.click()
+  else:
+   btn(exercise).click()
+  btn("History").click()
+ training_strength("/training?date="+date,"account")
+ history_date(earlier).click()
+ expect(page.get_by_role("heading",name="Workout Details")).to_be_visible()
+ expect(btn("View Workout")).to_be_visible()
+ expect(btn("Edit Sets")).to_be_visible()
+ btn("Copy Sets").click()
+ expect(btn("Copy Selected Sets")).to_be_disabled()
+ page.get_by_role("checkbox",name="Select set 1",exact=True).click()
+ btn("Copy Selected Sets").click()
+ expect(page.get_by_text("Set copied to the current workout.",exact=True)).to_be_visible()
+ btn("Close").click()
+ page.get_by_role("button",name="95 lb × 8 reps",exact=True).click()
+ expect(page.get_by_text("Estimated 1RM",exact=True)).to_be_visible()
+ btn("Edit Set").click()
+ page.get_by_label("Weight",exact=True).fill("97")
+ btn("Update set").click()
+ expect(page.get_by_text("Set updated.",exact=True)).to_be_visible()
+ btn("Close").click()
+ expect(page.get_by_role("button",name="97 lb × 8 reps",exact=True)).to_be_visible()
+ btn("Track").click()
+ expect(page.get_by_text("95.0 lbs",exact=True)).to_be_visible()
+ # Guest History uses the same interactions but preserves its actual kg and its separate ledger.
+ training_strength("/guest?day="+date,"guest")
+ page.get_by_role("button",name="72.5 kg × 6 reps",exact=True).click()
+ btn("Copy Set").click()
+ btn("Copy to Current Workout").click()
+ expect(page.get_by_text("Set copied to the current workout.",exact=True)).to_be_visible()
+ btn("Edit Set").click()
+ page.get_by_label("Weight",exact=True).fill("75")
+ btn("Update set").click()
+ expect(page.get_by_text("Set updated.",exact=True)).to_be_visible()
+ btn("Close").click()
+ expect(page.get_by_role("button",name="75 kg × 6 reps",exact=True)).to_be_visible()
+ btn("Track").click()
+ expect(page.get_by_role("button",name="Edit set 5",exact=True)).to_contain_text("72.5 kg × 6 reps")
+ expect(check(5)).not_to_be_checked()
+ assert read(owner_native)==raw_owner and read(guest_native)==raw_guest
+ print("PASS: History date and set details, copy only checked choices, source stays dated, signed-in edits and guest kg isolation")
+ go("/training?date="+date);btn("Running (Outdoor)").click();btn("History").click()
+ page.get_by_role("button",name="5 min × 1 km",exact=True).click()
+ expect(page.get_by_text("Speed",exact=True)).to_be_visible()
+ expect(page.get_by_text("Pace",exact=True)).to_be_visible()
+ btn("Copy Set").click();btn("Copy to Current Workout").click()
+ expect(page.get_by_text("Set copied to the current workout.",exact=True)).to_be_visible()
+ btn("Edit Set").click()
+ page.get_by_label("Time",exact=True).fill("5:10")
+ btn("Update set").click()
+ expect(page.get_by_text("Set updated.",exact=True)).to_be_visible()
+ btn("Close").click()
+ expect(page.get_by_role("button",name="5.17 min × 1 km",exact=True)).to_be_visible()
+ btn("Track").click()
+ expect(page.get_by_text("5:00",exact=True)).to_be_visible()
+ expect(timed_check(3)).not_to_be_checked()
+ print("PASS: timed History speed and pace, editing by stable ID, and unchecked copy to current date")

@@ -5,7 +5,8 @@ export type TimedSet = {
 export type TimedHistory = Record<string,TimedSet[]>;
 export type TimedChange =
  | {type:"add";set:TimedSet}
- | {type:"edit";id:string;seconds:number;meters?:number}
+ | {type:"add-many";sets:TimedSet[]}
+ | {type:"edit";id:string;seconds:number;meters?:number;expected?:Pick<TimedSet,"seconds"|"meters">}
  | {type:"toggle";id:string}
  | {type:"note";id:string;note:string}
  | {type:"delete";id:string};
@@ -84,11 +85,15 @@ export function previousTimedSet(history:TimedHistory,date:string,exercise:strin
  return previous;
 }
 
-export function applyTimedChange(history:TimedHistory,key:string,change:TimedChange){
+export function applyTimedChange(history:TimedHistory,key:string,change:TimedChange):TimedHistory{
  const i=key.indexOf("::");
  if(i!==10||timedSetKey(key.slice(0,i),key.slice(i+2))!==key)throw Error("Select a workout day and an exercise.");
  const rows=own(history,key)?history[key]:[];
  const next:TimedHistory={...history};
+ if(change.type==="add-many"){
+  if(!change.sets.length||change.sets.length>300)throw Error("Select up to 300 sets to copy.");
+  return change.sets.reduce((h,set)=>applyTimedChange(h,key,{type:"add",set}),history);
+ }
  if(change.type==="add"){
   if(!validSet(change.set)||rows.some(s=>s.id===change.set.id))throw Error("Could not add this set.");
   next[key]=[...rows,{...change.set}];
@@ -96,6 +101,7 @@ export function applyTimedChange(history:TimedHistory,key:string,change:TimedCha
  }
  const old=rows.find(s=>s.id===change.id);
  if(!old)throw Error("This set is no longer available.");
+ if(change.type==="edit"&&change.expected&&(old.seconds!==change.expected.seconds||old.meters!==change.expected.meters))throw Error("This set changed. Reopen its history before editing.");
  if(change.type==="delete"){
   next[key]=rows.filter(s=>s.id!==change.id);
   if(!next[key].length)delete next[key];

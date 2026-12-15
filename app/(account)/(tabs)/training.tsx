@@ -1,3 +1,5 @@
+import type {HistoryMeasurements} from "@/components/FitHistoryActions";
+import {historyMeasurementKind} from "@/lib/fit-history-details";
 import {FitTimedTrack} from "@/components/FitTimedTrack";
 import {decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,type TimedHistory} from "@/lib/fit-timed-sets";
 import { importedStrengthBrowse, loadImportedStrength } from "@/lib/strength-history-import";
@@ -357,7 +359,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     const manual=Object.entries(trackSets).flatMap(([key,sets])=>{
       const [date,name]=splitSessionKey(key);
       const category=journal[date]?.find(e=>exerciseKey(e.exerciseName)===exerciseKey(name))?.category??getExerciseDefinition(allExercises,name)?.category;
-      return sets.map(set=>({date,name,category,completed:set.completed,weight:set.weightLb,unit:"lb" as const,reps:set.reps,detail:set.comment}));
+      return sets.map(set=>({date,name,category,completed:set.completed,weight:set.weightLb,unit:"lb" as const,reps:set.reps,detail:set.comment,historySetId:set.id,historySetKind:"strength" as const}));
     });
     const summaries=(fitNotesSummary?.recentSessions??[]).flatMap(entry=>{
       const date=entry.date.slice(0,10);
@@ -367,7 +369,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     const timed=Object.entries(timedHistory).flatMap(([key,sets])=>{
       const [date,name]=splitSessionKey(key);
       const category=journal[date]?.find(e=>e.exerciseName===name)?.category??"Cardio";
-      return sets.map(set=>({date,name,category,completed:set.complete,seconds:set.seconds,meters:set.meters,detail:set.note}));
+      return sets.map(set=>({date,name,category,completed:set.complete,seconds:set.seconds,meters:set.meters,detail:set.note,historySetId:set.id,historySetKind:"timed" as const}));
     });
     return [...manual,...timed,...nativeBrowseRows(nativeRows),...importedStrength,...summaries,...activities.rows.map(row=>({
       date:row.date,name:row.sport.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/_/g," "),category:"Cardio",
@@ -1275,6 +1277,55 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
     );
   }
 
+  function canCopyHistory(row:BrowseSet){
+    if(!selectedExercise||!currentSessionKey||reviewReturn!=="exercise"||row.date===selectedDateIso||
+      exerciseKey(row.name)!==exerciseKey(selectedExercise.exerciseName))return false;
+    const type=historyMeasurementKind(row);
+    return type===(currentTimedMode??"strength");
+  }
+
+  async function copyHistory(items:readonly BrowseSet[]){
+    if(!currentSessionKey||!items.length||!items.every(canCopyHistory))throw Error("Return to the current exercise before copying.");
+    const makeId=()=>globalThis.crypto?.randomUUID?.()??Date.now().toString(36)+Math.random().toString(36).slice(2);
+    if(currentTimedMode){
+      if(!timedReady||!alive.current||busy.current||dateWrites.current)throw Error("The current workout is not ready.");
+      busy.current=true;setManualSetBusy(true);
+      try{
+        const next=await saveTimedChange(appStorage,timedScope,currentSessionKey,{type:"add-many",sets:items.map(r=>({
+          id:makeId(),seconds:r.seconds!,meters:r.meters,complete:false,note:r.detail
+        }))});
+        if(alive.current)setTimedHistory(next);
+      }finally{busy.current=false;if(alive.current)setManualSetBusy(false);}
+    }else if(!await persistManualSet(currentSessionKey,{type:"add-many",sets:items.map(r=>({
+      id:makeId(),weightLb:r.unit==="kg"?r.weight!/.45359237:r.weight!,reps:r.reps!,completed:false,comment:r.detail
+    }))}))throw Error("Couldn’t copy the sets. The original workout was left unchanged.");
+  }
+
+  async function editHistory(row:BrowseSet,value:HistoryMeasurements){
+    if(!alive.current||!validWorkoutDate(row.date)||dateWrites.current||busy.current)throw Error("The selected workout is not ready.");
+    if(row.nativeStrengthId!==undefined){
+      if(row.weight===undefined||row.reps===undefined||value.weight===undefined||value.reps===undefined)throw Error("This backup set has missing measurements.");
+      const next=await ownerNativeStore.saveStrengthEdit(ownerId,{date:row.date,exercise:row.name,sourceSetId:row.nativeStrengthId,
+        expected:{storedKg:row.weight,reps:row.reps,complete:row.completed!==false},patch:{storedKg:value.weight,reps:value.reps}});
+      if(alive.current)setNativeRows(next.rows);
+      return;
+    }
+    if(!row.historySetId)throw Error("This source does not allow editing.");
+    const key=makeSessionKey(row.date,row.name);
+    if(row.historySetKind==="timed"){
+      if(!timedReady||row.seconds===undefined||value.seconds===undefined)throw Error("This set has missing measurements.");
+      busy.current=true;setManualSetBusy(true);
+      try{const next=await saveTimedChange(appStorage,timedScope,key,{type:"edit",id:row.historySetId,seconds:value.seconds,meters:value.meters,
+        expected:{seconds:row.seconds,meters:row.meters}});if(alive.current)setTimedHistory(next);}
+      finally{busy.current=false;if(alive.current)setManualSetBusy(false);}
+      return;
+    }
+    if(row.historySetKind!=="strength"||row.weight===undefined||row.reps===undefined||value.weight===undefined||value.reps===undefined)
+      throw Error("This set has missing measurements.");
+    if(!await persistManualSet(key,{type:"edit",id:row.historySetId,fields:{weightLb:value.weight,reps:value.reps},
+      expected:{weightLb:row.weight,reps:row.reps}}))throw Error("This set could not be updated. Reopen its history before retrying.");
+  }
+
   function renderCalendar(){
     return <ScreenContainer>
       <WorkoutBrowser goalScope={"account:"+ownerId} rows={browseRows} initialDate={selectedDateIso} initialReviewDate={reviewDate} initialExercise={reviewExercise}
@@ -1286,6 +1337,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
           const next=await ownerNativeStore.saveStrengthEdit(ownerId,change);
           if(alive.current)setNativeRows(next.rows);
         }}
+        onHistoryEdit={editHistory} onHistoryCopy={copyHistory} canHistoryCopy={canCopyHistory}
         onClose={()=>setMode(reviewReturn)} onEditDay={openLogDate}
         onUseSource={browseCopy?(day)=>{setSourceDate(day);setCopyOpen(true);setMode("log");}:undefined}/>
     </ScreenContainer>;
