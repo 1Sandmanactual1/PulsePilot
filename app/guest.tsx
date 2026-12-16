@@ -58,7 +58,10 @@ function GuestScreen() {
   const router=useRouter();
   const { start, day, visit } = useLocalSearchParams<{ start?: string; day?: string; visit?: string }>();
   const handledVisit = useRef<string | undefined>(undefined);
-  const [mode, setMode] = useState<Mode>(() => start === "exercise" ? "library" : "log");
+  const handledInitialLink = useRef(false);
+  // Static HTML has no inbound query. Keep the first render identical there
+  // and in the browser, then apply the requested route after mounting.
+  const [mode, setMode] = useState<Mode>("log");
   const [query, setQuery] = useState("");
   const [limit,setLimit]=useState(40);
   const [category, setCategory] = useState<string | null>(null);
@@ -69,7 +72,7 @@ function GuestScreen() {
   const [pendingUnit, setPendingUnit] = useState<GuestSet["unit"] | null>(null);
   const [side, setSide] = useState<"front" | "back">("front");
   const [today, setToday] = useState(() => localDay());
-  const [chosenDay, setChosenDay] = useState<string | null>(() => guestDayParameter(day));
+  const [chosenDay, setChosenDay] = useState<string | null>(null);
   const [draftDay, setDraftDay] = useState<string | null>(null);
   const [reviewDate,setReviewDate]=useState<string>();
   const [reviewExercise,setReviewExercise]=useState<{key:string;tab:"Track"|"History"|"Graph"|"Records"|"Stats"|"Goals"}>();
@@ -140,13 +143,16 @@ function GuestScreen() {
   const date = editingRow?.date ?? draftDay ?? chosenDay ?? today;
   const dateLocked = saving || Boolean(draftDay || editing);
   useFocusEffect(useCallback(() => {
-    if (!visit || handledVisit.current === visit || dateLocked || savingRef.current) return;
+    if (dateLocked || savingRef.current) return;
+    if (visit ? handledVisit.current === visit : (handledInitialLink.current || (!day && start !== "exercise"))) return;
     const current = localDay();
     const requested = day === current ? current : guestDayParameter(day, current);
-    if (!requested) return;
-    handledVisit.current = visit;
+    if (visit && !requested) return;
+    handledInitialLink.current = true;
+    if (visit) handledVisit.current = visit;
+    if (!requested && start !== "exercise") return;
     setToday(current);
-    setChosenDay(requested === current ? null : requested);
+    if (requested) setChosenDay(requested === current ? null : requested);
     setNotice("");
 
     setMode(start === "exercise" ? "library" : "log");
