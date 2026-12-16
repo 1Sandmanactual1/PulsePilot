@@ -1,3 +1,4 @@
+import { workoutTableColors } from "@/theme/guest-theme";
 import {nextPlannedExercise} from "@/lib/fit-next-exercise";
 import {FitNextExercise} from "@/components/FitNextExercise";
 import {autoStartWorkoutClock,readWorkoutClock,workoutClockKey} from "@/lib/fit-workout-timer";
@@ -892,10 +893,10 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
         ) : null}
 
         {importedStrengthCards.length?<>
-          {importedStrengthCards.map(([key,group])=><Card key={key}>
+          {importedStrengthCards.map(([key,group])=><Card key={key} style={styles.workoutTable}>
             <Pressable accessibilityRole="button" accessibilityLabel={group.name}
               onPress={()=>openBrowser("log",{exercise:{key,tab:"Track"}})} style={{gap:5}}>
-              <View style={{flexDirection:"row",alignItems:"center",borderBottomWidth:1,borderBottomColor:"#418bb9",paddingBottom:6}}>
+              <View style={styles.workoutTableHeader}>
                 <Text style={[styles.exerciseCardTitle,{flex:1}]}>{group.name}</Text>
                 <FitProgress done={group.rows.filter(row=>row.completed!==false&&!row.summaryOnly).length}
                   total={group.rows.filter(row=>!row.summaryOnly).length}/>
@@ -956,7 +957,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
                 const cardio=(exercise as DatedExercise).timedMode;
                 const intervals=[...((exercise as DatedExercise).copiedTimed??[]),...(timedHistory[sessionKey]??[])];
                 return (
-                  <View key={exercise.id} style={[styles.exerciseCard,{borderRadius:4}, isSelected && styles.exerciseCardSelected]}>
+                  <View key={exercise.id} testID="workout-exercise-table" style={[styles.exerciseCard, isSelected && styles.exerciseCardSelected]}>
                     <Pressable accessibilityRole="button" accessibilityLabel={exercise.exerciseName} accessibilityState={{selected:isSelected}}
                       onPress={() => {
                         if (workoutSelection.length) {
@@ -969,7 +970,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
                       style={styles.exerciseCardContent}
                     >
                       <View style={styles.exerciseCardTextColumn}>
-                        <View style={{flexDirection:"row",alignItems:"center",borderBottomWidth:1,borderBottomColor:"#418bb9",paddingBottom:6}}>
+                        <View style={styles.workoutTableHeader}>
                           <Text style={[styles.exerciseCardTitle,{flex:1}]}>{exercise.exerciseName}</Text>
                           <FitProgress done={cardio?intervals.filter(set=>set.complete).length:sets.filter(set=>set.completed).length} total={cardio?intervals.length:slots.length}/>
                         </View>
@@ -1131,8 +1132,8 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
               </View>
               {currentEditingSetId?<FitListRow name="Cancel edit" onPress={clearTrackDraft}/>:null}
             </Card>
-            <Card>
-              <Text style={styles.currentSessionLabel}>{currentLabel}</Text>
+            <Card style={styles.workoutTable}>
+              <Text style={[styles.currentSessionLabel,styles.workoutTableBanner]}>{currentLabel}</Text>
               <Text style={styles.placeholderText} accessibilityLiveRegion="polite">{manualSetStatus}</Text>
               {!currentSlots.length ? (
                 <Text style={styles.placeholderText}>Enter weight and reps, then save your set.</Text>
@@ -1428,6 +1429,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   return renderLogScreen();
 }
 
+const table = workoutTableColors(colors);
 const styles = StyleSheet.create({
   dateNav: {
     flexDirection: "row",
@@ -1547,16 +1549,26 @@ const styles = StyleSheet.create({
     color: colors.text,
     lineHeight: 20
   },
+  workoutTable: {
+    backgroundColor: table.surface, borderColor: table.edge, borderWidth: 1.5, borderRadius: 5,
+  },
+  workoutTableHeader: {
+    flexDirection:"row",alignItems:"center",paddingHorizontal:8,paddingTop:6,paddingBottom:5,
+    borderBottomWidth:1,borderBottomColor:table.rule,backgroundColor:table.header,
+  },
+  workoutTableBanner: {
+    backgroundColor:table.header,paddingHorizontal:8,paddingVertical:6,
+    borderBottomWidth:1,borderBottomColor:table.rule,
+  },
   exerciseCard: {
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border
+    backgroundColor:table.surface,borderColor:table.edge,borderWidth:1.5,borderRadius:5,
+    marginVertical:4,paddingHorizontal:8,
   },
   exerciseCardSelected: {
-    backgroundColor: colors.surfaceMuted,
-    borderRadius: radius.md
+    backgroundColor: colors.surfaceMuted,borderColor: "#88A5FF",
   },
   exerciseCardContent: {
-    paddingVertical: spacing.md,
+    paddingVertical: spacing.xs,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -1579,7 +1591,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    paddingVertical: spacing.xs
+    paddingVertical: spacing.xs,paddingHorizontal:8,borderBottomWidth:1,borderBottomColor:table.rule,
   },
   setRowText: {
     color: colors.text,
@@ -1696,7 +1708,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    paddingVertical: spacing.xs
+    paddingVertical: spacing.xs,borderBottomWidth:1,borderBottomColor:table.rule,
   },
   currentSetMain: {
     flex: 1,

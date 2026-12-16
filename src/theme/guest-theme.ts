@@ -36,3 +36,10 @@ export const darkGuestColors: GuestColors = {
 
 export type GuestColors = typeof lightGuestColors;
 export const radius = { sm: 12, md: 16, lg: 22, pill: 99 };
+
+
+export function workoutTableColors(theme: GuestColors) {
+  return theme.background === lightGuestColors.background
+    ? {surface:"#EEF3F9",header:"#E1EAF4",edge:"#68778D",rule:"#AEBACB"}
+    : {surface:"#202B39",header:"#2B3848",edge:"#75869E",rule:"#506278"};
+}

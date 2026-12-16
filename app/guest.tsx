@@ -39,7 +39,7 @@ import {
 import { GUEST_WORKOUT_KEY, guestRowsForDay, guestSetValues, labelGuestDay, localDay, readGuestLedger, stepGuestDay, stepGuestDraft, type GuestSet } from "@/lib/guest-workout";
 import { guestDayParameter } from "@/lib/guest-overview";
 import { appStorage } from "@/lib/storage";
-import { radius, type GuestColors } from "@/theme/guest-theme";
+import { radius, workoutTableColors, type GuestColors } from "@/theme/guest-theme";
 import { GuestAppearance, useGuestAppearance } from "@/components/GuestAppearance";
 
 const catalog = exerciseLibrary;
@@ -54,6 +54,7 @@ export default function GuestScreenRoute() {
 
 function GuestScreen() {
   const { colors } = useGuestAppearance();
+  const table = workoutTableColors(colors);
   const styles = makeStyles(colors);
   const router=useRouter();
   const { start, day, visit } = useLocalSearchParams<{ start?: string; day?: string; visit?: string }>();
@@ -460,8 +461,8 @@ function GuestScreen() {
     const cardio=entry?guestTimedMode(id):undefined;
     const intervals=cardio&&entry?[...(training.copied?.[date]?.[id]?.timed??[]),...(timedHistory[timedSetKey(date,entry.name)]??[])]:[];
     const selectedForGroup = activeSelection?.includes(id) ?? false;
-    return <View key={id} style={[styles.setRow,{borderRadius:4,paddingHorizontal:10,borderColor:colors.border}]}>
-      <View style={{flexDirection:"row",alignItems:"center",borderBottomWidth:1,borderColor:colors.action}}>
+    return <View key={id} testID="workout-exercise-table" style={[styles.setRow,{borderWidth:1.5,borderRadius:5,paddingHorizontal:8,borderColor:selectedForGroup?colors.action:table.edge,backgroundColor:table.surface,marginVertical:4}]}>
+      <View style={{flexDirection:"row",alignItems:"center",borderBottomWidth:1,borderColor:table.rule,backgroundColor:table.header,paddingHorizontal:5}}>
        <View style={{flex:1}}><FitListRow name={activeSelection?(groupedIds.has(id)?`${name} already grouped`:`${selectedForGroup?"Deselect":"Select"} ${name}`):name}
         selected={selectedForGroup} disabled={Boolean(activeSelection&&(groupedIds.has(id)||layoutDisabled))}
         onPress={()=>{
@@ -470,9 +471,9 @@ function GuestScreen() {
         }}/></View>
        <FitProgress done={cardio?intervals.filter(row=>row.complete).length:sets.filter(row=>row.completed!==false).length} total={cardio?intervals.length:guestSlots(id,date).length}/>
       </View>
-      {cardio?intervals.map((interval,i)=><View key={interval.id} style={{flexDirection:"row",justifyContent:"space-between",paddingVertical:5}}>
+      {cardio?intervals.map((interval,i)=><View key={interval.id} style={{flexDirection:"row",justifyContent:"space-between",paddingVertical:5,borderBottomWidth:1,borderBottomColor:table.rule}}>
         <Text style={styles.body}>{i+1}</Text><Text style={styles.body}>{interval.meters===undefined?"":timedDistance(interval.meters,"mi")+" mi"}</Text><Text style={styles.body}>{formatTimedDuration(interval.seconds)}</Text>
-      </View>):guestSlots(id,date).map((slot,i)=><View key={slot.id} style={{flexDirection:"row",justifyContent:"space-between",gap:16,paddingVertical:5}}>
+      </View>):guestSlots(id,date).map((slot,i)=><View key={slot.id} style={{flexDirection:"row",justifyContent:"space-between",gap:16,paddingVertical:5,borderBottomWidth:1,borderBottomColor:table.rule}}>
         <Text style={styles.body}>{i+1}</Text>
         <Text style={styles.body}>{slot.set?`${formatFitWeight(slot.set.weight)} ${slot.set.unit}`:slot.plan?.weight!==undefined?`${formatFitWeight(slot.plan.weight)} ${slot.plan.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${formatFitWeight(slot.plan.weightLb)} lb`}</Text>
         <Text style={styles.body}>{slot.set?`${slot.set.reps} reps`:slot.plan?.reps===undefined?"Use previous reps":`${slot.plan.reps} reps`}</Text>
@@ -665,7 +666,7 @@ function GuestScreen() {
           <Text accessibilityRole="header" style={styles.heading}>Imported workout</Text>
           {Array.from(new Set(importedSelectedDay.map(item=>item.name))).map(name=>{
             const items=importedSelectedDay.filter(item=>item.name===name);
-            return <View key={name} style={styles.setRow}>
+            return <View key={name} style={[styles.setRow,{borderWidth:1.5,borderRadius:5,paddingHorizontal:8,borderColor:table.edge,backgroundColor:table.surface}]}>
               <View style={{flexDirection:"row",alignItems:"center"}}>
                 <View style={styles.flex}><Action label={name} accessibilityLabel={`Review imported ${name}`} onPress={()=>{
                   setReviewExercise({key:exerciseKey(name),tab:"Track"});setReviewDate(undefined);setReturnTo("log");setMode("calendar");
