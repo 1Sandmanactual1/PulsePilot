@@ -14,7 +14,7 @@ const urgent=/\b(?:chest pain|can['’]?t breathe|difficulty breathing|fainted|p
 export function localStrengthIntent(message:string):Intent|null {
  const q=normalize(message);
  const found=families.filter(([,pattern])=>pattern.test(q));
- const progression=/\b(?:add|increase|progress\w*|heavier|go up|next (?:load|weight)|more weight|weight should|weight to use|go heavier|move up|put on)\b/.test(q);
+ const progression=/\b(?:add|increase|progress\w*|heavier|go up|next (?:load|weight)|more weight|weight should|weight to use|go heavier|move up|put on|get stronger|improve|build strength|next step|what weight|heavier next)\b/.test(q);
  const history=/\b(?:logs?|logged|history|last (?:set|sets|session|workout|time)|previous|how much did i|how many (?:sets|reps) did i|have i (?:lifted|done))\b/.test(q);
  const explicitLift=(progression&&/\b(?:weight|load|heavier|lift|resistance)\b/.test(q)&&!/\b(?:lose weight|weight loss|body ?weight|gain weight)\b/.test(q))
   ||/\b(?:how much did i lift|which weight did i|how heavy did i)\b/.test(q);
@@ -100,8 +100,16 @@ export function replyLocalStrength(intent:Intent,rows:readonly LocalStrengthSet[
  }
  if(unreadable)notes.push("I couldn’t read every local source; this is partial.");
  if(intent.progression){
-  if(unreadable||!trends.length||trends.some(t=>t.by.later<t.by.earlier))notes.push("This isn’t enough to pick a load increase. Was the final set controlled, with reps left in reserve?");
-  else notes.push("If you’re below your rep target or the last set was a grind, repeat that load before increasing it. What rep target were you aiming for, and how many reps did you have left on the last set?");
+  const lastDay=matches.map(r=>r.day).sort().at(-1);
+  const recent=matches.filter(r=>r.day===lastDay);
+  const first=recent[0];
+  const oneSession=!unreadable&&first&&first.weight!==null&&first.weight>0&&recent.every(r=>r.source===first.source&&r.weight===first.weight&&r.unit===first.unit&&r.reps!==null&&r.reps>0);
+  if(oneSession&&first.weight!==null){
+   const reps=recent.map(r=>r.reps).join("/");
+   notes.push("Next session: start at "+loadText(first.weight,first.unit)+" and aim to match "+reps+" reps with controlled form. If you comfortably hit your planned reps across all working sets, try the smallest available increase at a later session. If you miss reps or your form breaks down, keep the load where it is or go lighter.");
+  }else{
+   notes.push("Next session: use a weight you can move with controlled form, then work toward matching or adding a rep before increasing it. Log the working-set weight and reps so I can give you a more specific next step.");
+  }
  }
  return notes.join("\n");
 }
