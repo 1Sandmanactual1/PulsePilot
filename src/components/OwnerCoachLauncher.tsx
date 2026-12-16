@@ -3,6 +3,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { loadCoachAccountDiary, loadLocalCoachStrength } from "@/lib/coach-account-diary";
 import { localStrengthBoundary, localStrengthDay, localStrengthIntent, replyLocalStrength } from "@/lib/coach-exercise-local";
+import { answerCoachAccountTool, coachAccountTool } from "@/lib/coach-account-lookup";
 import { darkGuestColors as ui } from "@/theme/guest-theme";
 import { useAuth } from "@/providers/AuthProvider";
 
@@ -73,6 +74,12 @@ function AccountCoach({token,ownerId}:{token:string;ownerId:string}){
   const current=()=>access.current===lease&&inflight.current===controller&&!controller.signal.aborted;
   try{
    if(method==="POST"){
+    const now=new Date(),tool=typeof body.message==="string"?coachAccountTool(body.message,now):null;
+    if(tool){
+     const answer=await answerCoachAccountTool(tool,ownerId,()=>current()&&lease.enabled,now);
+     if(current()&&lease.enabled&&answer){setReply(answer);setQuestion("");}
+     return; // The account lookup result never goes to a third-party model.
+    }
     const intent=body.topic==="training"&&typeof body.message==="string"?localStrengthIntent(body.message):null;
     if(intent){
      const boundary=localStrengthBoundary(intent);
@@ -107,7 +114,7 @@ function AccountCoach({token,ownerId}:{token:string;ownerId:string}){
    <Pressable accessibilityRole="button" disabled={busy} accessibilityState={{busy,disabled:busy}} onPress={()=>void request("PUT",{allow:true,version})} style={styles.primary}><Text style={styles.white}>Enable AI coach</Text></Pressable>
   </>:null}
   {phase==="ready"?<>
-   <Text>Lift-history answers use this account’s records on this device without sending individual sets to Cloudflare. Manual and FitNotes records stay separate.</Text>
+   <Text>Coach can look up supported questions in your Profile, Diary, weights and Training. Private lookup results aren’t sent to Cloudflare.</Text>
    <View style={styles.header}>
     <Pressable accessibilityRole="radio" accessibilityState={{checked:topic==="training"}} disabled={busy} onPress={()=>{setTopic("training");setReply("");}} style={styles.hit}><Text style={topic==="training"?styles.selected:undefined}>Training</Text></Pressable>
     <Pressable accessibilityRole="radio" accessibilityState={{checked:topic==="nutrition"}} disabled={busy} onPress={()=>{setTopic("nutrition");setReply("");}} style={styles.hit}><Text style={topic==="nutrition"?styles.selected:undefined}>Nutrition</Text></Pressable>
