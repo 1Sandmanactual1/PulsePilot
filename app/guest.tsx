@@ -465,11 +465,11 @@ function GuestScreen() {
        <FitProgress done={cardio?intervals.filter(row=>row.complete).length:sets.filter(row=>row.completed!==false).length} total={cardio?intervals.length:guestSlots(id,date).length}/>
       </View>
       {cardio?intervals.map((interval,i)=><View key={interval.id} style={{flexDirection:"row",justifyContent:"space-between",paddingVertical:5}}>
-        <Text>{i+1}</Text><Text>{interval.meters===undefined?"":timedDistance(interval.meters,"mi")+" mi"}</Text><Text>{formatTimedDuration(interval.seconds)}</Text>
+        <Text style={styles.body}>{i+1}</Text><Text style={styles.body}>{interval.meters===undefined?"":timedDistance(interval.meters,"mi")+" mi"}</Text><Text style={styles.body}>{formatTimedDuration(interval.seconds)}</Text>
       </View>):guestSlots(id,date).map((slot,i)=><View key={slot.id} style={{flexDirection:"row",justifyContent:"space-between",gap:16,paddingVertical:5}}>
-        <Text>{i+1}</Text>
-        <Text>{slot.set?`${formatFitWeight(slot.set.weight)} ${slot.set.unit}`:slot.plan?.weight!==undefined?`${formatFitWeight(slot.plan.weight)} ${slot.plan.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${formatFitWeight(slot.plan.weightLb)} lb`}</Text>
-        <Text>{slot.set?`${slot.set.reps} reps`:slot.plan?.reps===undefined?"Use previous reps":`${slot.plan.reps} reps`}</Text>
+        <Text style={styles.body}>{i+1}</Text>
+        <Text style={styles.body}>{slot.set?`${formatFitWeight(slot.set.weight)} ${slot.set.unit}`:slot.plan?.weight!==undefined?`${formatFitWeight(slot.plan.weight)} ${slot.plan.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${formatFitWeight(slot.plan.weightLb)} lb`}</Text>
+        <Text style={styles.body}>{slot.set?`${slot.set.reps} reps`:slot.plan?.reps===undefined?"Use previous reps":`${slot.plan.reps} reps`}</Text>
       </View>)}
       {!(cardio?intervals.length:guestSlots(id,date).length)?<Text style={styles.muted}>No sets logged.</Text>:null}
     </View>;
@@ -614,9 +614,9 @@ function GuestScreen() {
   return (
     <GuestFrame tab="training" compactHeader title="Training" subtitle="Workout log and calendar" locked={dateLocked} entryDate={date}>
 
-      {readStatus === "loading" ? <Text>Loading guest sets…</Text> : null}
-      {readStatus === "error" ? <Text accessibilityRole="alert">Guest workout storage could not be read. No records were changed.</Text> : null}
-      {layoutUnavailable ? <Text accessibilityRole="alert">Exercise order and routines could not be loaded. Existing set history is still shown if available; routine and exercise-list changes are off.</Text> : null}
+      {readStatus === "loading" ? <Text style={styles.body}>Loading guest sets…</Text> : null}
+      {readStatus === "error" ? <Text style={styles.alert} accessibilityRole="alert">Guest workout storage could not be read. No records were changed.</Text> : null}
+      {layoutUnavailable ? <Text style={styles.alert} accessibilityRole="alert">Exercise order and routines could not be loaded. Existing set history is still shown if available; routine and exercise-list changes are off.</Text> : null}
 
       {mode === "log" ? <>
         <FitDayBar label={date===today?"Today":labelGuestDay(date)} onToday={()=>chooseDay(localDay())}
@@ -643,7 +643,7 @@ function GuestScreen() {
               setNotice(""); setGroupOnDay(date); setGroupSelection([]);
             }} /> : null}
           {activeSelection ? <>
-            <Text>Select at least two exercises in the order you want them grouped.</Text>
+            <Text style={styles.body}>Select at least two exercises in the order you want them grouped.</Text>
             <View style={styles.row}>
               <Action label="Create superset" primary disabled={layoutDisabled || activeSelection.length < 2} onPress={createSuperset} />
               <Action label="Cancel grouping" disabled={saving} onPress={() => { setGroupSelection(null); setGroupOnDay(null); setNotice(""); }} />
@@ -668,7 +668,7 @@ function GuestScreen() {
                 }}/></View>
                 <FitProgress done={items.filter(item=>!item.summaryOnly&&item.completed!==false).length} total={items.filter(item=>!item.summaryOnly).length}/>
               </View>
-              {items.map((item,i)=><Text key={i}>{[
+              {items.map((item,i)=><Text key={i} style={styles.body}>{[
                 item.weight===undefined?null:`${item.weight} ${item.unit??""}`,
                 item.reps===undefined?null:`${item.reps} reps`,
                 item.seconds===undefined?null:`${Math.round(item.seconds/60)} min`,
@@ -692,7 +692,7 @@ function GuestScreen() {
         ]}/>
         <TextInput accessibilityLabel="Search exercises" placeholderTextColor={colors.muted} placeholder="Search exercises" value={query} onChangeText={setQuery} style={styles.input} />
         {!query&&!category?exerciseCategoryOrder.map(item=><FitListRow key={item} name={item} onPress={()=>setCategory(item)}/>):null}
-        {(query||category)&&!results.length?<Text>No exercises match this search.</Text>:null}
+        {(query||category)&&!results.length?<Text style={styles.body}>No exercises match this search.</Text>:null}
         {query||category?results.slice(0,limit).map(entry=><FitListRow key={entry.id} name={entry.name} disabled={layoutDisabled} onPress={()=>addExercise(entry.id)}/>):null}
         {(query||category)&&results.length>limit?<FitListRow name="Show more exercises" onPress={()=>setLimit(count=>count+60)}/>:null}
         {noticeView}
@@ -742,7 +742,7 @@ function GuestScreen() {
               savingRef.current=true;setSaving(true);
               try{setTimedHistory(await saveTimedChange(appStorage,"guest",currentTimedKey,change));return true;}
               finally{savingRef.current=false;setSaving(false);}
-            }}/>:<Text>Timed workout history is unavailable.</Text>:selected ? <>
+            }}/>:<Text style={styles.body}>Timed workout history is unavailable.</Text>:selected ? <>
             <View style={styles.trackHeader}>
               <Text accessibilityRole="header" style={styles.heading}>{editing ? "Edit set" : "New set"}</Text>
               <View style={styles.row}>
@@ -781,7 +781,7 @@ function GuestScreen() {
               }}/>:null}
               <Pressable accessibilityRole="button" accessibilityLabel={`Edit set ${index+1}`} disabled={dateLocked||!selected}
                 style={styles.flex} onPress={()=>editGuestSlot(slot)}>
-                {row?<SetLine row={row} number={index+1}/>:<Text>{index+1} · {plan?.weight===undefined?"Set weight":`${Number(plan.weight.toFixed(2))} ${plan.unit}`} · {plan?.reps===undefined?"Set reps":`${plan.reps} reps`}</Text>}
+                {row?<SetLine row={row} number={index+1}/>:<Text style={styles.body}>{index+1} · {plan?.weight===undefined?"Set weight":`${Number(plan.weight.toFixed(2))} ${plan.unit}`} · {plan?.reps===undefined?"Set reps":`${plan.reps} reps`}</Text>}
               </Pressable>
               <FitCompletion number={index+1} complete={!!row&&row.completed!==false} disabled={dateLocked||saveDisabled} onPress={()=>completeGuestSlot(slot)}/>
             </View>
@@ -866,6 +866,8 @@ function Action({ label, accessibilityLabel, onPress, icon, disabled = false, pr
 const makeStyles = (colors: GuestColors) => StyleSheet.create({
   dayLabel: { color: colors.text, fontSize: 16 },
   heading: { fontSize: 18, fontWeight: "800", color: colors.text },
+  body: { color: colors.text },
+  alert: { color: colors.danger },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   split: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
   input: { minHeight: 44, minWidth: 80, padding: 10, borderWidth: 1, borderColor: colors.border, borderRadius: radius.sm, color: colors.text },
@@ -882,7 +884,7 @@ const makeStyles = (colors: GuestColors) => StyleSheet.create({
   setLine: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: 30 },
   setNumber: { color: colors.accentDark, backgroundColor: colors.accentSoft, borderRadius: 7, minWidth: 25, textAlign: "center", paddingVertical: 3, fontWeight: "900", fontSize: 12 },
   setReading: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 7, flex: 1 },
-  setValue: { fontWeight: "800" },
+  setValue: { color: colors.text, fontWeight: "800" },
   setStatus: { flexDirection: "row", alignItems: "center", gap: 4 },
   setStatusText: { color: colors.muted, fontSize: 12 },
   accent: { backgroundColor: colors.action },
