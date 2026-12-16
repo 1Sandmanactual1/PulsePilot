@@ -1,3 +1,4 @@
+import type {LocalStrengthSet} from "./coach-exercise-local";
 import { ownerNativeStore, type NativeRow } from "./fitnotes-native-browser";
 import { decodeManualSets, manualSetsKey, splitSessionKey } from "./manual-sets";
 import { ownerAppStateKey } from "./owner-app-state-key";
@@ -69,6 +70,33 @@ function summarizeFood(raw:string|null,start:string,end:string):FoodDay[]{
     out.set(d,r);
   }
   return [...out.values()].sort((a,b)=>a.local_day.localeCompare(b.local_day));
+}
+
+export async function loadLocalCoachStrength(owner:string){
+ if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(owner))throw Error("invalid_owner");
+ const [manual,imported]=await Promise.allSettled([
+  appStorage.getItem(manualSetsKey(owner)).then(raw=>{
+   if(raw&&raw.length>10000000)throw Error("local_history_limit");
+   return decodeManualSets(raw);
+  }),
+  ownerNativeStore.load(owner)
+ ]);
+ const rows:LocalStrengthSet[]=[];
+ const weight=(v:unknown)=>typeof v==="number"&&Number.isFinite(v)&&v>=0?v:null;
+ const reps=(v:unknown)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0?v:null;
+ let unreadable=manual.status!=="fulfilled"||imported.status!=="fulfilled";
+ if(manual.status==="fulfilled")for(const [key,sets] of Object.entries(manual.value)){
+  const [day,name]=splitSessionKey(key);
+  for(const row of sets)if(row.completed)rows.push({name,day,weight:weight(row.weightLb),reps:reps(row.reps),unit:"lb",source:"manual"});
+ }
+ if(imported.status==="fulfilled"){
+  const items=imported.value.rows;
+  if(items.length>50000)unreadable=true;
+  else for(const row of items)if(row.kind==="strength"&&row.complete===true&&typeof row.exercise==="string"){
+   rows.push({name:row.exercise,day:row.date,weight:weight(row.storedKg),reps:reps(row.reps),unit:"kg",source:"import"});
+  }
+ }
+ return {rows,unreadable};
 }
 
 export async function loadCoachAccountDiary(owner:string,topic:Topic,now=Date.now()){

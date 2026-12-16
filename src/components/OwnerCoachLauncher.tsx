@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { loadCoachAccountDiary } from "@/lib/coach-account-diary";
+import { loadCoachAccountDiary, loadLocalCoachStrength } from "@/lib/coach-account-diary";
+import { localStrengthBoundary, localStrengthDay, localStrengthIntent, replyLocalStrength } from "@/lib/coach-exercise-local";
 import { darkGuestColors as ui } from "@/theme/guest-theme";
 import { useAuth } from "@/providers/AuthProvider";
 
@@ -43,31 +44,54 @@ function AccountCoach({token,ownerId}:{token:string;ownerId:string}){
  const [phase,setPhase]=useState<ViewState>("checking"),[question,setQuestion]=useState(""),[reply,setReply]=useState(""),
  [error,setError]=useState(""),[busy,setBusy]=useState(false),[topic,setTopic]=useState<"training"|"nutrition">("training");
  const inflight=useRef<AbortController|null>(null);
+ const access=useRef<{token:string;ownerId:string;enabled:boolean}|null>(null);
+ useLayoutEffect(()=>{
+  const lease={token,ownerId,enabled:false};access.current=lease;
+  setPhase("checking");setReply("");setQuestion("");setError("");
+  return ()=>{access.current=null;inflight.current?.abort();inflight.current=null;};
+ },[token,ownerId]);
  useEffect(()=>{
   inflight.current?.abort();
-  const controller=new AbortController();
+  const controller=new AbortController(),lease=access.current;
   inflight.current=controller;setPhase("checking");setQuestion("");setReply("");setError("");setBusy(false);
   void fetch("/api/owner-coach",{credentials:"same-origin",signal:controller.signal,headers:{Authorization:"Bearer "+token}})
-   .then(async r=>{const body=r.ok?await r.json():null;if(inflight.current===controller)setPhase(typeof body?.enabled==="boolean"?(body.enabled?"ready":"consent"):"unavailable");})
+   .then(async r=>{
+    const body=r.ok?await r.json():null;
+    if(inflight.current!==controller||!lease||access.current!==lease)return;
+    lease.enabled=body?.enabled===true;
+    setPhase(typeof body?.enabled==="boolean"?(body.enabled?"ready":"consent"):"unavailable");
+   })
    .catch(()=>{if(inflight.current===controller)setPhase("unavailable");})
    .finally(()=>{if(inflight.current===controller)inflight.current=null;});
   return ()=>{inflight.current?.abort();inflight.current=null;};
- },[token]);
+ },[token,ownerId]);
  async function request(method:"POST"|"PUT",body:Record<string,unknown>){
-  if(inflight.current)return;
+  const lease=access.current;
+  if(inflight.current||!lease||lease.ownerId!==ownerId||lease.token!==token||(method==="POST"&&!lease.enabled))return;
+  if(method==="PUT"&&body.allow===false)lease.enabled=false;
   const controller=new AbortController();inflight.current=controller;setReply("");setError("");setBusy(true);
+  const current=()=>access.current===lease&&inflight.current===controller&&!controller.signal.aborted;
   try{
    if(method==="POST"){
+    const intent=body.topic==="training"&&typeof body.message==="string"?localStrengthIntent(body.message):null;
+    if(intent){
+     const boundary=localStrengthBoundary(intent);
+     if(boundary){if(current()&&lease.enabled){setReply(boundary);setQuestion("");}return;}
+     const history=await loadLocalCoachStrength(ownerId);
+     if(!current()||!lease.enabled)return;
+     const answer=replyLocalStrength(intent,history.rows,localStrengthDay(),history.unreadable);
+     if(answer){setReply(answer);setQuestion("");return;}
+    }
     const diary=await loadCoachAccountDiary(ownerId,body.topic==="nutrition"?"nutrition":"training");
-    if(inflight.current!==controller||controller.signal.aborted)return;
+    if(!current()||!lease.enabled)return;
     body={...body,diary};
    }
    const r=await fetch("/api/owner-coach",{method,credentials:"same-origin",signal:controller.signal,
     headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(body)});
    const data=r.ok?await r.json():null;
-   if(inflight.current!==controller)return;
+   if(!current())return;
    if(!r.ok){setError(messages[r.status]??"The coach is unavailable right now.");return;}
-   if(method==="PUT"&&typeof data?.enabled==="boolean"){setPhase(data.enabled?"ready":"consent");setQuestion("");return;}
+   if(method==="PUT"&&typeof data?.enabled==="boolean"){lease.enabled=data.enabled;setPhase(data.enabled?"ready":"consent");setQuestion("");return;}
    if(method==="POST"&&typeof data?.reply==="string"&&data.reply.trim()&&data.reply.length<=2200){setReply(data.reply.trim());setQuestion("");return;}
    setError("The coach didn’t return a usable response.");
   }catch{if(inflight.current===controller)setError("The coach is unavailable right now.");}
@@ -83,7 +107,7 @@ function AccountCoach({token,ownerId}:{token:string;ownerId:string}){
    <Pressable accessibilityRole="button" disabled={busy} accessibilityState={{busy,disabled:busy}} onPress={()=>void request("PUT",{allow:true,version})} style={styles.primary}><Text style={styles.white}>Enable AI coach</Text></Pressable>
   </>:null}
   {phase==="ready"?<>
-   <Text>Uses this account’s logs on this browser automatically. Imported workouts and manual logs are counted separately. Missing entries don’t mean you ate or trained less.</Text>
+   <Text>Lift-history answers use this account’s records on this device without sending individual sets to Cloudflare. Manual and FitNotes records stay separate.</Text>
    <View style={styles.header}>
     <Pressable accessibilityRole="radio" accessibilityState={{checked:topic==="training"}} disabled={busy} onPress={()=>{setTopic("training");setReply("");}} style={styles.hit}><Text style={topic==="training"?styles.selected:undefined}>Training</Text></Pressable>
     <Pressable accessibilityRole="radio" accessibilityState={{checked:topic==="nutrition"}} disabled={busy} onPress={()=>{setTopic("nutrition");setReply("");}} style={styles.hit}><Text style={topic==="nutrition"?styles.selected:undefined}>Nutrition</Text></Pressable>
