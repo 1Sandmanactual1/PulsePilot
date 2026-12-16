@@ -605,7 +605,7 @@ function GuestScreen() {
               onAdd={()=>{setLibraryReturn("exercise");go("library");}} onHome={()=>go("log")}
               onGroup={exerciseOrder.filter(id=>!groupedIds.has(id)).length>=2?()=>{go("log");setGroupOnDay(date);setGroupSelection(groupedIds.has(exerciseId)?[]:[exerciseId]);}:undefined}/>
           </View>
-          <FitRestTimer/>
+          <FitRestTimer owner={{kind:"guest"}}/>
           <FitCommand small command={{label:"Exercise stats",icon:"information-circle-outline",disabled:dateLocked,action:()=>{
             setCopyMode(false);setReviewDate(undefined);setReturnTo("exercise");
             setReviewExercise({key:exerciseKey(selected?.name??importedName(exerciseId)??exerciseId),tab:"Stats"});setMode("calendar");

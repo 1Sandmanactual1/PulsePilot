@@ -185,12 +185,12 @@ function buildLocalHistoryRows(exerciseName: string, trackSets: LoggedSetHistory
 }
 
 export default function TrainingScreen() {
-  const { session } = useAuth();
+  const { session, loading } = useAuth();
   const ownerId = session?.user.id;
-  return ownerId ? <TrainingWorkspace key={ownerId} ownerId={ownerId} /> : null;
+  return ownerId ? <TrainingWorkspace key={ownerId} ownerId={ownerId} restTimerOwnerId={loading ? null : ownerId} /> : null;
 }
 
-function TrainingWorkspace({ ownerId }: { ownerId: string }) {
+function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; restTimerOwnerId: string|null }) {
   const { fitNotesSummary, weeklyPlan, weightHistory } = useAppState();
 
   const router=useRouter();
@@ -1076,7 +1076,7 @@ function TrainingWorkspace({ ownerId }: { ownerId: string }) {
               onGroup={selectedDay.exercises.length>=2?()=>{setWorkoutSelection([selectedExercise.id]);setMode("log");}:undefined}/>
             :<Text numberOfLines={1} style={styles.exerciseScreenTitle}>{selectedExercise.exerciseName}</Text>}
         </View>
-        <FitRestTimer/>
+        <FitRestTimer owner={{kind:"account",id:restTimerOwnerId}}/>
         <Pressable accessibilityRole="button" accessibilityLabel="Records" onPress={()=>openBrowser("exercise",{exercise:{
           key:exerciseKey(selectedExercise.exerciseName),tab:"Records"
         }})} style={styles.iconButton}><Text style={styles.iconButtonText}>★</Text></Pressable>
