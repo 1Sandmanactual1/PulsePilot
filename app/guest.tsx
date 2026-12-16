@@ -12,7 +12,7 @@ import {FitTimedTrack} from "@/components/FitTimedTrack";
 import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,timedSetKey,type TimedChange,type TimedHistory} from "@/lib/fit-timed-sets";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
-import {FitProgress,FitCompletion,FitDayBar,FitEmpty,FitListRow,FitTrackTabs,FitRestTimer,FitCommand,FitSetNote,FitPickerHeader} from "@/components/FitTrainingShell";
+import {FitProgress,FitCompletion,FitDayBar,FitEmpty,FitListRow,FitTrackTabs,FitRestTimer,FitCommand,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
 import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
 import {fitPlanSlots,type FitPlanSet} from "@/lib/fit-plan-slots";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
@@ -597,14 +597,12 @@ function GuestScreen() {
 
   function exerciseHeader(){
     if(!exerciseId)return null;
-    return <View style={styles.split}>
-          <View style={styles.flex}>
-            <WorkoutExerciseNavigation current={exerciseId} title={selected?.name??importedName(exerciseId)??"Previously logged exercise"} disabled={dateLocked}
+    return <FitExerciseHeader title={selected?.name??importedName(exerciseId)??"Previously logged exercise"}>
+            <WorkoutExerciseNavigation current={exerciseId} disabled={dateLocked}
               items={exerciseOrder.map(id=>({id,name:byId.get(id)?.name??importedName(id)??"Previously logged exercise",sets:dayRows.filter(row=>row.exerciseId===id).length+(byId.has(id)?(timedHistory[timedSetKey(date,byId.get(id)!.name)]?.length??0):0)}))}
               onPick={id=>{if(id!==exerciseId)openExercise(id);}}
               onAdd={()=>{setLibraryReturn("exercise");go("library");}} onHome={()=>go("log")}
               onGroup={exerciseOrder.filter(id=>!groupedIds.has(id)).length>=2?()=>{go("log");setGroupOnDay(date);setGroupSelection(groupedIds.has(exerciseId)?[]:[exerciseId]);}:undefined}/>
-          </View>
           <FitRestTimer owner={{kind:"guest"}}/>
           <FitCommand small command={{label:"Exercise stats",icon:"information-circle-outline",disabled:dateLocked,action:()=>{
             setCopyMode(false);setReviewDate(undefined);setReturnTo("exercise");
@@ -614,7 +612,7 @@ function GuestScreen() {
             setCopyMode(false);setReviewDate(undefined);setReturnTo("exercise");
             setReviewExercise({key:exerciseKey(selected?.name??importedName(exerciseId)??exerciseId),tab:"Records"});setMode("calendar");
           }}}/>
-        </View>;
+        </FitExerciseHeader>;
   }
 
   return (

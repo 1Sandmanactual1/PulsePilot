@@ -12,7 +12,7 @@ import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet
 import { importedStrengthBrowse, loadImportedStrength, withAccountStrengthHistory } from "@/lib/strength-history-import";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
-import {FitProgress,FitCompletion,FitDayBar,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader} from "@/components/FitTrainingShell";
+import {FitProgress,FitCompletion,FitDayBar,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
 import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
 import {fitPlanSlots,type FitPlanSet} from "@/lib/fit-plan-slots";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
@@ -999,7 +999,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
 
     return (
       <>
-        <TouchableOpacity onPress={() => setExerciseMenuOpen(true)} style={{ padding: 8 }}>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Exercise options" onPress={() => setExerciseMenuOpen(true)} style={styles.exerciseOptionsButton}>
           <Text style={{ fontSize: 20 }}>{"\u00B7\u00B7\u00B7"}</Text>
         </TouchableOpacity>
 
@@ -1067,21 +1067,19 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
 
   function renderExerciseHeader(backToMode: ScreenMode) {
     if (!selectedExercise) return null;
-    return <View style={styles.exerciseHeaderBar}>
-        <View style={{flex:1,minWidth:0}}>
-          {backToMode==="log"?<WorkoutExerciseNavigation current={selectedExercise.id} title={selectedExercise.exerciseName} disabled={dateBusy||manualSetBusy}
+    return <FitExerciseHeader title={selectedExercise.exerciseName} style={styles.exerciseHeaderBar}>
+          {backToMode==="log"?<WorkoutExerciseNavigation current={selectedExercise.id} disabled={dateBusy||manualSetBusy}
               items={selectedDay.exercises.map(item=>({id:item.id,name:item.exerciseName,sets:(trackSets[makeSessionKey(selectedDateIso,item.exerciseName)]??[]).length+(timedHistory[makeSessionKey(selectedDateIso,item.exerciseName)]?.length??0)}))}
               onPick={id=>{const next=selectedDay.exercises.find(item=>item.id===id);if(next&&next.id!==selectedExercise.id)openExercise(next);}}
               onAdd={()=>openLibrary("exercise")} onHome={()=>setMode("log")}
               onGroup={selectedDay.exercises.length>=2?()=>{setWorkoutSelection([selectedExercise.id]);setMode("log");}:undefined}/>
-            :<Text numberOfLines={1} style={styles.exerciseScreenTitle}>{selectedExercise.exerciseName}</Text>}
-        </View>
+            :null}
         <FitRestTimer owner={{kind:"account",id:restTimerOwnerId}}/>
         <Pressable accessibilityRole="button" accessibilityLabel="Records" onPress={()=>openBrowser("exercise",{exercise:{
           key:exerciseKey(selectedExercise.exerciseName),tab:"Records"
-        }})} style={styles.iconButton}><Text style={styles.iconButtonText}>★</Text></Pressable>
+        }})} style={[styles.iconButton,styles.exerciseHeaderTarget]}><Text style={styles.iconButtonText}>★</Text></Pressable>
         {backToMode==="exercise"?<FitListRow name="Back to Track" onPress={()=>setMode("exercise")}/>:renderExerciseMenu()}
-      </View>;
+      </FitExerciseHeader>;
   }
 
   function renderExerciseMode() {
@@ -1606,26 +1604,12 @@ const styles = StyleSheet.create({
     flex: 1
   },
   exerciseHeaderBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.md,
     paddingHorizontal: spacing.md,
     paddingTop: spacing.md,
     paddingBottom: spacing.sm
   },
-  exerciseTitleColumn: {
-    flex: 1,
-    gap: spacing.xs
-  },
-  exerciseScreenTitle: {
-    color: colors.text,
-    fontSize: 20,
-    fontWeight: "800"
-  },
-  exerciseHeaderSubtitle: {
-    color: colors.muted,
-    fontWeight: "700"
-  },
+  exerciseHeaderTarget: {width:44,height:44},
+  exerciseOptionsButton: {minWidth:44,minHeight:44,alignItems:"center",justifyContent:"center"},
   muscleMapWrap: {
     width: 55,
     marginHorizontal: 8,

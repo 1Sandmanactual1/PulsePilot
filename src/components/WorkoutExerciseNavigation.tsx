@@ -5,8 +5,8 @@ import {useGuestAppearance} from "@/components/GuestAppearance";
 import {FitListRow} from "@/components/FitTrainingShell";
 
 type Item={id:string;name:string;sets:number};
-export function WorkoutExerciseNavigation({items,current,title,onPick,onAdd,onHome,onGroup,disabled=false}:{
- items:readonly Item[];current:string;title?:string;onPick:(id:string)=>void;onAdd:()=>void;onHome?:()=>void;onGroup?:()=>void;disabled?:boolean;
+export function WorkoutExerciseNavigation({items,current,onPick,onAdd,onHome,onGroup,disabled=false}:{
+ items:readonly Item[];current:string;onPick:(id:string)=>void;onAdd:()=>void;onHome?:()=>void;onGroup?:()=>void;disabled?:boolean;
 }){
  const [open,setOpen]=useState(false);
  const {colors}=useGuestAppearance();
@@ -14,7 +14,7 @@ export function WorkoutExerciseNavigation({items,current,title,onPick,onAdd,onHo
  return <View>
   <Pressable accessibilityRole="button" accessibilityLabel={`Workout exercises (${items.length})`} accessibilityState={{expanded:open}}
     onPress={()=>setOpen(true)} style={[styles.button,{borderColor:colors.border,backgroundColor:colors.card}]}>
-   <Ionicons name="menu" size={20} color={colors.text}/><Text numberOfLines={1} style={[styles.label,{color:colors.text,flexShrink:1}]}>{title??"Workout exercises"}</Text>
+   <Ionicons name="menu" size={20} color={colors.text}/>
   </Pressable>
   <Modal visible={open} transparent animationType="none" onRequestClose={()=>setOpen(false)}>
    <View style={styles.overlay}>
@@ -34,7 +34,7 @@ export function WorkoutExerciseNavigation({items,current,title,onPick,onAdd,onHo
  </View>;
 }
 const styles=StyleSheet.create({
- button:{flexDirection:"row",alignItems:"center",gap:7,alignSelf:"flex-start",paddingHorizontal:8,minHeight:42,borderBottomWidth:1},
- label:{fontSize:13,fontWeight:"700"},overlay:{flex:1,backgroundColor:"rgba(0,0,0,0.54)"},drawer:{height:"100%",width:"82%",maxWidth:380},
+ button:{alignItems:"center",justifyContent:"center",alignSelf:"flex-start",minWidth:44,minHeight:44,borderBottomWidth:1},
+ overlay:{flex:1,backgroundColor:"rgba(0,0,0,0.54)"},drawer:{height:"100%",width:"82%",maxWidth:380},
  list:{flex:1},heading:{padding:14,fontSize:12,fontWeight:"700"}
 });

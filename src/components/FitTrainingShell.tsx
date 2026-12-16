@@ -3,7 +3,7 @@ import type {BrowseSet} from "@/lib/workout-browse";
 import {FitWorkoutTime} from "@/components/FitWorkoutTime";
 import {useEffect,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
 import {pageRestCountdown,remainingRestSeconds} from "@/lib/fit-rest-countdown";
-import {Modal,PanResponder,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
+import {Modal,PanResponder,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions,type ViewStyle} from "react-native";
 import Svg, {Circle} from "react-native-svg";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {appStorage} from "@/lib/storage";
@@ -18,6 +18,13 @@ export function FitCommand({command,small=false}:{command:Command;small?:boolean
   {command.icon?<Ionicons name={command.icon} size={small?21:27} color={small?colors.text:colors.action}/>:null}
   {!small?<Text style={[s.commandText,{color:colors.text}]}>{command.label}</Text>:null}
  </Pressable>;
+}
+export function FitExerciseHeader({title,children,style}:{title:string;children:ReactNode;style?:ViewStyle}){
+ const {colors}=useGuestAppearance();
+ return <View style={[s.exerciseHeader,style]}>
+  <View style={s.exerciseHeaderActions}>{children}</View>
+  <Text accessibilityRole="header" style={[s.exerciseHeaderTitle,{color:colors.text}]}>{title}</Text>
+ </View>;
 }
 export function FitDayBar({label,onToday,previous,next,calendar,add,menu,children,workout}:{
  label:string;onToday:()=>void;previous:Command;next:Command;calendar:Command;add:Command;menu:Command[];children?:ReactNode;workout?:{scope:string;date:string;shareRows:readonly BrowseSet[]};
@@ -162,6 +169,9 @@ const s=StyleSheet.create({
  block:{borderWidth:1},bar:{flexDirection:"row",minHeight:42,alignItems:"center",paddingHorizontal:5},heading:{fontWeight:"800",fontSize:16,flex:1,marginLeft:8},
  dateRow:{borderBottomWidth:2},date:{flex:1,minHeight:38,alignItems:"center",justifyContent:"center"},dateText:{fontSize:13,fontWeight:"800",textTransform:"uppercase"},
  modal:{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:"rgba(0,0,0,0.55)",padding:16},timerCard:{width:"100%",maxWidth:400,gap:10,borderRadius:10,borderWidth:1,padding:16},timerValue:{fontSize:38,fontWeight:"800",textAlign:"center"},timerActions:{flexDirection:"row",justifyContent:"space-around"},noteInput:{borderWidth:1,borderRadius:6,minHeight:90,padding:10},
+ exerciseHeader:{alignSelf:"stretch",minWidth:0,gap:6},
+ exerciseHeaderActions:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8},
+ exerciseHeaderTitle:{alignSelf:"stretch",fontSize:20,fontWeight:"800"},
  command:{alignItems:"center",justifyContent:"center",minHeight:44,paddingHorizontal:9,gap:4},small:{width:43,paddingHorizontal:0},commandText:{fontWeight:"600",fontSize:12},
  empty:{minHeight:280,alignItems:"center",justifyContent:"center",gap:10,paddingVertical:24},emptyText:{fontSize:18,marginBottom:36},
  overflow:{position:"absolute",borderWidth:1,borderRadius:4,shadowColor:"#000",shadowOpacity:.25,shadowRadius:8,elevation:8},list:{flexDirection:"row",alignItems:"center",gap:8,minHeight:48,paddingHorizontal:14,paddingVertical:8,borderBottomWidth:1},grow:{flex:1},listText:{fontWeight:"600",fontSize:15},sub:{fontSize:12},
