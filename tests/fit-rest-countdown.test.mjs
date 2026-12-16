@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {createRestCountdownState,remainingRestSeconds} from "../src/lib/fit-rest-countdown.ts";
+
+const G="pulsepilot.rest-timer-period.v1.guest";
+const A="pulsepilot.rest-timer-period.v1.account.11111111-1111-4111-8111-111111111111";
+const B="pulsepilot.rest-timer-period.v1.account.22222222-2222-4222-8222-222222222222";
+test("same-page remount keeps the absolute remaining duration and expires at zero",()=>{
+ const state=createRestCountdownState();
+ const unsubscribe=state.subscribe(()=>{});
+ assert.equal(state.start(G,17,1000),true);
+ unsubscribe();
+ const reopened=state.read(G);
+ assert.equal(remainingRestSeconds(reopened,6500),12);
+ assert.equal(remainingRestSeconds(reopened,17999),1);
+ assert.equal(remainingRestSeconds(reopened,18000),0);
+ assert.equal(remainingRestSeconds(reopened,45000),0);
+ assert.equal(remainingRestSeconds(reopened,0),17);
+ assert.equal(createRestCountdownState().read(G),null);
+});
+test("owner fencing, one start, stale-reset refusal, and no missing-owner actions",()=>{
+ const state=createRestCountdownState();let signals=0;
+ const stop=state.subscribe(()=>signals++);
+ assert.equal(state.start(null,17,1000),false);
+ for(const n of [0,3601,2.5,NaN])assert.equal(state.start(G,n,1000),false);
+ assert.equal(state.start(A,17,1000),true);
+ assert.equal(state.start(A,43,1200),false);
+ assert.equal(state.read(G),null);
+ assert.equal(state.read(B),null);
+ assert.equal(state.read(null),null);
+ const a=state.read(A);
+ assert.equal(state.start(G,90,1400),true);
+ assert.equal(state.reset(G,a),false);
+ assert.equal(state.reset(A,a),true);
+ assert.equal(state.read(A),null);
+ assert.equal(state.start(A,30,2100),true);
+ assert.equal(state.reset(A,a),false);
+ assert.equal(remainingRestSeconds(state.read(A),2100),30);
+ assert.equal(signals,4);
+ stop();
+});

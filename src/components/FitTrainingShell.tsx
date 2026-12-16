@@ -1,7 +1,8 @@
 import {FitWorkoutShare} from "@/components/FitWorkoutShare";
 import type {BrowseSet} from "@/lib/workout-browse";
 import {FitWorkoutTime} from "@/components/FitWorkoutTime";
-import {useEffect,useRef,useState,type ReactNode} from "react";
+import {useEffect,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
+import {pageRestCountdown,remainingRestSeconds} from "@/lib/fit-rest-countdown";
 import {Modal,PanResponder,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions} from "react-native";
 import Svg, {Circle} from "react-native-svg";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -186,6 +187,7 @@ function FitRestTimerPanel({preferenceKey,asWorkout,hidden,ticket}:{preferenceKe
  const [open,setOpen]=useState(false),[duration,setDuration]=useState(defaultRestSeconds);
  const [preferenceStatus,setPreferenceStatus]=useState<"loading"|"ready"|"unavailable">("loading");
  const [start,setStart]=useState<number|null>(null),[now,setNow]=useState(Date.now()),[stopped,setStopped]=useState<number|null>(null);
+ const rest=useSyncExternalStore(pageRestCountdown.subscribe,()=>pageRestCountdown.read(preferenceKey),()=>null);
  useEffect(()=>{
   if(!preferenceKey)return;
   let active=true;
@@ -199,41 +201,45 @@ function FitRestTimerPanel({preferenceKey,asWorkout,hidden,ticket}:{preferenceKe
  },[preferenceKey]);
  useEffect(()=>{if(ticket>0)setOpen(true);},[ticket]);
  useEffect(()=>{
-  if(start===null||stopped!==null)return;
-  const tick=()=>setNow(Date.now()),time=setInterval(tick,250);
+  if(asWorkout?(start===null||stopped!==null):(!open||!rest))return;
+  const tick=()=>setNow(Date.now());tick();
+  const time=setInterval(tick,250);
   return ()=>clearInterval(time);
- },[start,stopped]);
+ },[asWorkout,open,rest,start,stopped]);
  const validSeconds=validRestSeconds(duration);
  const sec=validSeconds??0;
  const canStart=asWorkout || Boolean(preferenceKey&&preferenceStatus!=="loading"&&validSeconds!==null);
  const elapsed=start===null?0:Math.max(0,Math.floor(((stopped??now)-start)/1000));
- const remaining=Math.max(0,sec-elapsed),display=asWorkout?elapsed:remaining;
+ const remaining=rest?remainingRestSeconds(rest,now):sec,display=asWorkout?elapsed:remaining;
+ const timerStarted=asWorkout ? start!==null : rest!==null;
  const renderer=`${Math.floor(display/60)}:${String(display%60).padStart(2,"0")}`;
  const panel=asWorkout?"Workout timer":"Rest timer";
  return <View>
-  {!hidden?<FitCommand small command={{label:panel,icon:asWorkout?"stopwatch-outline":"timer-outline",action:()=>setOpen(!open)}}/>:null}
+  {!hidden?<FitCommand small command={{label:panel,icon:asWorkout?"stopwatch-outline":"timer-outline",action:()=>{setNow(Date.now());setOpen(!open);}}}/>:null}
   {open?<Modal visible transparent animationType="none" onRequestClose={()=>setOpen(false)}>
     <View style={s.modal}>
      <View style={[s.timerCard,{backgroundColor:colors.card,borderColor:colors.border}]}>
       <Text accessibilityRole="header" style={[s.listText,{color:colors.text}]}>{panel}</Text>
       <Text accessibilityLabel={asWorkout?"Elapsed workout time":"Rest time remaining"} style={[s.timerValue,{color:colors.text}]}>{renderer}</Text>
-      {!asWorkout&&start===null?<TextInput accessibilityLabel="Rest seconds" keyboardType="number-pad" maxLength={4}
+      {!asWorkout&&!timerStarted?<TextInput accessibilityLabel="Rest seconds" keyboardType="number-pad" maxLength={4}
         value={duration} editable={Boolean(preferenceKey&&preferenceStatus!=="loading")} onChangeText={setDuration} style={[s.input,{color:colors.text,borderColor:colors.border}]}/>:null}
       <View style={s.timerActions}>
-       {start===null?<FitCommand command={{label:asWorkout?"Start workout timer":"Start rest timer",disabled:!canStart,
+       {!timerStarted?<FitCommand command={{label:asWorkout?"Start workout timer":"Start rest timer",disabled:!canStart,
          action:()=>{
           if(!canStart)return;
-          if(!asWorkout&&preferenceKey&&preferenceStatus==="ready"&&validSeconds!==null){
-           void appStorage.setItem(preferenceKey,String(validSeconds)).catch(()=>{});
-          }
-          const t=Date.now();setStart(t);setNow(t);setStopped(null);
+          const t=Date.now();
+          if(asWorkout){setStart(t);setNow(t);setStopped(null);return;}
+          if(!preferenceKey||validSeconds===null||!pageRestCountdown.start(preferenceKey,validSeconds,t))return;
+          setNow(t);
+          if(preferenceStatus==="ready")void appStorage.setItem(preferenceKey,String(validSeconds)).catch(()=>{});
          }}}/>
          :<FitCommand command={{label:asWorkout&&stopped===null?"Stop workout timer":"Reset timer",action:()=>{
-           if(asWorkout&&stopped===null)setStopped(Date.now());else{setStart(null);setStopped(null);}
+           if(!asWorkout){if(rest)pageRestCountdown.reset(preferenceKey,rest);return;}
+           if(stopped===null)setStopped(Date.now());else{setStart(null);setStopped(null);}
          }}}/>}
        <FitCommand command={{label:"Close timer",action:()=>setOpen(false)}}/>
       </View>
-      {!asWorkout&&start!==null&&!remaining?<Text accessibilityLiveRegion="polite" style={{color:colors.text}}>Rest complete</Text>:null}
+      {!asWorkout&&rest!==null&&!remaining?<Text accessibilityLiveRegion="polite" style={{color:colors.text}}>Rest complete</Text>:null}
      </View>
     </View>
   </Modal>:null}
