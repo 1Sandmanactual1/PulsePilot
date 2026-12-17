@@ -1,3 +1,4 @@
+import {FitPlateLoad,supportsPlateLoad} from "@/components/FitPlateLoad";
 import {matchesTimedCopy,plausibleHistoryCopy,validHistoryCopyBatch,withHistoryCopyLayoutFence} from "@/lib/fit-history-copy-identity";
 import {FitFavoriteExerciseRow,useExerciseFavorites,isFavoriteEligible} from "@/components/FitExerciseFavorites";
 import {FAVORITES_CATEGORY} from "@/lib/fit-exercise-favorites";
@@ -1181,6 +1182,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
         {suggested?<FitNextExercise name={suggested.exerciseName} stay={()=>setNextPrompt(null)} open={()=>{setNextPrompt(null);openExercise(suggested);}}/>:null}
           <ScrollView contentContainerStyle={styles.exerciseScrollContent} keyboardShouldPersistTaps="handled">
             <FitTrackTabs tab="Track" onPick={tab=>{if(tab!=="Track")openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab}});}} disabled={manualSetBusy}/>
+            {!currentTimedMode&&supportsPlateLoad(selectedExercise.exerciseId)?<FitPlateLoad key={currentSessionKey}/>:null}
             {currentTimedMode?timedReady?<FitTimedTrack key={currentSessionKey} current={currentTimedSets}
               previous={previousTimedSet(timedHistory,selectedDateIso,selectedExercise.exerciseName,currentTimedMode)}
               mode={currentTimedMode} unit={MANUAL_TIMED_DISTANCE_UNIT} save={async change=>{
@@ -1256,7 +1258,6 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
 
     const estimated1Rm = estimateOneRm(currentDraftWeight, currentDraftReps);
     const setCalculator = Number((estimated1Rm * 0.75).toFixed(1));
-    const plateLoadPerSide = Math.max(Number(((((Number.isFinite(currentDraftWeight)?currentDraftWeight:0) - 45) / 2)).toFixed(1)), 0);
 
     return (
       <ScreenContainer>
@@ -1267,7 +1268,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
               <Text style={styles.cardTitle}>Workout Tools</Text>
               <Text style={styles.toolText}>Estimated 1RM: {estimated1Rm.toFixed(1)} lbs</Text>
               <Text style={styles.toolText}>Set Calculator (75%): {setCalculator.toFixed(1)} lbs</Text>
-              <Text style={styles.toolText}>Plate Calculator: 45 lb bar + {plateLoadPerSide.toFixed(1)} lbs each side</Text>
+              {!currentTimedMode&&supportsPlateLoad(selectedExercise.exerciseId)?<FitPlateLoad key={currentSessionKey}/>:null}
             </View>
           </View>
         </Card>

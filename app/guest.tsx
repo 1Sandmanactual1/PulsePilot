@@ -1,3 +1,4 @@
+import {FitPlateLoad,supportsPlateLoad} from "@/components/FitPlateLoad";
 import {matchesTimedCopy,plausibleHistoryCopy,validHistoryCopyBatch,withHistoryCopyLayoutFence} from "@/lib/fit-history-copy-identity";
 import {FitFavoriteExerciseRow,useExerciseFavorites,isFavoriteEligible} from "@/components/FitExerciseFavorites";
 import {FAVORITES_CATEGORY} from "@/lib/fit-exercise-favorites";
@@ -846,6 +847,7 @@ function GuestScreen() {
           setCopyMode(false);setReviewDate(undefined);setReturnTo("exercise");
           setReviewExercise({key:exerciseKey(selected?.name??importedName(exerciseId)??exerciseId),tab});setMode("calendar");
         }}/>
+          {!currentTimedMode&&supportsPlateLoad(selected?.id)?<FitPlateLoad key={date+exerciseId}/>:null}
           {currentTimedMode&&currentTimedKey&&selected?timedReady?<FitTimedTrack key={currentTimedKey} current={[...(training.copied?.[date]?.[selected.id]?.timed??[]),...(timedHistory[currentTimedKey]??[])]}
             previous={previousTimedSet(timedHistory,date,selected.name,currentTimedMode)} mode={currentTimedMode} unit={MANUAL_TIMED_DISTANCE_UNIT}
             save={async change=>{
