@@ -1,3 +1,4 @@
+import {stepWeightDraft} from "@/lib/fit-weight-increment";
 import {useRef,useState} from "react";
 import {Pressable,StyleSheet,Text,View} from "react-native";
 import {useGuestAppearance} from "@/components/GuestAppearance";
@@ -10,7 +11,7 @@ import type {NativeStrengthChange} from "@/lib/fitnotes-native-browser";
 type Saver=(change:NativeStrengthChange)=>Promise<void>;
 const amount=/^(?:\d+(?:\.\d+)?|\.\d+)$/;
 const n=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
-export function FitImportedTrack({date,rows,save,readOnlyReason}:{date:string;rows:BrowseSet[];save?:Saver;readOnlyReason?:string}){
+export function FitImportedTrack({date,rows,save,readOnlyReason,weightIncrement}:{date:string;rows:BrowseSet[];save?:Saver;readOnlyReason?:string;weightIncrement?:string|null}){
  const {colors}=useGuestAppearance();
  const table=workoutTableColors(colors);
  const writing=useRef(false);
@@ -47,7 +48,7 @@ export function FitImportedTrack({date,rows,save,readOnlyReason}:{date:string;ro
  }
  return <View style={s.block}>
   {editing?<View style={[s.form,{borderColor:colors.border}]}>
-   <FitNumber label="Weight (kg)" field="Weight" value={weight} change={setWeight} step={delta=>setWeight(w=>String(Math.max(0,(Number(w)||0)+delta)))} disabled={busy}/>
+   <FitNumber label="Weight (kg)" field="Weight" value={weight} change={setWeight} step={delta=>setWeight(w=>weightIncrement?(stepWeightDraft(w,weightIncrement,delta)??w):String(Math.max(0,(Number(w)||0)+delta)))} disabled={busy}/>
    <FitNumber label="Reps" field="Reps" value={reps} change={setReps} step={delta=>setReps(r=>String(Math.max(1,(Number(r)||0)+delta)))} disabled={busy}/>
    <FitListRow name="Update set" onPress={saveForm} disabled={busy}/>
    <FitListRow name="Cancel edit" onPress={()=>{setEditing(null);setNotice("");}} disabled={busy}/>

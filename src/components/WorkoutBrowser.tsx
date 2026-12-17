@@ -1,3 +1,4 @@
+import {useExerciseWeightIncrement} from "@/lib/fit-weight-increment";
 import {FitRestTimer} from "@/components/FitTrainingShell";
 import {FitDefaultGraphNotes} from "@/components/FitDefaultGraphNotes";
 import {safeDefaultGraphKey,safeExerciseNoteKey,readDefaultGraph,type FitGraphMode} from "@/lib/fit-graph-default";
@@ -168,6 +169,12 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
     (identities[0]===matchingCatalog||seriesRows.every(r=>r.exerciseIdentity===identities[0]))?identities[0]:undefined;
   const scopedGraph=safeDefaultGraphKey(goalScope,identity);
   const noteKey=safeExerciseNoteKey(goalScope,identity);
+  const trackRows=route.page==="exercise"&&route.tab==="Track"?rows.filter(row=>row.date===(route.trackDate??initialDate)
+    &&row.name.trim().toLowerCase()===route.key&&!row.summaryOnly):[];
+  const canStepKg=route.page==="exercise"&&route.tab==="Track"&&(route.trackDate??initialDate)===initialDate&&!!onNativeStrengthEdit
+    &&trackRows.length>0&&trackRows.every(row=>row.category!=="Cardio"&&row.seconds===undefined&&row.meters===undefined
+      &&row.unit==="kg"&&row.nativeStrengthId!==undefined&&row.weight!==undefined&&row.reps!==undefined);
+  const weightIncrement=useExerciseWeightIncrement(goalScope,noteKey,canStepKg?"kg":undefined);
   const graphMemoryKey=route.page==="exercise"?JSON.stringify([goalScope,scopedGraph,route.key]):"";
   const [graphStored,setGraphStored]=useState<{key:string;mode:FitGraphMode|null;error?:true}|null>(null);
   const [exerciseNotes,setExerciseNotes]=useState<string|null>(null);
@@ -312,7 +319,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           const inWorkoutLog=trackDate===initialDate;
           const active=rows.filter(row=>row.date===trackDate&&row.name.trim().toLowerCase()===route.key&&!row.summaryOnly);
           return <>
-            <FitImportedTrack key={`${goalScope}:${trackDate}:${route.key}`} date={trackDate} rows={active}
+            <FitImportedTrack key={`${goalScope}:${trackDate}:${route.key}`} date={trackDate} rows={active} weightIncrement={weightIncrement?.value}
               save={inWorkoutLog?onNativeStrengthEdit:undefined}
               readOnlyReason={!inWorkoutLog?"Open this date in the workout log to make edits.":undefined}/>
             {!inWorkoutLog?<Button label="Open workout day" action={()=>onEditDay(trackDate)}/>:null}
@@ -357,7 +364,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           {series.length>historyLimit?<Button label="Show more history" action={()=>setHistoryLimit(historyLimit+15)}/>:null}
         </>:null}
         {scopedGraph&&!flatExercise?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
-        {noteKey&&scopedGraph&&exerciseNotes===scopedGraph&&graphState?<FitDefaultGraphNotes key={scopedGraph} noteKey={noteKey} scope={goalScope} exerciseName={title} done={()=>setExerciseNotes(null)}
+        {noteKey&&scopedGraph&&exerciseNotes===scopedGraph&&graphState?<FitDefaultGraphNotes key={scopedGraph} noteKey={noteKey} scope={goalScope} exerciseName={title} weightIncrement={weightIncrement} done={()=>setExerciseNotes(null)}
            graph={{storageKey:scopedGraph,choices:availableFitGraphs(series),stored:graphState.mode,unreadable:!!graphState.error,onSaved:mode=>{
            delete graphMemory.current[graphMemoryKey];
            setGraphStored({key:scopedGraph,mode});

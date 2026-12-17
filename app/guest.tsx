@@ -1,3 +1,4 @@
+import {stepWeightDraft,useExerciseWeightIncrement} from "@/lib/fit-weight-increment";
 import {trackExerciseNoteKey} from "@/lib/fit-graph-default";
 import {FitTrackNotes} from "@/components/FitDefaultGraphNotes";
 import { FitExerciseSearch, matchesExerciseName } from "@/components/FitExerciseSearch";
@@ -187,6 +188,8 @@ function GuestScreen() {
     return timedExerciseMode(id,byId.get(id)?.movementPattern);
   }
   const currentTimedMode=selected?guestTimedMode(selected.id):undefined;
+  const weightIncrement=useExerciseWeightIncrement("guest",mode==="exercise"?trackExerciseNoteKey("guest",selected?.id):null,
+    selected&&selected.category!=="Cardio"&&!currentTimedMode?unit:undefined);
   const currentTimedKey=selected&&currentTimedMode?timedSetKey(date,selected.name):undefined;
   useEffect(()=>{
     if((mode!=="calendar"&&mode!=="log")||Platform.OS!=="web")return;
@@ -615,7 +618,7 @@ function GuestScreen() {
               onAdd={()=>{setLibraryReturn("exercise");go("library");}} onHome={()=>go("log")}
               onGroup={exerciseOrder.filter(id=>!groupedIds.has(id)).length>=2?()=>{go("log");setGroupOnDay(date);setGroupSelection(groupedIds.has(exerciseId)?[]:[exerciseId]);}:undefined}/>
           <FitRestTimer owner={{kind:"guest"}} exerciseNoteKey={trackExerciseNoteKey("guest",selected?.id)}/>
-        {mode==="exercise"?<FitTrackNotes scope="guest" exerciseId={selected?.id} exerciseName={selected?.name??""} disabled={dateLocked}/>:null}
+        {mode==="exercise"?<FitTrackNotes scope="guest" exerciseId={selected?.id} exerciseName={selected?.name??""} weightIncrement={weightIncrement} disabled={dateLocked}/>:null}
           <FitCommand small command={{label:"Exercise stats",icon:"information-circle-outline",disabled:dateLocked,action:()=>{
             setCopyMode(false);setReviewDate(undefined);setReturnTo("exercise");
             setReviewExercise({key:exerciseKey(selected?.name??importedName(exerciseId)??exerciseId),tab:"Stats"});setMode("calendar");
@@ -772,7 +775,7 @@ function GuestScreen() {
             <StepField unitActions={<View style={styles.unitActions}>
                  <Action compact label="lb" disabled={saving} onPress={() => selectDraftUnit("lb")} selected={unit === "lb"} />
                  <Action compact label="kg" disabled={saving} onPress={() => selectDraftUnit("kg")} selected={unit === "kg"} />
-               </View>} field="weight" label={`Weight (${unit})`} value={weight} unit={unit}
+               </View>} field="weight" label={`Weight (${unit})`} value={weight} unit={unit} weightStep={weightIncrement?.value}
               onChange={(value) => changeField("weight", value)} disabled={saving || Boolean(pendingUnit)} />
             <StepField field="reps" label="Reps" value={reps}
               onChange={(value) => changeField("reps", value)} disabled={saving || Boolean(pendingUnit)} />
@@ -832,15 +835,16 @@ function SetLine({ row, number, compact }: { row: GuestSet; number: number; comp
   </View>;
 }
 
-function StepField({ field, label, value, unit, onChange, disabled, unitActions }: {
+function StepField({ field, label, value, unit, onChange, disabled, unitActions, weightStep }: {
   field: "weight" | "reps"; label: string; value: string; unit?: GuestSet["unit"];
-  onChange: (value: string) => void; disabled: boolean; unitActions?:ReactNode;
+  onChange: (value: string) => void; disabled: boolean; unitActions?:ReactNode; weightStep?:string|null;
 }) {
   const { colors } = useGuestAppearance();
   const styles = makeStyles(colors);
-  const lower = stepGuestDraft(value, field, -1);
-  const higher = stepGuestDraft(value, field, 1);
-  const unitLabel = unit ? `weight by 1 ${unit}` : "reps by 1";
+  const step=(delta:-1|1)=>field==="weight"&&weightStep?stepWeightDraft(value,weightStep,delta):stepGuestDraft(value,field,delta);
+  const lower = step(-1);
+  const higher = step(1);
+  const unitLabel = unit ? `weight by ${weightStep??"1"} ${unit}` : "reps by 1";
   return <View style={styles.stepField}>
     <View style={styles.fieldCaption}><Text style={styles.fieldLabel}>{label}</Text>{unitActions}</View>
     <View style={styles.stepControls}>

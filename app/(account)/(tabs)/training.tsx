@@ -1,3 +1,4 @@
+import {stepWeightDraft,useExerciseWeightIncrement} from "@/lib/fit-weight-increment";
 import {trackExerciseNoteKey} from "@/lib/fit-graph-default";
 import {FitTrackNotes} from "@/components/FitDefaultGraphNotes";
 import { FitExerciseSearch, matchesExerciseName } from "@/components/FitExerciseSearch";
@@ -335,6 +336,10 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
     &&!(journal[selectedDateIso]??[]).some(item=>item.id===selectedExercise.id||item.exerciseName.trim().toLocaleLowerCase("en-US")===selectedExercise.exerciseName.trim().toLocaleLowerCase("en-US"))
     ?selectedExercise.exerciseName:undefined;
   const currentTimedMode=(selectedExercise as DatedExercise|null)?.timedMode;
+  const weightUnit=selectedExercise&&selectedExercise.category!=="Cardio"&&selectedExerciseDefinition?.category!=="Cardio"
+    &&!currentTimedMode&&!timedExerciseMode(selectedExerciseDefinition?.id,selectedExerciseDefinition?.movementPattern)?"lb":undefined;
+  const weightIncrement=useExerciseWeightIncrement(timedScope,mode==="exercise"&&weightUnit
+    ?trackExerciseNoteKey(timedScope,selectedExercise?.exerciseId,legacyManualLedgerName):null,weightUnit);
   const currentTimedSets=currentSessionKey?[...((selectedExercise as DatedExercise|null)?.copiedTimed??[]),...(timedHistory[currentSessionKey]??[])]:[];
   const currentPlan=(selectedExercise as DatedExercise|null)?.routineSets??(selectedExercise as DatedExercise|null)?.copiedSets??[];
   const currentSlots=fitPlanSlots(currentPlan,currentSets,undefined,Boolean((selectedExercise as DatedExercise|null)?.copiedSets?.some(r=>r.unit)));
@@ -1094,7 +1099,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
               onGroup={selectedDay.exercises.length>=2?()=>{setWorkoutSelection([selectedExercise.id]);setMode("log");}:undefined}/>
             :null}
         <FitRestTimer owner={{kind:"account",id:restTimerOwnerId}} exerciseNoteKey={trackExerciseNoteKey(timedScope,selectedExercise.exerciseId,legacyManualLedgerName)}/>
-        {mode==="exercise"&&backToMode==="log"?<FitTrackNotes scope={timedScope} exerciseId={selectedExercise.exerciseId} legacyManualLedgerName={legacyManualLedgerName} exerciseName={selectedExercise.exerciseName} disabled={dateBusy||manualSetBusy}/>:null}
+        {mode==="exercise"&&backToMode==="log"?<FitTrackNotes scope={timedScope} exerciseId={selectedExercise.exerciseId} legacyManualLedgerName={legacyManualLedgerName} exerciseName={selectedExercise.exerciseName} weightIncrement={weightIncrement} disabled={dateBusy||manualSetBusy}/>:null}
         <Pressable accessibilityRole="button" accessibilityLabel="Records" onPress={()=>openBrowser("exercise",{exercise:{
           key:exerciseKey(selectedExercise.exerciseName),tab:"Records"
         }})} style={[styles.iconButton,styles.exerciseHeaderTarget]}><Text style={styles.iconButtonText}>★</Text></Pressable>
@@ -1128,7 +1133,11 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
             <View style={styles.trackEntry}>
               <FitNumber label="Weight (lb)" field="Weight" value={weightText}
                 change={value=>setDraftWeight(current=>({...current,[currentSessionKey]:value}))}
-                step={delta=>setDraftWeight(current=>({...current,[currentSessionKey]:String(Math.max(0,(Number.isFinite(currentDraftWeight)?currentDraftWeight:0)+delta))}))}
+                step={delta=>setDraftWeight(current=>{
+                  const next=weightIncrement?.value?stepWeightDraft(current[currentSessionKey]??weightText,weightIncrement.value,delta)
+                    :String(Math.max(0,(Number.isFinite(currentDraftWeight)?currentDraftWeight:0)+delta));
+                  return next===null?current:{...current,[currentSessionKey]:next};
+                })}
                 disabled={manualSetBusy}/>
               <FitNumber label="Reps" field="Reps" value={repsText}
                 change={value=>setDraftReps(current=>({...current,[currentSessionKey]:value}))}
