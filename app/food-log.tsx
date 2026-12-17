@@ -1,10 +1,12 @@
+import { workoutTableColors } from "@/theme/guest-theme";
+import { GuestDefinedPanel as Card } from "@/components/DefinedPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
 import { BrandedFoodLookup } from "@/components/BrandedFoodLookup";
-import { GuestFrame, GuestCard as Card, GuestText as Text } from "@/components/GuestFrame";
+import { GuestFrame, GuestText as Text } from "@/components/GuestFrame";
 import {
   EMPTY_FOOD_FIELDS, foodForDay, GUEST_FOOD_KEY, nutrientFields, parseFoodFields, parseTargetFields, readGuestFood,
   type FoodEntry, type FoodStrings, type GuestFood
@@ -332,5 +334,5 @@ const makeStyles = (colors: GuestColors) => StyleSheet.create({
   primary: { backgroundColor: colors.action },
   inverse: { color: "#fff" },
   disabled: { opacity: 0.45 },
-  entry: { borderTopColor: colors.border, borderTopWidth: 1, paddingVertical: 12, gap: 8 }
+  entry: { borderTopColor: workoutTableColors(colors).rule, borderTopWidth: 1, paddingVertical: 12, gap: 8 }
 });

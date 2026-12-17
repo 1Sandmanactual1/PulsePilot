@@ -1,9 +1,9 @@
 import {FitWorkoutShare} from "@/components/FitWorkoutShare";
 import type {BrowseSet} from "@/lib/workout-browse";
 import {FitWorkoutTime} from "@/components/FitWorkoutTime";
-import {useEffect,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
+import {useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
 import {pageRestCountdown,remainingRestSeconds} from "@/lib/fit-rest-countdown";
-import {Modal,PanResponder,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions,type ViewStyle} from "react-native";
+import {Modal,PanResponder,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions,type ViewStyle} from "react-native";
 import Svg, {Circle} from "react-native-svg";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {appStorage} from "@/lib/storage";
@@ -24,6 +24,24 @@ export function FitExerciseHeader({title,children,style}:{title:string;children:
  return <View style={[s.exerciseHeader,style]}>
   <View style={s.exerciseHeaderActions}>{children}</View>
   <Text accessibilityRole="header" style={[s.exerciseHeaderTitle,{color:colors.text}]}>{title}</Text>
+ </View>;
+}
+/** Own horizontal date navigation only; never claim taps or vertical scroll. */
+export function FitSwipeDay({previous,next,children}:{
+ previous:()=>void;next:()=>void;children:ReactNode;
+}){
+ const latest=useRef({previous,next});
+ latest.current={previous,next};
+ const swipe=useMemo(()=>PanResponder.create({
+  onMoveShouldSetPanResponderCapture:(_,g)=>g.numberActiveTouches===1&&Math.abs(g.dx)>=24&&Math.abs(g.dx)>1.8*Math.abs(g.dy),
+  onPanResponderTerminationRequest:()=>true,
+  onPanResponderRelease:(_,g)=>{
+   if(Math.abs(g.dx)<55||Math.abs(g.dx)<=1.8*Math.abs(g.dy))return;
+   if(g.dx>0)latest.current.previous();else latest.current.next();
+  }
+ }),[]);
+ return <View testID="fit-workout-day" {...swipe.panHandlers} style={[s.dayContent,Platform.OS==="web"&&({touchAction:"pan-y pinch-zoom"} as ViewStyle)]}>
+  {children}
  </View>;
 }
 export function FitDayBar({label,onToday,previous,next,calendar,add,menu,children,workout}:{
@@ -50,26 +68,19 @@ export function FitDayBar({label,onToday,previous,next,calendar,add,menu,childre
   catch{if(noteMap.current.generation===generation)setNotice("Couldn’t save the workout comment. Try again.");}
   finally{if(noteMap.current.generation===generation)setNoteBusy(false);}
  }
- const swipe=PanResponder.create({
-  onMoveShouldSetPanResponder:(_,g)=>Math.abs(g.dx)>25&&Math.abs(g.dx)>Math.abs(g.dy)*2,
-  onPanResponderRelease:(_,g)=>{if(g.dx>55&&!previous.disabled)previous.action();else if(g.dx< -55&&!next.disabled)next.action();}
- });
- return <View style={[s.block,{backgroundColor:colors.card,borderColor:colors.border}]}>
-  <View style={[s.bar,{backgroundColor:colors.card}]}>
-   <Text accessibilityRole="header" style={[s.heading,{color:colors.text}]}>Training</Text>
+ return <View>
+  <View style={[s.bar,s.dateRow,{borderColor:colors.border}]}>
+   <FitCommand small command={previous}/>
+   <Pressable accessibilityRole="button" accessibilityLabel="Return to today’s workout" onPress={onToday} style={s.date}>
+    <Text accessibilityLiveRegion="polite" style={[s.dateText,{color:colors.text}]}>{label}</Text>
+   </Pressable>
+   <FitCommand small command={next}/>
    <FitCommand small command={calendar}/><FitCommand small command={add}/>
    <View ref={menuAnchor} collapsable={false}>
     <FitCommand small command={{label:"Workout options",icon:"ellipsis-vertical",action:()=>{
       menuAnchor.current?.measureInWindow((x,y,w,h)=>setAnchor({top:Math.min(y+h,windowSize.height-220),right:Math.max(8,windowSize.width-x-w)}));setShow(true);
     }}}/>
    </View>
-  </View>
-  <View {...swipe.panHandlers} style={[s.bar,s.dateRow,{borderColor:colors.action}]}>
-   <FitCommand small command={previous}/>
-   <Pressable accessibilityRole="button" accessibilityLabel="Return to today’s workout" onPress={onToday} style={s.date}>
-    <Text accessibilityLiveRegion="polite" style={[s.dateText,{color:colors.text}]}>{label}</Text>
-   </Pressable>
-   <FitCommand small command={next}/>
   </View>
   <Modal visible={show} transparent animationType="none" onRequestClose={()=>setShow(false)}>
    <View style={{flex:1}}>
@@ -166,18 +177,18 @@ export function FitNumber({label,field,value,change,step,disabled=false}:{
 }
 const s=StyleSheet.create({
  progress:{width:32,alignItems:"center",justifyContent:"center"},checkbox:{width:44,minHeight:44,alignItems:"center",justifyContent:"center"},
- block:{borderWidth:1},bar:{flexDirection:"row",minHeight:42,alignItems:"center",paddingHorizontal:5},heading:{fontWeight:"800",fontSize:16,flex:1,marginLeft:8},
- dateRow:{borderBottomWidth:2},date:{flex:1,minHeight:38,alignItems:"center",justifyContent:"center"},dateText:{fontSize:13,fontWeight:"800",textTransform:"uppercase"},
+ heading:{fontWeight:"800",fontSize:16,flex:1,marginLeft:8},dayContent:{gap:8},bar:{flexDirection:"row",minHeight:44,alignItems:"center"},
+ dateRow:{borderBottomWidth:1},date:{flex:1,minHeight:38,alignItems:"center",justifyContent:"center"},dateText:{fontSize:13,fontWeight:"800",textTransform:"uppercase"},
  modal:{flex:1,alignItems:"center",justifyContent:"center",backgroundColor:"rgba(0,0,0,0.55)",padding:16},timerCard:{width:"100%",maxWidth:400,gap:10,borderRadius:10,borderWidth:1,padding:16},timerValue:{fontSize:38,fontWeight:"800",textAlign:"center"},timerActions:{flexDirection:"row",justifyContent:"space-around"},noteInput:{borderWidth:1,borderRadius:6,minHeight:90,padding:10},
  exerciseHeader:{alignSelf:"stretch",minWidth:0,gap:6},
- exerciseHeaderActions:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8},
- exerciseHeaderTitle:{alignSelf:"stretch",fontSize:20,fontWeight:"800"},
+ exerciseHeaderActions:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:4},
+ exerciseHeaderTitle:{alignSelf:"stretch",fontSize:17,fontWeight:"800"},
  command:{alignItems:"center",justifyContent:"center",minHeight:44,paddingHorizontal:9,gap:4},small:{width:43,paddingHorizontal:0},commandText:{fontWeight:"600",fontSize:12},
  empty:{minHeight:280,alignItems:"center",justifyContent:"center",gap:10,paddingVertical:24},emptyText:{fontSize:18,marginBottom:36},
  overflow:{position:"absolute",borderWidth:1,borderRadius:4,shadowColor:"#000",shadowOpacity:.25,shadowRadius:8,elevation:8},list:{flexDirection:"row",alignItems:"center",gap:8,minHeight:48,paddingHorizontal:14,paddingVertical:8,borderBottomWidth:1},grow:{flex:1},listText:{fontWeight:"600",fontSize:15},sub:{fontSize:12},
  tabStrip:{flexDirection:"row"},tab:{flex:1,minHeight:42,alignItems:"center",justifyContent:"center",borderBottomWidth:3},tabText:{fontWeight:"800",fontSize:12},
- field:{gap:4},fieldLabel:{borderBottomWidth:1,fontSize:11,fontWeight:"700",paddingBottom:3},fieldRow:{flexDirection:"row",justifyContent:"center",alignItems:"center",gap:12},
- input:{fontSize:25,fontWeight:"800",minWidth:95,minHeight:40,paddingHorizontal:6,textAlign:"center",borderBottomWidth:1},dim:{opacity:0.45}
+ field:{gap:0},fieldLabel:{borderBottomWidth:1,fontSize:11,fontWeight:"700",paddingBottom:3},fieldRow:{flexDirection:"row",justifyContent:"center",alignItems:"center",gap:12},
+ input:{fontSize:25,fontWeight:"800",minWidth:76,minHeight:38,paddingHorizontal:4,textAlign:"center",borderBottomWidth:1},dim:{opacity:0.45}
 });
 
 type RestTimerOwner = {kind:"guest"} | {kind:"account";id:string|null};

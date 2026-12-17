@@ -1,9 +1,10 @@
+import { DefinedPanel } from "@/components/DefinedPanel";
 import { createElement, useMemo, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, type DimensionValue } from "react-native";
 import type { Nutrient } from "@/lib/guest-food";
 import { localDay } from "@/lib/guest-workout";
 import { buildNutritionReport, isReportDay, moveReportDay, reportMetrics } from "@/lib/nutrition-report";
-import { radius, type GuestColors } from "@/theme/guest-theme";
+import { workoutTableColors, type GuestColors } from "@/theme/guest-theme";
 
 type Rows = Parameters<typeof buildNutritionReport>[0];
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
@@ -44,7 +45,7 @@ export function NutritionReport({ rows, colors, initialDay, unavailable }: {
         <Text style={[styles.controlText, chosen && styles.chosenText]}>{name}</Text>
       </Pressable>;
   }
-  return <View style={styles.card}>
+  return <DefinedPanel palette={colors}>
     <Text accessibilityRole="header" style={styles.title}>Nutrition report</Text>
     <Text style={styles.muted}>Choose a nutrient to see how much you logged and which foods contributed most.</Text>
     <View style={styles.controls} accessibilityLabel="Nutrition report period">
@@ -105,11 +106,10 @@ export function NutritionReport({ rows, colors, initialDay, unavailable }: {
       }) : <Text style={styles.muted}>{report.hasEntries ? "No positive amounts are recorded for this nutrient." : "No foods logged in this period."}</Text>}
       {report.ranked.length > rowLimit ? choice("Show more foods",()=>setRowLimit(rowLimit + 10)) : null}
     </>}
-  </View>;
+  </DefinedPanel>;
 }
 
 const makeStyles = (c: GuestColors) => StyleSheet.create({
-  card:{backgroundColor:c.card,borderColor:c.border,borderWidth:1,borderRadius:radius.lg,padding:16,gap:10},
   title:{color:c.text,fontSize:21,fontWeight:"900"},
   heading:{color:c.text,fontSize:17,fontWeight:"800",marginTop:6},
   body:{color:c.text,fontSize:14,lineHeight:19},
@@ -125,7 +125,7 @@ const makeStyles = (c: GuestColors) => StyleSheet.create({
   chartLabel:{flexDirection:"row",flexWrap:"wrap",justifyContent:"space-between",gap:4},
   track:{height:6,borderRadius:6,backgroundColor:c.surfaceMuted,overflow:"hidden"},
   bar:{height:6,borderRadius:6,backgroundColor:c.accent},
-  entry:{borderTopColor:c.border,borderTopWidth:1},
+  entry:{borderTopColor:workoutTableColors(c).rule,borderTopWidth:1},
   food:{flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:10,minHeight:44},
   foodName:{flex:1,fontWeight:"700"},
   details:{backgroundColor:c.surface,padding:10,borderRadius:10,gap:3}

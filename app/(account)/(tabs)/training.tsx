@@ -13,7 +13,7 @@ import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet
 import { importedStrengthBrowse, loadImportedStrength, withAccountStrengthHistory } from "@/lib/strength-history-import";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
-import {FitProgress,FitCompletion,FitDayBar,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
+import {FitProgress,FitCompletion,FitDayBar,FitSwipeDay,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
 import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
 import {fitPlanSlots,type FitPlanSet} from "@/lib/fit-plan-slots";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
@@ -261,7 +261,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
     ]).then(([d,items,manual,strength])=>{
       if(!current||dateWrites.current||busy.current)return;
       setJournal(d);setDiaryReady(true);setTrackSets(manual);setManualSetsReady(true);
-      setManualSetStatus("Manual sets are saved to this account on this device.");
+      setManualSetStatus("");
       if(strength)setImportedStrength(strength);
       if(items)setNativeRows(items);else setDiaryMessage("Imported backup history could not be loaded on this browser.");
     }).catch(()=>{if(current)setDiaryMessage("Could not load dated workouts. Nothing was changed.");});
@@ -627,7 +627,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
         })().catch(()=>{}); // A timer failure must not turn a committed set into a failed save.
       }
       setTrackSets(next);
-      setManualSetStatus("Saved to this account on this device.");
+      setManualSetStatus("");
       return true;
     } catch {
       setManualSetStatus("This change was not saved. Your saved sets were left unchanged; reload before retrying.");
@@ -833,12 +833,16 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   }
 
   function renderLogScreen() {
+    const canChangeDay=!dateBusy&&!manualSetBusy&&!workoutSelection.length;
+    const goPrevious=()=>{if(canChangeDay)openLogDate(toIsoDate(previousDate));};
+    const goNext=()=>{if(canChangeDay)openLogDate(toIsoDate(nextDate));};
     return (
-      <ScreenContainer>
+      <ScreenContainer padded={false}>
+        <FitSwipeDay previous={goPrevious} next={goNext}>
         <FitDayBar label={getRelativeDayLabel(selectedDate)} onToday={()=>openLogDate(localDay())}
           workout={{scope:"account:"+ownerId,date:selectedDateIso,shareRows:browseRows}}
-          previous={{label:"Previous workout date",icon:"chevron-back",action:()=>openLogDate(toIsoDate(previousDate)),disabled:dateBusy}}
-          next={{label:"Next workout date",icon:"chevron-forward",action:()=>openLogDate(toIsoDate(nextDate)),disabled:dateBusy}}
+          previous={{label:"Previous workout date",icon:"chevron-back",action:goPrevious,disabled:!canChangeDay}}
+          next={{label:"Next workout date",icon:"chevron-forward",action:goNext,disabled:!canChangeDay}}
           calendar={{label:"Calendar",icon:"calendar-outline",action:()=>openBrowser()}}
           add={{label:"Add Exercise",icon:"add",action:()=>openLibrary(),disabled:dateBusy||manualSetBusy}}
           menu={[
@@ -893,7 +897,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
         ) : null}
 
         {importedStrengthCards.length?<>
-          {importedStrengthCards.map(([key,group])=><Card key={key} style={styles.workoutTable}>
+          {importedStrengthCards.map(([key,group])=><View key={key} testID="workout-exercise-table" style={styles.workoutTable}>
             <Pressable accessibilityRole="button" accessibilityLabel={group.name}
               onPress={()=>openBrowser("log",{exercise:{key,tab:"Track"}})} style={{gap:5}}>
               <View style={styles.workoutTableHeader}>
@@ -906,7 +910,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
                 <Text style={styles.setRowText}>{row.reps!==undefined?`${row.reps} reps`:row.seconds!==undefined?`${row.seconds} seconds`:row.detail??"Set details unavailable"}</Text>
               </View>)}
             </Pressable>
-          </Card>)}
+          </View>)}
         </>:exactLegacy ? <Card>
           <Text accessibilityRole="header" style={styles.cardTitle}>Imported workout summary on {formatHistoryLabel(selectedDateIso)}</Text>
           <Text style={styles.placeholderText}>This older import has exercises and totals, not individual sets.</Text>
@@ -947,7 +951,6 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
               </Card>
             ) : null}
 
-            <Card>
               {selectedDay.exercises.map((exercise) => {
                 const isSelected = workoutSelection.includes(exercise.id);
                 const sessionKey = makeSessionKey(selectedDateIso, exercise.exerciseName);
@@ -988,9 +991,9 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
                   </View>
                 );
               })}
-            </Card>
           </>
         )}
+        </FitSwipeDay>
       </ScreenContainer>
     );
   }
@@ -1087,7 +1090,6 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
     if (!selectedExercise || !currentSessionKey) return null;
 
     const currentLabel = getRelativeDayLabel(selectedDate);
-    const previousRow = previousHistoryRows[0] ?? null;
 
     const suggested=nextPrompt?.scope===promptScope?selectedDay.exercises.find(e=>e.id===nextPrompt.id):undefined;
     return (
@@ -1107,7 +1109,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
                 try{const next=await saveTimedChange(appStorage,timedScope,currentSessionKey,change);if(alive.current)setTimedHistory(next);return true;}
                 finally{busy.current=false;if(alive.current)setManualSetBusy(false);}
               }}/>:<Text style={styles.placeholderText}>Timed workout history is unavailable.</Text>:<>
-            <Card style={styles.modeBodySpacing}>
+            <View style={styles.trackEntry}>
               <FitNumber label="Weight (lb)" field="Weight" value={weightText}
                 change={value=>setDraftWeight(current=>({...current,[currentSessionKey]:value}))}
                 step={delta=>setDraftWeight(current=>({...current,[currentSessionKey]:String(Math.max(0,(Number.isFinite(currentDraftWeight)?currentDraftWeight:0)+delta))}))}
@@ -1131,12 +1133,12 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
                 </Pressable>}
               </View>
               {currentEditingSetId?<FitListRow name="Cancel edit" onPress={clearTrackDraft}/>:null}
-            </Card>
-            <Card style={styles.workoutTable}>
+            </View>
+            <View testID="track-set-table" style={styles.workoutTable}>
               <Text style={[styles.currentSessionLabel,styles.workoutTableBanner]}>{currentLabel}</Text>
-              <Text style={styles.placeholderText} accessibilityLiveRegion="polite">{manualSetStatus}</Text>
+              {manualSetStatus?<Text style={styles.trackStatus} accessibilityLiveRegion="polite">{manualSetStatus}</Text>:null}
               {!currentSlots.length ? (
-                <Text style={styles.placeholderText}>Enter weight and reps, then save your set.</Text>
+                <Text style={styles.trackStatus}>No sets logged yet.</Text>
               ) : (
                 currentSlots.map((slot,index)=>{
                   const set=slot.set;const plan=slot.plan;const reading=set??(plan?resolvePlan(plan):undefined);
@@ -1153,7 +1155,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
                   </View>;
                 })
               )}
-            </Card>
+            </View>
             </>}
           </ScrollView>
 
@@ -1550,7 +1552,7 @@ const styles = StyleSheet.create({
     lineHeight: 20
   },
   workoutTable: {
-    backgroundColor: table.surface, borderColor: table.edge, borderWidth: 1.5, borderRadius: 5,
+    backgroundColor: table.surface, borderColor: table.edge, borderWidth: 1.5, borderRadius: 5,overflow:"hidden",
   },
   workoutTableHeader: {
     flexDirection:"row",alignItems:"center",paddingHorizontal:8,paddingTop:6,paddingBottom:5,
@@ -1562,13 +1564,12 @@ const styles = StyleSheet.create({
   },
   exerciseCard: {
     backgroundColor:table.surface,borderColor:table.edge,borderWidth:1.5,borderRadius:5,
-    marginVertical:4,paddingHorizontal:8,
+    overflow:"hidden",
   },
   exerciseCardSelected: {
     backgroundColor: colors.surfaceMuted,borderColor: "#88A5FF",
   },
   exerciseCardContent: {
-    paddingVertical: spacing.xs,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -1617,8 +1618,8 @@ const styles = StyleSheet.create({
   },
   exerciseHeaderBar: {
     paddingHorizontal: spacing.md,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.sm
+    paddingTop: 2,
+    paddingBottom: 6
   },
   exerciseHeaderTarget: {width:44,height:44},
   exerciseOptionsButton: {minWidth:44,minHeight:44,alignItems:"center",justifyContent:"center"},
@@ -1678,9 +1679,11 @@ const styles = StyleSheet.create({
   },
   exerciseScrollContent: {
     paddingHorizontal: spacing.md,
-    paddingBottom: 220,
-    gap: spacing.md
+    paddingBottom: 32,
+    gap: 8
   },
+  trackEntry: {gap:6},
+  trackStatus: {color:colors.text,padding:8,fontSize:13},
   dimReferenceCard: {
     opacity: 0.45
   },
@@ -1708,7 +1711,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.sm,
-    paddingVertical: spacing.xs,borderBottomWidth:1,borderBottomColor:table.rule,
+    paddingHorizontal:6,borderBottomWidth:1,borderBottomColor:table.rule,
   },
   currentSetMain: {
     flex: 1,

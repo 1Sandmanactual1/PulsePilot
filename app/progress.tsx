@@ -1,3 +1,4 @@
+import { GuestDefinedPanel } from "@/components/DefinedPanel";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMemo } from "react";
 import { StyleSheet, View, type DimensionValue } from "react-native";
@@ -5,7 +6,7 @@ import { StyleSheet, View, type DimensionValue } from "react-native";
 import { ImportedWeightHistory } from "@/components/WeightHistoryImport";
 import { NutritionReport } from "@/components/NutritionReport";
 import { guestReportRows } from "@/lib/nutrition-report";
-import { GuestAction, GuestCard, GuestFrame, GuestText as Text } from "@/components/GuestFrame";
+import { GuestAction, GuestFrame, GuestText as Text } from "@/components/GuestFrame";
 import { useGuestOverview, weekOverview } from "@/lib/guest-overview";
 import { labelGuestDay } from "@/lib/guest-workout";
 import { radius, type GuestColors } from "@/theme/guest-theme";
@@ -29,7 +30,7 @@ function GuestProgress() {
   return <GuestFrame tab="progress" title="Progress" subtitle="Nutrition and training from your own logs">
     <ImportedWeightHistory />
     <NutritionReport key={day ?? "today"} rows={foodRows} colors={colors} unavailable={food === null} initialDay={day} />
-    <GuestCard>
+    <GuestDefinedPanel>
       <Text accessibilityRole="header" style={styles.heading}>Training activity</Text>
       {workouts === null ? <Text style={styles.muted}>Your saved workouts couldn’t be read.</Text> : workouts === undefined ? <Text style={styles.muted}>Loading workouts…</Text> : <>
         <View style={styles.metrics}>
@@ -45,7 +46,7 @@ function GuestProgress() {
         </> : <Text style={styles.muted}>Complete a logged set in Training to see your activity here.</Text>}
       </>}
       <View style={styles.quick}><GuestAction label="Open Training" icon="barbell-outline" secondary onPress={() => router.replace("/guest")} /></View>
-    </GuestCard>
+    </GuestDefinedPanel>
   </GuestFrame>;
 }
 

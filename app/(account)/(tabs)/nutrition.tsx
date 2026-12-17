@@ -1,9 +1,10 @@
+import { workoutTableColors } from "@/theme/guest-theme";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { BrandedFoodLookup } from "@/components/BrandedFoodLookup";
-import { Card } from "@/components/Card";
+import { DefinedPanel } from "@/components/DefinedPanel";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
 import { accountFoodsForDay, diaryMeals, firstDiaryDay, isDiaryDay, mealLabel } from "@/lib/diary-meals";
@@ -314,7 +315,7 @@ export default function NutritionScreen() {
         description="Choose a day and meal, then log what you ate."
       />
 
-      <Card>
+      <DefinedPanel>
         <Text accessibilityRole="header" style={styles.cardTitle}>Diary date</Text>
         <Text accessibilityLiveRegion="polite" style={styles.body}>{date === today ? "Today · " : ""}{labelGuestDay(date)}</Text>
         <View style={styles.segmentRow}>
@@ -341,9 +342,9 @@ export default function NutritionScreen() {
           style={[styles.reportLink, dateLocked && styles.disabled]}>
           <Text style={styles.reportLinkText}>View nutrition report</Text>
         </Pressable>
-      </Card>
+      </DefinedPanel>
 
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Logged intake vs current targets</Text>
         {!dayFoods.length ? <Text style={styles.helper}>{loading ? "Loading the diary…" : "No entries for this date. Unlogged intake is unknown."}</Text> : <>
         <MacroBar label="Calories" current={dayTotals.calories} target={nutritionTargets.calories} suffix="" />
@@ -351,10 +352,10 @@ export default function NutritionScreen() {
         <MacroBar label="Carbs" current={dayTotals.carbs} target={nutritionTargets.carbsGrams} suffix=" g" />
         <MacroBar label="Fat" current={dayTotals.fat} target={nutritionTargets.fatGrams} suffix=" g" />
         </>}
-      </Card>
+      </DefinedPanel>
 
       {Platform.OS !== "web" ? (
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Barcode quick add</Text>
         <Text style={styles.body}>
           This is the first built-in barcode flow. For now, PulsePilot matches against its own barcode library and can
@@ -371,10 +372,10 @@ export default function NutritionScreen() {
           <Text style={styles.addButtonText}>Lookup barcode</Text>
         </Pressable>
         {barcodeMessage ? <Text style={styles.helper}>{barcodeMessage}</Text> : null}
-      </Card>
+      </DefinedPanel>
       ) : null}
 
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Log food in PulsePilot</Text>
         <Text style={styles.body}>Logging to {mealLabel(form.meal)} on {labelGuestDay(date)}</Text>
         <View style={styles.segmentRow}>
@@ -454,9 +455,9 @@ export default function NutritionScreen() {
           <Text style={styles.smallActionText}>Cancel food entry</Text>
         </Pressable> : null}
         {foodNotice ? <Text accessibilityLiveRegion="polite" style={styles.body}>{foodNotice}</Text> : null}
-      </Card>
+      </DefinedPanel>
 
-      <Card>
+      <DefinedPanel>
         <Text accessibilityRole="header" style={styles.cardTitle}>Foods logged for {labelGuestDay(date)}</Text>
         {dayFoods.map((entry) => (
           <View key={entry.id} style={styles.foodRow}>
@@ -476,9 +477,9 @@ export default function NutritionScreen() {
             </View>
           </View>
         ))}
-      </Card>
+      </DefinedPanel>
 
-      {undatedFoods.length && !loading ? <Card>
+      {undatedFoods.length && !loading ? <DefinedPanel>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: showUndated }} aria-expanded={showUndated}
           onPress={() => setShowUndated(!showUndated)} style={styles.smallAction}>
           <Text style={styles.smallActionText}>{showUndated ? "Hide" : "Show"} entries without a usable date ({undatedFoods.length})</Text>
@@ -492,9 +493,9 @@ export default function NutritionScreen() {
             </View>
           </View>)}
         </> : null}
-      </Card> : null}
+      </DefinedPanel> : null}
 
-      <Card>
+      <DefinedPanel>
         <Text accessibilityRole="header" style={styles.cardTitle}>More diary tools</Text>
         <View style={styles.goalRow}>
           {([
@@ -509,10 +510,10 @@ export default function NutritionScreen() {
             </Pressable>
           ))}
         </View>
-      </Card>
+      </DefinedPanel>
 
       {diaryTools === "targets" ? <>
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Goal selection</Text>
         <Text style={styles.body}>
           This goal now drives both nutrition suggestions and training recommendations inside PulsePilot.
@@ -530,10 +531,10 @@ export default function NutritionScreen() {
             </Pressable>
           ))}
         </View>
-      </Card>
+      </DefinedPanel>
 
       {profile.goal === "fatloss" ? (
-        <Card>
+        <DefinedPanel>
           <Text style={styles.cardTitle}>Cutting / weight-loss planner</Text>
           <Text style={styles.body}>
             Current weight is tracked in PulsePilot automatically. Goal weight and timeframe are optional. If you fill
@@ -686,10 +687,10 @@ export default function NutritionScreen() {
               target.
             </Text>
           )}
-        </Card>
+        </DefinedPanel>
       ) : null}
 
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Custom targets</Text>
         <Text style={styles.helper}>
           Auto target suggestion for {getGoalLabel(profile.goal)} at {profile.currentWeightLb} lb: {autoTargets.calories} cal /
@@ -734,12 +735,12 @@ export default function NutritionScreen() {
         <Pressable onPress={handleSaveTargets} style={styles.addButton}>
           <Text style={styles.addButtonText}>Save nutrition targets</Text>
         </Pressable>
-      </Card>
+      </DefinedPanel>
 
       </> : null}
 
       {diaryTools === "saved" ? <>
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Saved foods</Text>
         <Text style={styles.body}>Adds go to {mealLabel(form.meal)} on {labelGuestDay(date)}.</Text>
         {savedFoods.map((food) => (
@@ -755,9 +756,9 @@ export default function NutritionScreen() {
             </Pressable>
           </View>
         ))}
-      </Card>
+      </DefinedPanel>
 
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Saved meals</Text>
         <Text style={styles.body}>Adds go to {mealLabel(form.meal)} on {labelGuestDay(date)}.</Text>
         <TextInput
@@ -795,9 +796,9 @@ export default function NutritionScreen() {
             </View>
           </View>
         ))}
-      </Card>
+      </DefinedPanel>
 
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Recipe builder</Text>
         <Text style={styles.body}>Adds go to {mealLabel(form.meal)} on {labelGuestDay(date)}.</Text>
         <Text style={styles.body}>
@@ -838,12 +839,12 @@ export default function NutritionScreen() {
             </Pressable>
           </View>
         ))}
-      </Card>
+      </DefinedPanel>
 
       </> : null}
 
       {diaryTools === "progress" ? <>
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Weight logging and trend</Text>
         <Text style={styles.body}>PulsePilot now owns the weight log directly and uses it for nutrition coaching.</Text>
         <TextInput
@@ -872,12 +873,12 @@ export default function NutritionScreen() {
             );
           })}
         </View>
-      </Card>
+      </DefinedPanel>
 
       </> : null}
 
       {diaryTools === "plan" ? <>
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Day-by-day meal plan</Text>
         {dailyMealPlan.map((day) => (
           <View key={day.dayLabel} style={styles.dayRow}>
@@ -891,7 +892,7 @@ export default function NutritionScreen() {
             ))}
           </View>
         ))}
-      </Card>
+      </DefinedPanel>
       </> : null}
     </ScreenContainer>
   );
@@ -1078,14 +1079,14 @@ const styles = StyleSheet.create({
   },
   foodRow: {
     alignItems: "center",
-    borderTopColor: colors.border,
+    borderTopColor: workoutTableColors(colors).rule,
     borderTopWidth: 1,
     flexDirection: "row",
     gap: spacing.sm,
     paddingTop: spacing.sm
   },
   savedMealCard: {
-    borderTopColor: colors.border,
+    borderTopColor: workoutTableColors(colors).rule,
     borderTopWidth: 1,
     gap: spacing.sm,
     paddingTop: spacing.sm

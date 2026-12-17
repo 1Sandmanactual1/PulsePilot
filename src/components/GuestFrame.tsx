@@ -13,7 +13,7 @@ type Icon = ComponentProps<typeof Ionicons>["name"];
 export type GuestTab = "today" | "diary" | "training" | "progress";
 
 const tabs = [
-  { id: "today", title: "Today", href: "/", icon: "sunny-outline", active: "sunny" },
+  { id: "today", title: "Today", href: "/guest-today", icon: "sunny-outline", active: "sunny" },
   { id: "diary", title: "Diary", href: "/food-log", icon: "book-outline", active: "book" },
   { id: "training", title: "Training", href: "/guest", icon: "barbell-outline", active: "barbell" },
   { id: "progress", title: "Progress", href: "/progress", icon: "stats-chart-outline", active: "stats-chart" }

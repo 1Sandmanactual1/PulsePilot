@@ -1,14 +1,15 @@
+import { GuestDefinedPanel } from "@/components/DefinedPanel";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, View, type DimensionValue } from "react-native";
 
-import { GuestAction, GuestCard, GuestFrame, GuestText as Text } from "@/components/GuestFrame";
+import { GuestAction, GuestFrame, GuestText as Text } from "@/components/GuestFrame";
 import { useGuestAppearance } from "@/components/GuestAppearance";
 import { foodForDay } from "@/lib/guest-food";
 import { guestNumber, useGuestOverview } from "@/lib/guest-overview";
 import { labelGuestDay, localDay, stepGuestDay } from "@/lib/guest-workout";
-import { radius, type GuestColors } from "@/theme/guest-theme";
+import { radius, workoutTableColors, type GuestColors } from "@/theme/guest-theme";
 
 function weekday(day: string) {
   return new Date(`${day}T12:00:00Z`).getUTCDay();
@@ -42,7 +43,7 @@ export function GuestToday() {
   const remaining = target === null ? null : target - loggedAmount;
   const rate = target && target > 0 ? Math.min(100, 100 * loggedAmount / target) : 0;
   return <GuestFrame tab="today" title="Today" subtitle={labelGuestDay(date)} entryDate={date}>
-    <GuestCard style={styles.weekCard}>
+    <GuestDefinedPanel style={styles.weekCard}>
       <View style={styles.weekHeader}>
         <Pressable accessibilityRole="button" accessibilityLabel="Previous week" onPress={() => setWeek(offset(showingWeek, -7))} style={styles.weekArrow}>
           <Ionicons name="chevron-back" size={18} color={colors.accent} />
@@ -66,7 +67,7 @@ export function GuestToday() {
           <Text style={[styles.weekNumeric, day === date && styles.weekSelectedText]}>{Number(day.slice(8))}</Text>
         </Pressable>)}
       </View>
-    </GuestCard>
+    </GuestDefinedPanel>
     <View style={styles.hero}>
       <View style={styles.heroBadge}><Ionicons name="nutrition-outline" color={colors.heroMuted} size={18} /><Text style={styles.heroEyebrow}>YOUR DAILY DIARY</Text></View>
       <Text style={styles.heroValue}>{logged ? guestNumber.format(loggedAmount) : "–"} <Text style={styles.heroUnit}>kcal</Text></Text>
@@ -82,7 +83,7 @@ export function GuestToday() {
       <GuestAction label="Log food" icon="add-circle-outline" onPress={() => router.push({ pathname: "/food-log", params: { entry: "food", day: chosenDay ?? localDay(), visit: String(Date.now()) } })} />
       <GuestAction label="Log exercise" icon="barbell-outline" secondary onPress={() => router.push({ pathname: "/guest", params: { start: "exercise", day: chosenDay ?? localDay(), visit: String(Date.now()) } })} />
     </View>
-    <GuestCard>
+    <GuestDefinedPanel>
       <View style={styles.sectionTitle}>
         <View style={styles.smallIcon}><Ionicons name="restaurant-outline" size={22} color={colors.accentDark} /></View>
         <View><Text style={styles.sectionLabel}>{date === today ? "Food today" : "Food on this date"}</Text><Text style={styles.support}>Protein, carbs & fat</Text></View>
@@ -96,15 +97,15 @@ export function GuestToday() {
           <Text style={styles.support}>{label}</Text><Text style={styles.macroValue}>{guestNumber.format(Number(amount))} g</Text>
         </View>)}
       </View> : <Text style={styles.support}>{food === null ? "Your saved diary couldn’t be read." : food === undefined ? "Loading…" : "Your entries will show here after you log food."}</Text>}
-    </GuestCard>
-    <GuestCard>
+    </GuestDefinedPanel>
+    <GuestDefinedPanel>
       <View style={styles.sectionTitle}>
         <View style={styles.smallIcon}><Ionicons name="barbell-outline" size={22} color={colors.accentDark} /></View>
         <View><Text style={styles.sectionLabel}>{date === today ? "Training today" : "Training on this date"}</Text>
         <Text style={styles.support}>{completed === undefined ? workouts === null ? "Workout log unavailable" : "Loading…" :
           `${completed.length} completed ${completed.length === 1 ? "set" : "sets"}`}</Text></View>
       </View>
-    </GuestCard>
+    </GuestDefinedPanel>
     <Text style={styles.footer}><Ionicons name="lock-closed-outline" size={13} />  Guest logs stay in this browser or app. They don’t sync.</Text>
   </GuestFrame>;
 }
@@ -137,8 +138,8 @@ const makeStyles = (colors: GuestColors) => StyleSheet.create({
   smallIcon: { backgroundColor: colors.accentSoft, padding: 9, borderRadius: radius.sm },
   sectionLabel: { color: colors.text, fontSize: 17, fontWeight: "900" },
   support: { color: colors.muted, fontSize: 14, lineHeight: 20 },
-  macros: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  macro: { flex: 1, minWidth: 77, padding: 8, borderRadius: radius.sm, backgroundColor: colors.surface, gap: 3 },
+  macros: { flexDirection: "row", flexWrap: "wrap", gap: 6, borderTopWidth: 1, borderTopColor: workoutTableColors(colors).rule, paddingTop: 6 },
+  macro: { flex: 1, minWidth: 77, paddingVertical: 4, gap: 3 },
   macroValue: { color: colors.text, fontSize: 19, fontWeight: "900" },
   footer: { color: colors.muted, fontSize: 12, textAlign: "center" }
 });

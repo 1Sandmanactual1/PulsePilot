@@ -2,7 +2,7 @@ import { useRouter } from "expo-router";
 import { useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
-import { Card } from "@/components/Card";
+import { DefinedPanel } from "@/components/DefinedPanel";
 import { Pill } from "@/components/Pill";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
@@ -188,16 +188,16 @@ export default function TodayScreen() {
         description="Pick up your workout, food diary, or progress from here."
       />
 
-      <Card>
+      <DefinedPanel>
         <View style={styles.goalRow}>
           {([{label:"Open training",path:"/training"},{label:"Open food diary",path:"/nutrition"},{label:"View progress",path:"/insights"}] as const).map(item =>
             <Pressable key={item.path} accessibilityRole="button" onPress={() => openDashboardTab(item.path)} style={styles.goalButton}>
               <Text style={styles.goalButtonText}>{item.label}</Text>
             </Pressable>)}
         </View>
-      </Card>
+      </DefinedPanel>
 
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Device data</Text>
         <Text style={styles.body}>
           {liveGarmin
@@ -208,9 +208,9 @@ export default function TodayScreen() {
           <Pill label={liveGarmin ? "Saved Garmin data" : "Live sync unavailable"} tone={liveGarmin ? "success" : "accent"} />
           <Pill label={`Goal: ${getGoalLabel(profile.goal)}`} />
         </View>
-      </Card>
+      </DefinedPanel>
 
-      <Card>
+      <DefinedPanel>
         <Text style={styles.scoreLabel}>Readiness</Text>
         <Text style={styles.scoreValue}>{liveGarmin ? vitals.bodyBattery : "--"}</Text>
         <View style={styles.pillRow}>
@@ -219,9 +219,9 @@ export default function TodayScreen() {
           {liveGarmin ? <Pill label={`${vitals.steps.toLocaleString()} steps`} /> : null}
         </View>
         {!liveGarmin ? <Text style={styles.helper}>No recovery score is shown without recorded device data.</Text> : null}
-      </Card>
+      </DefinedPanel>
 
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Goal engine</Text>
         <Text style={styles.body}>{goalSummary.summary}</Text>
         <View style={styles.pillRow}>
@@ -242,17 +242,17 @@ export default function TodayScreen() {
             </Pressable>
           ))}
         </View>
-      </Card>
+      </DefinedPanel>
 
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Latest recovery read</Text>
         <StatRow label="Heart rate" value={liveGarmin ? `${vitals.restingHeartRate} bpm` : "No device data"} />
         <StatRow label="Stress" value={liveGarmin ? vitals.stressLevel : "No device data"} />
         <StatRow label="Pulse ox" value={liveGarmin ? `${vitals.pulseOx}%` : "No device data"} />
         <StatRow label="Calories burned" value={liveGarmin ? `${vitals.caloriesBurned}` : "No device data"} />
-      </Card>
+      </DefinedPanel>
 
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Daily + weekly averages</Text>
         {liveGarmin && averages ? (
           <>
@@ -264,17 +264,17 @@ export default function TodayScreen() {
         ) : (
           <Text style={styles.body}>No device history is available. Live device sync is not available here.</Text>
         )}
-      </Card>
+      </DefinedPanel>
 
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Hydration coach</Text>
         <Text style={styles.body}>{hydrationGuidance}</Text>
         <Text style={styles.smallText}>
           Prompt mode: {preferences.hydration.enabled ? preferences.hydration.mode : "off"}.
         </Text>
-      </Card>
+      </DefinedPanel>
 
-      <Card>
+      <DefinedPanel>
         <Text style={styles.cardTitle}>Plan editor</Text>
         <Text style={styles.body}>
           Preview a workout or meal-plan change before saving it. For separate coaching questions, tap Coach in the center of the bottom bar.
@@ -313,7 +313,7 @@ export default function TodayScreen() {
         <Pressable onPress={handleCoachSend} style={styles.coachSend}>
           <Text style={styles.coachSendText}>Preview plan change</Text>
         </Pressable>
-      </Card>
+      </DefinedPanel>
     </ScreenContainer>
   );
 }

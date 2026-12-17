@@ -12,7 +12,7 @@ import {FitTimedTrack} from "@/components/FitTimedTrack";
 import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,timedSetKey,type TimedChange,type TimedHistory} from "@/lib/fit-timed-sets";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
-import {FitProgress,FitCompletion,FitDayBar,FitEmpty,FitListRow,FitTrackTabs,FitRestTimer,FitCommand,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
+import {FitProgress,FitCompletion,FitDayBar,FitSwipeDay,FitEmpty,FitListRow,FitTrackTabs,FitRestTimer,FitCommand,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
 import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
 import {fitPlanSlots,type FitPlanSet} from "@/lib/fit-plan-slots";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
@@ -21,7 +21,7 @@ import {loadGuestActivities} from "@/lib/account-activity-history";
 import {GuestApple} from "@/components/GuestApple";
 import {GuestFit} from "@/components/GuestFit";
 import {GuestTcx} from "@/components/GuestTcx";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppState, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useFocusEffect,useLocalSearchParams,useRouter } from "expo-router";
@@ -215,7 +215,6 @@ function GuestScreen() {
   useEffect(()=>setLimit(40),[query,category]);
   const results = useMemo(() => !search && !category ? featured : catalog.filter((entry) => (!category || entry.category === category) &&
     (!search || [entry.name, ...entry.aliases].some((name) => name.toLowerCase().includes(search)))), [search, category]);
-  const completedToday = dayRows.filter((row) => row.completed !== false).length;
 
   async function persist(key: string, next: unknown, done: () => void,compareLedger=false) {
     if (readStatus !== "ready" || savingRef.current || (key === GUEST_TRAINING_KEY && layoutUnavailable)) return false;
@@ -461,7 +460,7 @@ function GuestScreen() {
     const cardio=entry?guestTimedMode(id):undefined;
     const intervals=cardio&&entry?[...(training.copied?.[date]?.[id]?.timed??[]),...(timedHistory[timedSetKey(date,entry.name)]??[])]:[];
     const selectedForGroup = activeSelection?.includes(id) ?? false;
-    return <View key={id} testID="workout-exercise-table" style={[styles.setRow,{borderWidth:1.5,borderRadius:5,paddingHorizontal:8,borderColor:selectedForGroup?colors.action:table.edge,backgroundColor:table.surface,marginVertical:4}]}>
+    return <View key={id} testID="workout-exercise-table" style={[styles.dayExercise,{borderColor:selectedForGroup?colors.action:table.edge,backgroundColor:table.surface}]}>
       <View style={{flexDirection:"row",alignItems:"center",borderBottomWidth:1,borderColor:table.rule,backgroundColor:table.header,paddingHorizontal:5}}>
        <View style={{flex:1}}><FitListRow name={activeSelection?(groupedIds.has(id)?`${name} already grouped`:`${selectedForGroup?"Deselect":"Select"} ${name}`):name}
         selected={selectedForGroup} disabled={Boolean(activeSelection&&(groupedIds.has(id)||layoutDisabled))}
@@ -471,9 +470,9 @@ function GuestScreen() {
         }}/></View>
        <FitProgress done={cardio?intervals.filter(row=>row.complete).length:sets.filter(row=>row.completed!==false).length} total={cardio?intervals.length:guestSlots(id,date).length}/>
       </View>
-      {cardio?intervals.map((interval,i)=><View key={interval.id} style={{flexDirection:"row",justifyContent:"space-between",paddingVertical:5,borderBottomWidth:1,borderBottomColor:table.rule}}>
+      {cardio?intervals.map((interval,i)=><View key={interval.id} style={{flexDirection:"row",justifyContent:"space-between",paddingHorizontal:8,paddingVertical:5,borderBottomWidth:1,borderBottomColor:table.rule}}>
         <Text style={styles.body}>{i+1}</Text><Text style={styles.body}>{interval.meters===undefined?"":timedDistance(interval.meters,"mi")+" mi"}</Text><Text style={styles.body}>{formatTimedDuration(interval.seconds)}</Text>
-      </View>):guestSlots(id,date).map((slot,i)=><View key={slot.id} style={{flexDirection:"row",justifyContent:"space-between",gap:16,paddingVertical:5,borderBottomWidth:1,borderBottomColor:table.rule}}>
+      </View>):guestSlots(id,date).map((slot,i)=><View key={slot.id} style={{flexDirection:"row",justifyContent:"space-between",gap:16,paddingHorizontal:8,paddingVertical:5,borderBottomWidth:1,borderBottomColor:table.rule}}>
         <Text style={styles.body}>{i+1}</Text>
         <Text style={styles.body}>{slot.set?`${formatFitWeight(slot.set.weight)} ${slot.set.unit}`:slot.plan?.weight!==undefined?`${formatFitWeight(slot.plan.weight)} ${slot.plan.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${formatFitWeight(slot.plan.weightLb)} lb`}</Text>
         <Text style={styles.body}>{slot.set?`${slot.set.reps} reps`:slot.plan?.reps===undefined?"Use previous reps":`${slot.plan.reps} reps`}</Text>
@@ -623,7 +622,9 @@ function GuestScreen() {
       {readStatus === "error" ? <Text style={styles.alert} accessibilityRole="alert">Guest workout storage could not be read. No records were changed.</Text> : null}
       {layoutUnavailable ? <Text style={styles.alert} accessibilityRole="alert">Exercise order and routines could not be loaded. Existing set history is still shown if available; routine and exercise-list changes are off.</Text> : null}
 
-      {mode === "log" ? <>
+      {mode === "log" ? <FitSwipeDay
+        previous={()=>{if(!dateLocked&&!activeSelection)chooseDay(stepGuestDay(date,-1));}}
+        next={()=>{if(!dateLocked&&!activeSelection&&date<today)chooseDay(stepGuestDay(date,1));}}>
         <FitDayBar label={date===today?"Today":labelGuestDay(date)} onToday={()=>chooseDay(localDay())}
           workout={{scope:"guest",date,shareRows:browseRows}}
           previous={{label:"Previous day",icon:"chevron-back",action:()=>chooseDay(stepGuestDay(date,-1)),disabled:dateLocked}}
@@ -641,8 +642,7 @@ function GuestScreen() {
         {readStatus==="ready"&&!exerciseOrder.length&&!importedSelectedDay.length?<FitEmpty
           start={{label:"Start New Workout",icon:"add",action:enterExerciseLibrary,disabled:layoutDisabled}}
           copy={{label:"Copy Previous Workout",icon:"copy-outline",action:startCopy,disabled:saveDisabled}}/>:null}
-        {exerciseOrder.length?<Card>
-          <Text style={styles.muted}>{completedToday} completed {completedToday === 1 ? "set" : "sets"} for this day</Text>
+        {exerciseOrder.length?<>
           {exerciseOrder.filter((id) => !groupedIds.has(id)).length >= 2 && !activeSelection ?
             <Action label="Group exercises into a superset" disabled={layoutDisabled} onPress={() => {
               setNotice(""); setGroupOnDay(date); setGroupSelection([]);
@@ -654,19 +654,20 @@ function GuestScreen() {
               <Action label="Cancel grouping" disabled={saving} onPress={() => { setGroupSelection(null); setGroupOnDay(null); setNotice(""); }} />
             </View>
           </> : null}
-          {groups.map((group, index) => <View key={group.id} style={styles.superset}>
+          {groups.map((group, index) => <Fragment key={group.id}>
+            <View style={styles.split}>
             <Text accessibilityRole="header" style={styles.heading}>{`Superset ${index + 1}`}</Text>
             <Action label={`Ungroup superset ${index + 1}`} disabled={layoutDisabled || Boolean(activeSelection)} onPress={() => ungroup(group.id)} />
+            </View>
             {group.exerciseIds.map(exerciseRow)}
-          </View>)}
+          </Fragment>)}
           {exerciseOrder.filter((id) => !groupedIds.has(id)).map(exerciseRow)}
-        </Card>:null}
+        </>:null}
         {noticeView}
-        {importedSelectedDay.length?<Card>
-          <Text accessibilityRole="header" style={styles.heading}>Imported workout</Text>
+        {importedSelectedDay.length?<>
           {Array.from(new Set(importedSelectedDay.map(item=>item.name))).map(name=>{
             const items=importedSelectedDay.filter(item=>item.name===name);
-            return <View key={name} style={[styles.setRow,{borderWidth:1.5,borderRadius:5,paddingHorizontal:8,borderColor:table.edge,backgroundColor:table.surface}]}>
+            return <View key={name} testID="workout-exercise-table" style={[styles.dayExercise,{borderColor:table.edge,backgroundColor:table.surface}]}>
               <View style={{flexDirection:"row",alignItems:"center"}}>
                 <View style={styles.flex}><Action label={name} accessibilityLabel={`Review imported ${name}`} onPress={()=>{
                   setReviewExercise({key:exerciseKey(name),tab:"Track"});setReviewDate(undefined);setReturnTo("log");setMode("calendar");
@@ -682,9 +683,9 @@ function GuestScreen() {
               ].filter(Boolean).join(" · ")||"Workout entry"}</Text>)}
             </View>;
           })}
-        </Card>:null}
+        </>:null}
         {Platform.OS==="web"&&showImportedHistory ? <Card><NativeFitNotes accountId="guest" mode="history" store={guestNativeStore}/><GuestTcx mode="history"/><GuestFit mode="history"/><GuestApple mode="history"/></Card> : null}
-      </> : null}
+      </FitSwipeDay> : null}
 
       {mode === "library" ? <Card>
         <FitPickerHeader title={category??"All Exercises"} back={{
@@ -730,7 +731,7 @@ function GuestScreen() {
           </View>:null}/>
       </Card>:null}
 
-      {mode === "exercise" && exerciseId ? <Card>
+      {mode === "exercise" && exerciseId ? <View style={styles.trackContent}>
         {exerciseHeader()}
         {nextPrompt?.scope===promptScope&&byId.has(nextPrompt.id)?<FitNextExercise name={byId.get(nextPrompt.id)!.name}
           stay={()=>setNextPrompt(null)} open={()=>{setNextPrompt(null);openExercise(nextPrompt.id);}}/>:null}
@@ -748,13 +749,6 @@ function GuestScreen() {
               try{setTimedHistory(await saveTimedChange(appStorage,"guest",currentTimedKey,change));return true;}
               finally{savingRef.current=false;setSaving(false);}
             }}/>:<Text style={styles.body}>Timed workout history is unavailable.</Text>:selected ? <>
-            <View style={styles.trackHeader}>
-              <Text accessibilityRole="header" style={styles.heading}>{editing ? "Edit set" : "New set"}</Text>
-              <View style={styles.row}>
-                <Action label="lb" disabled={saving} onPress={() => selectDraftUnit("lb")} selected={unit === "lb"} />
-                <Action label="kg" disabled={saving} onPress={() => selectDraftUnit("kg")} selected={unit === "kg"} />
-              </View>
-            </View>
             {pendingUnit ? <View style={styles.unitNotice}>
               <Text style={styles.muted}>Switching to {pendingUnit} will clear the typed weight so it is not relabeled. Logged sets will not change.</Text>
               <View style={styles.row}>
@@ -762,7 +756,10 @@ function GuestScreen() {
                 <Action label="Keep current unit" disabled={saving} onPress={() => setPendingUnit(null)} />
               </View>
             </View> : null}
-            <StepField field="weight" label={`Weight (${unit})`} value={weight} unit={unit}
+            <StepField unitActions={<View style={styles.unitActions}>
+                 <Action compact label="lb" disabled={saving} onPress={() => selectDraftUnit("lb")} selected={unit === "lb"} />
+                 <Action compact label="kg" disabled={saving} onPress={() => selectDraftUnit("kg")} selected={unit === "kg"} />
+               </View>} field="weight" label={`Weight (${unit})`} value={weight} unit={unit}
               onChange={(value) => changeField("weight", value)} disabled={saving || Boolean(pendingUnit)} />
             <StepField field="reps" label="Reps" value={reps}
               onChange={(value) => changeField("reps", value)} disabled={saving || Boolean(pendingUnit)} />
@@ -776,17 +773,17 @@ function GuestScreen() {
               {editing ? <Action label="Cancel edit" disabled={saving} onPress={() => { clearDraft(); setNotice(""); }} /> : null}
             </View>
           </> : null}
-          {!currentTimedMode&&guestSlots(exerciseId,date).map((slot,index)=>{
+          {!currentTimedMode&&guestSlots(exerciseId,date).length>0?<View testID="track-set-table" style={[styles.trackSetTable,{borderColor:table.edge,backgroundColor:table.surface}]}>{guestSlots(exerciseId,date).map((slot,index)=>{
             const row=slot.set;const plan=slot.plan?guestPlanValues(exerciseId,slot.plan):undefined;
-            return <View key={slot.id} style={styles.setRow}>
-            <View style={styles.row}>
+            return <View key={slot.id} style={styles.trackSetRow}>
+            <View style={styles.trackSetLine}>
               {row?<FitSetNote value={row.notes} disabled={dateLocked||saveDisabled} onSave={async note=>{
                 const next=rows.map(r=>r.id===row.id?{...r,notes:note||undefined}:r);
                 return (await persist(GUEST_WORKOUT_KEY,next,()=>setRows(next)))===true;
               }}/>:null}
               <Pressable accessibilityRole="button" accessibilityLabel={`Edit set ${index+1}`} disabled={dateLocked||!selected}
                 style={styles.flex} onPress={()=>editGuestSlot(slot)}>
-                {row?<SetLine row={row} number={index+1}/>:<Text style={styles.body}>{index+1} · {plan?.weight===undefined?"Set weight":`${Number(plan.weight.toFixed(2))} ${plan.unit}`} · {plan?.reps===undefined?"Set reps":`${plan.reps} reps`}</Text>}
+                {row?<SetLine row={row} number={index+1} compact/>:<Text style={styles.body}>{index+1} · {plan?.weight===undefined?"Set weight":`${Number(plan.weight.toFixed(2))} ${plan.unit}`} · {plan?.reps===undefined?"Set reps":`${plan.reps} reps`}</Text>}
               </Pressable>
               <FitCompletion number={index+1} complete={!!row&&row.completed!==false} disabled={dateLocked||saveDisabled} onPress={()=>completeGuestSlot(slot)}/>
             </View>
@@ -795,16 +792,16 @@ function GuestScreen() {
               <Action label="Cancel removal" disabled={saving} onPress={()=>setPendingDelete(null)}/>
               <Action label="Confirm removal" disabled={dateLocked||saveDisabled} onPress={()=>saveRows(rows.filter(r=>r.id!==row.id),()=>{setPendingDelete(null);clearDraft();setNotice("Set removed.");})}/>
             </View>:null}
-          </View>;})}
+          </View>;})}</View>:null}
 
         {noticeView}
-      </Card> : null}
+      </View> : null}
 
     </GuestFrame>
   );
 }
 
-function SetLine({ row, number }: { row: GuestSet; number: number }) {
+function SetLine({ row, number, compact }: { row: GuestSet; number: number; compact?:boolean }) {
   const { colors } = useGuestAppearance();
   const styles = makeStyles(colors);
   const complete = row.completed !== false;
@@ -812,19 +809,19 @@ function SetLine({ row, number }: { row: GuestSet; number: number }) {
     <Text style={styles.setNumber}>{number}</Text>
     <View style={styles.setReading}>
       <Text style={styles.setValue}>{setText(row)}</Text>
-      {row.notes ? <Text style={styles.muted}>{row.notes}</Text> : null}
-      <View style={styles.setStatus}>
+      {!compact&&row.notes ? <Text style={styles.muted}>{row.notes}</Text> : null}
+      {!compact?<View style={styles.setStatus}>
         <Ionicons aria-hidden name={complete ? "checkmark-circle" : "ellipse-outline"}
           color={complete ? colors.success : colors.muted} size={16} />
         <Text style={styles.setStatusText}>{complete ? "Complete" : "Not complete"}</Text>
-      </View>
+      </View>:null}
     </View>
   </View>;
 }
 
-function StepField({ field, label, value, unit, onChange, disabled }: {
+function StepField({ field, label, value, unit, onChange, disabled, unitActions }: {
   field: "weight" | "reps"; label: string; value: string; unit?: GuestSet["unit"];
-  onChange: (value: string) => void; disabled: boolean;
+  onChange: (value: string) => void; disabled: boolean; unitActions?:ReactNode;
 }) {
   const { colors } = useGuestAppearance();
   const styles = makeStyles(colors);
@@ -832,7 +829,7 @@ function StepField({ field, label, value, unit, onChange, disabled }: {
   const higher = stepGuestDraft(value, field, 1);
   const unitLabel = unit ? `weight by 1 ${unit}` : "reps by 1";
   return <View style={styles.stepField}>
-    <Text style={styles.fieldLabel}>{label}</Text>
+    <View style={styles.fieldCaption}><Text style={styles.fieldLabel}>{label}</Text>{unitActions}</View>
     <View style={styles.stepControls}>
       <Action label={`Decrease ${unitLabel}`} icon="remove" iconOnly
         disabled={disabled || lower === null} onPress={() => { if (lower !== null) onChange(lower); }} />
@@ -879,9 +876,15 @@ const makeStyles = (colors: GuestColors) => StyleSheet.create({
   button: { minHeight: 44, borderRadius: radius.sm, justifyContent: "center", flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: colors.surfaceMuted, paddingVertical: 8, paddingHorizontal: 12 },
   tight: { paddingHorizontal: 0, alignItems: "center" },
   compact: { paddingHorizontal: 7 },
-  trackHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 },
+  dayExercise: {borderWidth:1.5,borderRadius:5,overflow:"hidden"},
+  trackContent: {gap:8},
+  trackSetTable: {borderRadius:5,borderWidth:1.5,overflow:"hidden"},
+  trackSetRow: {borderTopWidth:1,borderTopColor:colors.border,paddingHorizontal:4},
+  trackSetLine: {flexDirection:"row",alignItems:"center",gap:4},
+  fieldCaption: {flexDirection:"row",justifyContent:"space-between",alignItems:"center"},
+  unitActions: {flexDirection:"row",gap:4},
   unitNotice: { padding: 10, borderRadius: radius.sm, backgroundColor: colors.accentSoft, gap: 7 },
-  stepField: { gap: 4 },
+  stepField: { gap: 0 },
   fieldLabel: { color: colors.muted, fontSize: 13, fontWeight: "800" },
   stepControls: { flexDirection: "row", alignItems: "center", gap: 7 },
   stepButton: { minWidth: 44, paddingHorizontal: 8 },
