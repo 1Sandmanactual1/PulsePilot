@@ -8,8 +8,8 @@ import {FitCopyWorkout} from "@/components/FitCopyWorkout";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import {FitHistoryActions,type FitHistoryActionsProps} from "@/components/FitHistoryActions";
 import {appStorage} from "@/lib/storage";
-import {useEffect,useMemo,useRef,useState} from "react";
-import {Modal,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from "react-native";
+import {useEffect,useMemo,useRef,useState,type ReactNode} from "react";
+import {Modal,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,type GestureResponderEvent,type ViewStyle} from "react-native";
 import {FitExerciseHeader,FitTrackTabs} from "@/components/FitTrainingShell";
 import {FitImportedTrack} from "@/components/FitImportedTrack";
 import type {NativeStrengthChange} from "@/lib/fitnotes-native-browser";
@@ -51,6 +51,33 @@ function Dots({categories}:{categories:string[]}){
   const s=useBrowserStyles();
   return <View testID="calendar-category-dots" style={s.dots}>{categories.map(x=><View key={x} testID="calendar-category-dot" style={[s.dot,{backgroundColor:categoryColor[x]??colors.action}]}/>)}</View>;
 }
+/** Observe this panel's touch without taking the responder from the calendar
+ * grid, exercise buttons or vertical scrolling. */
+function CalendarPanelSwipe({previous,next,children}:{previous:()=>void;next:()=>void;children:ReactNode}){
+ const start=useRef<{id:string;x:number;y:number}|null>(null);
+ const cancel=()=>{start.current=null;};
+ function begin(event:GestureResponderEvent){
+   const touches=event.nativeEvent.touches;
+   const touch=touches[0];
+   start.current=touches.length===1&&touch?{id:touch.identifier,x:touch.pageX,y:touch.pageY}:null;
+ }
+ function move(event:GestureResponderEvent){
+   const from=start.current;
+   const touch=event.nativeEvent.touches[0];
+   if(from&&(!touch||event.nativeEvent.touches.length!==1||touch.identifier!==from.id||Math.abs(touch.pageY-from.y)>25))cancel();
+ }
+ function end(event:GestureResponderEvent){
+   const from=start.current;
+   cancel();
+   const touch=event.nativeEvent.changedTouches[0];
+   if(!from||!touch||touch.identifier!==from.id||event.nativeEvent.touches.length!==0)return;
+   const dx=touch.pageX-from.x,dy=touch.pageY-from.y;
+   if(Math.abs(dx)<55||Math.abs(dy)>25)return;
+   if(dx>0)previous();else next();
+ }
+ return <View onTouchStart={begin} onTouchMove={move} onTouchEnd={end} onTouchCancel={cancel}
+   style={Platform.OS==="web"?({touchAction:"pan-y pinch-zoom"} as ViewStyle):undefined}>{children}</View>;
+}
 export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,incomplete=false,initialMode="month",initialBackLabel,initialExercise,initialReviewDate,goalScope,exerciseShell,onTrack,onNativeStrengthEdit,onHistoryEdit,onHistoryCopy,canHistoryCopy}:{
   rows:readonly BrowseSet[];initialDate:string;goalScope:string;onClose:()=>void;onEditDay:(date:string)=>void;
   exerciseShell?:React.ReactNode;onTrack?:()=>void;onNativeStrengthEdit?:(change:NativeStrengthChange)=>Promise<void>;onCopySource?:(date:string,exercises:readonly FitCopyExercise[])=>Promise<void>;incomplete?:boolean;initialMode?:"month"|"list";
@@ -71,6 +98,12 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const [listDots,setListDots]=useState(true);
   const [listNames,setListNames]=useState(true);
   const [listOptions,setListOptions]=useState(false);
+  const [monthOptions,setMonthOptions]=useState(false);
+  const [workoutPanel,setWorkoutPanel]=useState(false);
+  const panelReturn=useRef<{date:string;key:string}|null>(null);
+  const panelRows=useRef(new Map<string,View>());
+  const dateTouch=useRef<{date:string;id:string;x:number;y:number;at:number}|null>(null);
+  const recentDateTouch=useRef<{date:string;at:number}|null>(null);
   const [dots,setDots]=useState(true);
   const [limit,setLimit]=useState(20);
   const [historyLimit,setHistoryLimit]=useState(15);
@@ -86,6 +119,14 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const categories=useMemo(()=>[...new Set(days.flatMap(d=>d.exercises.map(e=>e.category)))].sort(),[days]);
   const route=stack[stack.length-1];
   const dayOverCalendar=route.page==="day"&&stack[stack.length-2]?.page==="calendar";
+  const inlineWorkout=workoutPanel&&route.page==="calendar"&&mode==="month"&&!onCopySource;
+  useEffect(()=>{
+    const target=panelReturn.current;
+    if(!inlineWorkout||!target||target.date!==chosen)return;
+    panelReturn.current=null;
+    const frame=requestAnimationFrame(()=>panelRows.current.get(target.key)?.focus());
+    return()=>cancelAnimationFrame(frame);
+  },[inlineWorkout,chosen]);
   const goalKey=route.page==="exercise"&&route.tab==="Goals"?"pulsepilot.exercise-goal.v1."+encodeURIComponent(goalScope)+":"+encodeURIComponent(route.key):null;
   const [goal,setGoal]=useState<{weight:number;unit:"lb"|"kg"}|null>(null);
   const [goalDraft,setGoalDraft]=useState("");
@@ -129,24 +170,65 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const back=()=>stack.length<=1?onClose():setStack(prev=>prev.slice(0,-1));
   const openDate=(date:string)=>{
     if(date>today)return;
-    setChosen(date);setMonth(date.slice(0,7));push({page:"day",date});
+    setChosen(date);setMonth(date.slice(0,7));if(!inlineWorkout)push({page:"day",date});
   };
+  // A mobile browser can suppress its generated click right after a recognized
+  // panel swipe. In panel mode only, honor a stationary real date-cell touch
+  // directly. The usual onPress remains for keyboard/mouse and other modes.
+  function insideDateCell(event:GestureResponderEvent,touch:{pageX:number;pageY:number}){
+    if(Platform.OS!=="web")return false;
+    const target=event.currentTarget as unknown as HTMLElement;
+    const bounds=target?.getBoundingClientRect?.();
+    if(!bounds)return false;
+    const x=touch.pageX-window.scrollX,y=touch.pageY-window.scrollY;
+    return x>=bounds.left&&x<=bounds.right&&y>=bounds.top&&y<=bounds.bottom;
+  }
+  function panelDateStart(date:string,event:GestureResponderEvent){
+    dateTouch.current=null;
+    recentDateTouch.current={date,at:Date.now()};
+    const touch=event.nativeEvent.touches[0];
+    if(inlineWorkout&&date<=today&&touch&&event.nativeEvent.touches.length===1&&insideDateCell(event,touch))
+      dateTouch.current={date,id:touch.identifier,x:touch.pageX,y:touch.pageY,at:Date.now()};
+  }
+  function panelDateMove(event:GestureResponderEvent){
+    const first=dateTouch.current,touch=event.nativeEvent.touches[0];
+    if(first&&(!touch||event.nativeEvent.touches.length!==1||touch.identifier!==first.id||
+      !insideDateCell(event,touch)||Math.abs(touch.pageX-first.x)>8||Math.abs(touch.pageY-first.y)>8))dateTouch.current=null;
+  }
+  function panelDateEnd(date:string,event:GestureResponderEvent){
+    const first=dateTouch.current,touch=event.nativeEvent.changedTouches[0];
+    dateTouch.current=null;
+    recentDateTouch.current={date,at:Date.now()};
+    if(!inlineWorkout||!first||!touch||event.nativeEvent.touches.length!==0||first.date!==date||first.id!==touch.identifier||Date.now()-first.at>450||
+      !insideDateCell(event,touch)||Math.abs(touch.pageX-first.x)>8||Math.abs(touch.pageY-first.y)>8)return;
+    setChosen(date);setMonth(date.slice(0,7));
+  }
+  function datePress(date:string,event:GestureResponderEvent){
+    if(inlineWorkout&&Platform.OS==="web"){
+      const input=event.nativeEvent as unknown as {pointerType?:string;detail?:number;sourceCapabilities?:{firesTouchEvents?:boolean}};
+      const recent=recentDateTouch.current, touchInput=input.sourceCapabilities?.firesTouchEvents;
+      if(input.pointerType==="touch"||touchInput===true||
+        (!input.pointerType&&touchInput===undefined&&(input.detail??0)>0&&recent?.date===date&&Date.now()-recent.at<550))return;
+    }
+    openDate(date);
+  }
   const setTab=(tab:Tab)=>{
     if(route.page!=="exercise")return;
     setDetail(null);
     if(tab==="Track"&&onTrack&&stack.length===1){onTrack();return;}
     setStack(prev=>[...prev.slice(0,-1),{...route,tab}]);
   };
-  const openAnalysis=(key:string,trackDate:string)=>{
+  const openAnalysis=(key:string,trackDate:string,tab:Tab="History")=>{
     const history=exerciseDays(days,key);
     const items=history.flatMap(d=>d.exercise.items);
     setSavedUnit(items.some(i=>i.unit==="lb")?"lb":"kg");
-    setHistoryLimit(15);setRange(0);setRecordType("actual");push({page:"exercise",key,tab:"History",trackDate});
+    setHistoryLimit(15);setRange(0);setRecordType("actual");push({page:"exercise",key,tab,trackDate});
   };
   const prev=filtered.find(d=>d.date<chosen);
   const next=[...filtered].reverse().find(d=>d.date>chosen);
   const filtering=cats.length>0||query.trim().length>0;
   const day=route.page==="day"?byDate.get(route.date):undefined;
+  const panelDay=inlineWorkout?byDate.get(chosen):undefined;
   const timeDay=route.page==="day"&&!onCopySource?route.date:null;
   const [duration,setDuration]=useState<{date:string;seconds:number}|null>(null);
   useEffect(()=>{
@@ -208,7 +290,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const backLabel=stack.length===1?(initialBackLabel??(initialExercise?(onTrack?"Back to Track":"Back to workout log"):"Back to Training")):"Back";
   const Surface=flatExercise?View:Card;
   return <Surface style={flatExercise?undefined:{backgroundColor:colors.card,borderColor:colors.border}}>
-    <View style={s.stack}>
+    <View style={s.stack} onTouchStart={inlineWorkout&&Platform.OS==="web"?event=>{if(event.nativeEvent.touches.length>1)dateTouch.current=null;}:undefined}>
       {!dayOverCalendar&&!customExercise&&!flatExercise?<View style={s.row}><Button label={backLabel} action={back}/></View>:null}
       {customExercise?exerciseShell:flatExercise?<FitExerciseHeader title={title}>
         <Button label={backLabel} action={back}/>
@@ -221,6 +303,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           <Button label="Month" action={()=>setMode("month")} active={mode==="month"}/>
           <Button label="List" action={()=>setMode("list")} active={mode==="list"}/>
           <Button label={filterOpen?"Hide filters":"Filters"} action={()=>setFilterOpen(!filterOpen)} active={filtering}/>
+          {mode==="month"&&!onCopySource&&route.page==="calendar"?<Button label="⋮" accessible="Month options" action={()=>setMonthOptions(true)}/>:null}
         </View>
         {filterOpen?<View style={s.section}>
           <Text style={s.label}>Filter by exercise</Text>
@@ -247,14 +330,48 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
               const workout=matching.has(date)?byDate.get(date):undefined;
               const outOfMonth=!date.startsWith(month);
               return <Pressable key={date} accessibilityRole="button" accessibilityLabel={`View ${labelGuestDay(date)}${workout?", workout":""}`}
-                accessibilityState={{selected:date===chosen,disabled:date>today}} disabled={date>today} onPress={()=>openDate(date)}
+                aria-pressed={date===chosen} accessibilityState={{selected:date===chosen,disabled:date>today}} disabled={date>today} onPress={event=>datePress(date,event)}
+                onLongPress={inlineWorkout&&Platform.OS==="web"?()=>{}:undefined} delayLongPress={450}
+                onTouchStart={inlineWorkout&&Platform.OS==="web"?event=>panelDateStart(date,event):undefined}
+                onTouchMove={inlineWorkout&&Platform.OS==="web"?panelDateMove:undefined}
+                onTouchEnd={inlineWorkout&&Platform.OS==="web"?event=>panelDateEnd(date,event):undefined}
+                onTouchCancel={inlineWorkout&&Platform.OS==="web"?()=>{dateTouch.current=null;}:undefined}
                 style={[s.cell,outOfMonth&&s.dimCell,date===chosen&&s.selectedCell,date>today&&s.disabled]}>
                 <Text style={s.cellText}>{Number(date.slice(8))}</Text>
                 {workout?<Dots categories={dots?[...new Set(workout.exercises.map(e=>e.category))]:["Workout"]}/>:null}
               </Pressable>;
             })}
           </View>
+          {inlineWorkout?<View testID="calendar-workout-panel" style={s.section}>
+            <CalendarPanelSwipe previous={()=>{if(prev)openDate(prev.date);}} next={()=>{if(next)openDate(next.date);}}>
+              <Text accessibilityRole="header" accessibilityLiveRegion="polite" style={s.label}>{labelGuestDay(chosen)}</Text>
+              <ScrollView nestedScrollEnabled style={s.panelScroll} keyboardShouldPersistTaps="handled">
+                {!panelDay?.exercises.length?<Text style={s.muted}>No completed workout recorded on this date.</Text>:null}
+                {panelDay?.exercises.map(exercise=><Pressable key={exercise.key} ref={node=>{
+                    if(node)panelRows.current.set(exercise.key,node);else panelRows.current.delete(exercise.key);
+                  }} accessibilityRole="button" accessibilityLabel={`View ${exercise.name} on ${labelGuestDay(chosen)}`}
+                  style={s.panelRow} onPress={()=>{
+                    panelReturn.current={date:chosen,key:exercise.key};
+                    openAnalysis(exercise.key,chosen,"Track");
+                  }}>
+                  <View style={s.panelColumn}><Text style={s.label}>{exercise.name}</Text><Text style={s.muted}>{exercise.category}</Text></View>
+                  <View style={s.panelColumn}>{exercise.items.slice(0,3).map((item,i)=><Text key={i} style={s.body}>{itemLabel(item)}</Text>)}
+                    {exercise.items.length>3?<Text style={s.muted}>{exercise.items.length-3} more</Text>:null}
+                  </View>
+                </Pressable>)}
+              </ScrollView>
+            </CalendarPanelSwipe>
+          </View>:null}
           <Button label={dots?"Show one workout marker":"Show category markers"} action={()=>setDots(!dots)}/>
+          {monthOptions&&!onCopySource&&route.page==="calendar"?<Modal visible transparent animationType="none" onRequestClose={()=>setMonthOptions(false)}>
+            <View style={s.optionBackdrop}>
+              <View accessibilityViewIsModal style={[s.optionPanel,{backgroundColor:colors.card,borderColor:colors.border}]}>
+                <Text accessibilityRole="header" style={s.heading}>Calendar month options</Text>
+                <Button label="Workout Panel" active={workoutPanel} action={()=>{setWorkoutPanel(value=>!value);setMonthOptions(false);}}/>
+                <Button label="Done" action={()=>setMonthOptions(false)}/>
+              </View>
+            </View>
+          </Modal>:null}
           {filtering?<Text style={s.muted}>Markers show workouts matching the current filters. Tap any date to inspect it.</Text>:null}
         </>:<>
           <View style={s.row}><Button label="List options" action={()=>setListOptions(true)}/></View>
@@ -426,6 +543,8 @@ const makeBrowserStyles=(colors:GuestColors)=>StyleSheet.create({historySet:{fle
   buttonText:{color:colors.text,fontWeight:"700",fontSize:13},activeButton:{backgroundColor:colors.action,borderColor:colors.action},activeText:{color:"#fff"},
   disabled:{opacity:0.43},section:{borderWidth:1,borderColor:colors.border,borderRadius:radius.sm,padding:10,gap:7},
   input:{color:colors.text,borderColor:colors.border,borderWidth:1,borderRadius:radius.sm, padding:10,minHeight:44},
+  panelScroll:{maxHeight:264},panelColumn:{flex:1,minWidth:0},
+  panelRow:{flexDirection:"row",alignItems:"center",gap:7,paddingVertical:7,minHeight:44,borderTopWidth:1,borderColor:colors.border},
   optionBackdrop:{flex:1,justifyContent:"center",alignItems:"center",padding:16,backgroundColor:"rgba(0,0,0,0.55)"},
   optionPanel:{width:"100%",maxWidth:360,borderWidth:1,borderRadius:8,padding:12,gap:8},
   listExercise:{flexDirection:"row",alignItems:"center",gap:8,minWidth:0},
