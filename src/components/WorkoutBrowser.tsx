@@ -1,3 +1,5 @@
+import {FitCalendarExerciseFilter,exactExerciseFilterCoverage} from "@/components/FitCalendarExerciseFilter";
+import {calendarExerciseChoices,calendarExactExerciseDays,type CalendarExerciseFilter} from "@/lib/fit-calendar-exercise-filter";
 import {useExerciseWeightIncrement} from "@/lib/fit-weight-increment";
 import {FitRestTimer} from "@/components/FitTrainingShell";
 import {FitDefaultGraphNotes} from "@/components/FitDefaultGraphNotes";
@@ -91,6 +93,11 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const [month,setMonth]=useState((initialReviewDate??initialDate).slice(0,7));
   const [chosen,setChosen]=useState(initialReviewDate??initialDate);
   const [query,setQuery]=useState("");
+  const [exactExercise,setExactExercise]=useState<CalendarExerciseFilter|null>(null);
+  const [editingExact,setEditingExact]=useState(false);
+  const appliedExact=onCopySource?null:exactExercise;
+  const exactChoices=useMemo(()=>onCopySource?[]:calendarExerciseChoices(rows),[rows,onCopySource]);
+  const exactIdentity=exactChoices.find(choice=>choice.identity===appliedExact?.identity);
   const [cats,setCats]=useState<string[]>([]);
   const [matchAll,setMatchAll]=useState(false);
   const [filterOpen,setFilterOpen]=useState(false);
@@ -114,7 +121,12 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const [recordType,setRecordType]=useState<"actual"|"estimated">("actual");
   const days=useMemo(()=>indexWorkouts(rows),[rows]);
   const byDate=useMemo(()=>new Map(days.map(d=>[d.date,d])),[days]);
-  const filtered=useMemo(()=>filterWorkouts(days,cats,matchAll,query),[days,cats,matchAll,query]);
+  const filtered=useMemo(()=>{
+    const candidates=filterWorkouts(days,cats,matchAll,query);
+    if(!appliedExact)return candidates;
+    const dates=calendarExactExerciseDays(rows,appliedExact);
+    return candidates.filter(day=>dates.has(day.date));
+  },[days,cats,matchAll,query,appliedExact,rows]);
   const matching=useMemo(()=>new Set(filtered.map(d=>d.date)),[filtered]);
   const categories=useMemo(()=>[...new Set(days.flatMap(d=>d.exercises.map(e=>e.category)))].sort(),[days]);
   const route=stack[stack.length-1];
@@ -226,7 +238,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   };
   const prev=filtered.find(d=>d.date<chosen);
   const next=[...filtered].reverse().find(d=>d.date>chosen);
-  const filtering=cats.length>0||query.trim().length>0;
+  const filtering=cats.length>0||query.trim().length>0||appliedExact!==null;
   const day=route.page==="day"?byDate.get(route.date):undefined;
   const panelDay=inlineWorkout?byDate.get(chosen):undefined;
   const timeDay=route.page==="day"&&!onCopySource?route.date:null;
@@ -309,6 +321,14 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           <Text style={s.label}>Filter by exercise</Text>
           <TextInput accessibilityLabel="Filter by exercise" placeholder="Exercise name" placeholderTextColor={colors.muted} style={s.input}
             value={query} onChangeText={value=>{setQuery(value);setLimit(20);}}/>
+          {!onCopySource?<><Button label="Exercise Filter" action={()=>setEditingExact(true)} active={!!appliedExact}/>
+            {appliedExact?<><Text style={s.label}>{exactIdentity?.name??"The selected exercise is no longer available"}
+              {appliedExact.minWeight? ` · at least ${appliedExact.minWeight.amount} ${appliedExact.minWeight.unit}`:""}
+              {appliedExact.minReps? ` · at least ${appliedExact.minReps} reps`:""}</Text>
+              <Text style={s.muted}>{exactExerciseFilterCoverage}</Text>
+              <Button label="Clear exact exercise filter" action={()=>{setExactExercise(null);setLimit(20);}}/>
+            </>:null}
+          </>:null}
           {!!categories.length?<Text style={s.label}>Categories</Text>:null}
           <View style={s.row}>{categories.map(c=><Button key={c} label={c} active={cats.includes(c)} action={()=>{
             setCats(prev=>prev.includes(c)?prev.filter(x=>x!==c):[...prev,c]);setLimit(20);
@@ -317,8 +337,10 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
             <Button label="Match any" active={!matchAll} action={()=>setMatchAll(false)}/>
             <Button label="Match all" active={matchAll} action={()=>setMatchAll(true)}/>
           </View>:null}
-          <Button label="Reset filters" action={()=>{setCats([]);setQuery("");setMatchAll(false);setLimit(20);}}/>
+          <Button label="Reset filters" action={()=>{setCats([]);setQuery("");setExactExercise(null);setMatchAll(false);setLimit(20);}}/>
         </View>:null}
+        {editingExact&&!onCopySource?<FitCalendarExerciseFilter choices={exactChoices} applied={appliedExact}
+          onApply={value=>{setExactExercise(value);setEditingExact(false);setLimit(20);}} onClose={()=>setEditingExact(false)}/>:null}
         {mode==="month"?<>
           <View style={s.row}>
             <Button label="Previous month" action={()=>setMonth(monthStep(month,-1))}/>
