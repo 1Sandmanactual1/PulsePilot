@@ -9,6 +9,7 @@ import {formatWorkoutTime,readWorkoutClock,workoutClockKey,workoutTimeSeconds} f
 import {FitCopyWorkout} from "@/components/FitCopyWorkout";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import {metersPerDistanceUnit,type DistanceUnit} from "@/lib/fit-timed-sets";
+import {statsOnWorkoutDate,workoutStatDates} from "@/lib/fit-workout-stats";
 import {fitRepMaxHistory} from "@/lib/fit-rep-max-history";
 import {historyPersonalRecords} from "@/lib/fit-history-pr";
 import {splitManualHistory,unmatchedHistorySource,type ManualHistoryIdentity} from "@/lib/fit-manual-history-view";
@@ -124,6 +125,9 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const [reviewSameName,setReviewSameName]=useState(false);
   const [detail,setDetail]=useState<{day:string;set?:string}|null>(null);
   const [range,setRange]=useState(0);
+  const [statsWorkout,setStatsWorkout]=useState<{scope:string;date:string|null}|null>(null);
+  const [statsDateMenu,setStatsDateMenu]=useState<string|null>(null);
+  const [statsDateLimit,setStatsDateLimit]=useState(30);
   const [savedUnit,setSavedUnit]=useState<"lb"|"kg">("lb");
   const graphMemory=useRef<Record<string,FitGraphView>>(Object.create(null));
   const [recordType,setRecordType]=useState<"actual"|"estimated">("actual");
@@ -321,10 +325,15 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const newest=series[0]?.date;
   const after=range&&newest?firstDateForMonths(newest,range):"";
   const relevant=series.filter(d=>d.date>=after);
+  const workoutStatsScope=route.page==="exercise"&&route.tab==="Stats"&&proof?JSON.stringify([goalScope,proof.id]):null;
+  const workoutStats=workoutStatsScope&&statsWorkout?.scope===workoutStatsScope?statsWorkout:undefined;
+  const workoutDates=workoutStatsScope?workoutStatDates(series):[];
+  const workoutDateAvailable=!!workoutStats?.date&&workoutDates.includes(workoutStats.date);
+  const statsRelevant=workoutStats?statsOnWorkoutDate(series,workoutStats.date,workoutDates):relevant;
   const units=[...new Set(series.flatMap(d=>d.exercise.items.flatMap(x=>x.unit?[x.unit]:[])))];
   const unit=units.includes(savedUnit)?savedUnit:units[0]??"lb";
   const metrics=(Object.keys(metricLabel) as BrowseMetric[]).filter(m=>series.some(d=>metricValue(d.exercise.items,m,unit)!==null));
-  const measured=relevant.reduce((n,d)=>n+d.exercise.items.filter(i=>!i.summaryOnly).length,0);
+  const measured=statsRelevant.reduce((n,d)=>n+d.exercise.items.filter(i=>!i.summaryOnly).length,0);
   const records=new Map<number,{weight:number;date:string}>();
   for(const h of relevant)for(const item of h.exercise.items){
     if(item.unit===unit&&item.weight!==undefined&&item.reps!==undefined&&item.reps>0&&(!records.has(item.reps)||item.weight>records.get(item.reps)!.weight)){
@@ -509,8 +518,34 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           </>;
         })():null}
         {route.tab==="Records"||route.tab==="Stats"?<>
-          <Text style={s.label}>Date range{newest? ` · ending ${labelGuestDay(newest)}`:""}</Text>
-          <View style={s.row}>{[1,3,6,12,0].map(n=><Button key={n} label={n===0?"All dates":n===12?"1 year":`${n} month${n===1?"":"s"}`} active={range===n} action={()=>setRange(n)}/>)}</View>
+          <Text style={s.label}>{workoutStats?"Period · Workout":`Date range${newest?` · ending ${labelGuestDay(newest)}`:""}`}</Text>
+          <View style={s.row}>
+            {workoutStatsScope?<Button label="Workout" active={!!workoutStats} action={()=>{
+              if(!workoutStats)setStatsWorkout({scope:workoutStatsScope,date:null});
+            }}/>:null}
+            {[1,3,6,12,0].map(n=><Button key={n} label={n===0?"All dates":n===12?"1 year":`${n} month${n===1?"":"s"}`}
+              active={!workoutStats&&range===n} action={()=>{if(workoutStatsScope){setStatsWorkout(null);setStatsDateMenu(null);}setRange(n);}}/>)}
+          </View>
+          {workoutStats&&workoutStatsScope?<View style={s.section}>
+            <Text style={s.label}>Workout date</Text>
+            {workoutStats.date?<Text style={s.body}>{labelGuestDay(workoutStats.date)}</Text>:null}
+            <Button label={workoutStats.date?"Change workout date":"Choose workout date"} disabled={!workoutDates.length}
+              action={()=>{setStatsDateLimit(30);setStatsDateMenu(workoutStatsScope);}}/>
+            {statsDateMenu===workoutStatsScope?<Modal visible transparent animationType="none" onRequestClose={()=>setStatsDateMenu(null)}>
+              <View style={{flex:1,justifyContent:"center",alignItems:"center",padding:14,backgroundColor:"rgba(0,0,0,.55)"}}>
+                <Pressable accessibilityRole="button" accessibilityLabel="Dismiss workout date picker" onPress={()=>setStatsDateMenu(null)} style={StyleSheet.absoluteFill}/>
+                <View accessibilityViewIsModal style={[s.section,{width:"100%",maxWidth:420,maxHeight:"85%",backgroundColor:colors.card}]}>
+                  <Text accessibilityRole="header" style={s.heading}>Choose workout date</Text>
+                  <ScrollView style={{flexShrink:1}} contentContainerStyle={{gap:6}}>
+                    {workoutDates.slice(0,statsDateLimit).map(day=><Button key={day} label={labelGuestDay(day)}
+                      active={workoutStats.date===day} action={()=>{setStatsWorkout({scope:workoutStatsScope,date:day});setStatsDateMenu(null);}}/>)}
+                    {workoutDates.length>statsDateLimit?<Button label="Show more workout dates" action={()=>setStatsDateLimit(limit=>limit+30)}/>:null}
+                  </ScrollView>
+                  <Button label="Cancel" action={()=>setStatsDateMenu(null)}/>
+                </View>
+              </View>
+            </Modal>:null}
+          </View>:null}
           {units.length>1?<View style={s.row}>{units.map(u=><Button key={u} label={u} active={u===unit} action={()=>setSavedUnit(u)}/>)}</View>:null}
         </>:null}
         {separated&&separated.otherCount>0?<View style={s.section}>
@@ -602,15 +637,19 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           {goalNotice?<Text accessibilityLiveRegion="polite" style={s.body}>{goalNotice}</Text>:null}
         </>:null}
         {route.tab==="Stats"?<>
+          {workoutStats&&!workoutDateAvailable?<Text accessibilityLiveRegion="polite" style={s.muted}>
+            {workoutStats.date?"The selected workout date is no longer available for this exercise.":workoutDates.length?"Choose a workout date to see its stats.":"No verified workout dates are available for this exercise."}
+          </Text>:<>
           {proof&&!measured?<Text style={s.muted}>No verified sets for this exercise in this range.</Text>:null}
-          <Text style={s.body}>{relevant.length} workout{relevant.length===1?"":"s"} · {measured} measured {measured===1?"entry":"entries"}</Text>
+          <Text style={s.body}>{statsRelevant.length} workout{statsRelevant.length===1?"":"s"} · {measured} measured {measured===1?"entry":"entries"}</Text>
           {metrics.map(m=>{
-            const best=relevant.reduce<{date:string;value:number}|null>((prev,d)=>{
+            const best=statsRelevant.reduce<{date:string;value:number}|null>((prev,d)=>{
               const v=metricValue(d.exercise.items,m,unit);
               return v===null||prev&&prev.value>=v?prev:{value:v,date:d.date};
             },null);
             return best?<Button key={m} label={`Best ${metricLabel[m].toLowerCase()} · ${pointLabel(m,best.value,unit)}`} action={()=>push({page:"day",date:best.date})}/>:null;
           })}
+          </>}
         </>:null}
       </>:null}
     </View>
