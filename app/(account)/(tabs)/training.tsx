@@ -1,3 +1,4 @@
+import {FitOneRepEstimate,estimateWorkoutOneRepMax} from "@/components/FitOneRepEstimate";
 import {FitPlateLoad,supportsPlateLoad} from "@/components/FitPlateLoad";
 import {matchesTimedCopy,plausibleHistoryCopy,validHistoryCopyBatch,withHistoryCopyLayoutFence} from "@/lib/fit-history-copy-identity";
 import {FitFavoriteExerciseRow,useExerciseFavorites,isFavoriteEligible} from "@/components/FitExerciseFavorites";
@@ -108,11 +109,6 @@ const defaultFrontCategories = new Set<ExerciseCategory>(["Abs", "Biceps", "Card
 function parseReps(value: string) {
   const match = value.match(/\d+/);
   return match ? Number(match[0]) : 0;
-}
-
-function estimateOneRm(weightLb: number, reps: number) {
-  if (!weightLb || !reps) return 0;
-  return Number((weightLb * (1 + reps / 30)).toFixed(1));
 }
 
 function startOfDay(date: Date) {
@@ -1182,6 +1178,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
         {suggested?<FitNextExercise name={suggested.exerciseName} stay={()=>setNextPrompt(null)} open={()=>{setNextPrompt(null);openExercise(suggested);}}/>:null}
           <ScrollView contentContainerStyle={styles.exerciseScrollContent} keyboardShouldPersistTaps="handled">
             <FitTrackTabs tab="Track" onPick={tab=>{if(tab!=="Track")openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab}});}} disabled={manualSetBusy}/>
+            {!currentTimedMode?<FitOneRepEstimate key={"1rm:"+currentSessionKey}/>:null}
             {!currentTimedMode&&supportsPlateLoad(selectedExercise.exerciseId)?<FitPlateLoad key={currentSessionKey}/>:null}
             {currentTimedMode?timedReady?<FitTimedTrack key={currentSessionKey} current={currentTimedSets}
               previous={previousTimedSet(timedHistory,selectedDateIso,selectedExercise.exerciseName,currentTimedMode)}
@@ -1256,7 +1253,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   function renderExerciseToolsMode() {
     if (!selectedExercise) return null;
 
-    const estimated1Rm = estimateOneRm(currentDraftWeight, currentDraftReps);
+    const estimated1Rm = estimateWorkoutOneRepMax(currentDraftWeight, currentDraftReps);
     const setCalculator = Number((estimated1Rm * 0.75).toFixed(1));
 
     return (
@@ -1266,7 +1263,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
           <View style={styles.modeBodySpacing}>
             <View style={styles.toolsBlock}>
               <Text style={styles.cardTitle}>Workout Tools</Text>
-              <Text style={styles.toolText}>Estimated 1RM: {estimated1Rm.toFixed(1)} lbs</Text>
+              {!currentTimedMode?<FitOneRepEstimate key={"1rm:"+currentSessionKey}/>:null}
               <Text style={styles.toolText}>Set Calculator (75%): {setCalculator.toFixed(1)} lbs</Text>
               {!currentTimedMode&&supportsPlateLoad(selectedExercise.exerciseId)?<FitPlateLoad key={currentSessionKey}/>:null}
             </View>
