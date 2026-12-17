@@ -9,6 +9,7 @@ import {formatWorkoutTime,readWorkoutClock,workoutClockKey,workoutTimeSeconds} f
 import {FitCopyWorkout} from "@/components/FitCopyWorkout";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import {metersPerDistanceUnit,type DistanceUnit} from "@/lib/fit-timed-sets";
+import {fitRepMaxHistory} from "@/lib/fit-rep-max-history";
 import {historyPersonalRecords} from "@/lib/fit-history-pr";
 import {splitManualHistory,unmatchedHistorySource,type ManualHistoryIdentity} from "@/lib/fit-manual-history-view";
 import {FitHistoryActions,type FitHistoryActionsProps} from "@/components/FitHistoryActions";
@@ -26,7 +27,8 @@ import {labelGuestDay,localDay} from "@/lib/guest-workout";
 import {exerciseDays,exerciseKey,filterWorkouts,firstDateForMonths,indexWorkouts,metricLabel,metricUnit,metricValue,monthCells,monthStep,type BrowseMetric,type BrowseSet} from "@/lib/workout-browse";
 
 type Tab="Track"|"History"|"Graph"|"Records"|"Stats"|"Goals";
-type Route={page:"calendar"}|{page:"day";date:string}|{page:"exercise";key:string;tab:Tab;trackDate?:string};
+type RepMaxRoute={page:"rep-max";key:string;exerciseId:string;scope:string;reps:number;unit:"lb"|"kg";after:string;through:string;range:number};
+type Route={page:"calendar"}|{page:"day";date:string}|RepMaxRoute|{page:"exercise";key:string;tab:Tab;trackDate?:string};
 const calendarRoute:Route={page:"calendar"};
 const format=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
 const monthFormat=new Intl.DateTimeFormat(undefined,{month:"long",year:"numeric",timeZone:"UTC"});
@@ -185,7 +187,9 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   }
   const today=localDay();
   const push=(next:Route)=>setStack(prev=>[...prev,next]);
-  const back=()=>stack.length<=1?onClose():setStack(prev=>prev.slice(0,-1));
+  const pushingFromHere=(next:Route)=>setStack(prev=>prev.at(-1)===route?[...prev,next]:prev);
+  const back=()=>stack.length<=1?onClose():setStack(prev=>
+    (route.page==="rep-max"||stack[stack.length-2]?.page==="rep-max")&&prev.at(-1)!==route?prev:prev.slice(0,-1));
   const openDate=(date:string)=>{
     if(date>today)return;
     setChosen(date);setMonth(date.slice(0,7));if(!inlineWorkout)push({page:"day",date});
@@ -261,7 +265,13 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const proof=route.page==="exercise"&&stack.length===1&&exerciseShell&&manualHistoryIdentity&&
     route.key===exerciseKey(manualHistoryIdentity.name)&&
     (route.tab==="History"||route.tab==="Graph"||route.tab==="Records"||route.tab==="Stats")?manualHistoryIdentity:undefined;
+  const repProof=route.page==="rep-max"&&stack.length===2&&exerciseShell&&manualHistoryIdentity&&
+    route.scope===goalScope&&route.exerciseId===manualHistoryIdentity.id&&route.key===exerciseKey(manualHistoryIdentity.name)
+    &&stack[0]?.page==="exercise"&&stack[0].tab==="Records"&&stack[0].key===route.key?manualHistoryIdentity:undefined;
   const separated=useMemo(()=>proof?splitManualHistory(rows,proof):undefined,[rows,proof]);
+  const repPoints=useMemo(()=>route.page==="rep-max"&&repProof?
+    fitRepMaxHistory(exerciseDays(splitManualHistory(rows,repProof).verified,route.key),route.reps,route.unit,route.after,route.through):[],
+    [route,repProof,rows]);
   const series=route.page==="exercise"?exerciseDays(separated?.verified??days,route.key):[];
   const showingOther=!!separated&&route.page==="exercise"&&route.tab==="History"&&reviewSameName;
   const historySeries=showingOther&&proof?exerciseDays(separated!.other,exerciseKey(proof.name)):series;
@@ -307,7 +317,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   },[scopedGraph]);
   const graphState=graphStored?.key===scopedGraph?graphStored:null;
   const title=route.page==="calendar"?(onCopySource?"Choose a workout to copy":"Workout calendar")
-    :route.page==="day"?labelGuestDay(route.date):series[0]?.exercise.name??"Exercise history";
+    :route.page==="day"?labelGuestDay(route.date):route.page==="rep-max"?"Rep Max history":series[0]?.exercise.name??"Exercise history";
   const newest=series[0]?.date;
   const after=range&&newest?firstDateForMonths(newest,range):"";
   const relevant=series.filter(d=>d.date>=after);
@@ -476,6 +486,14 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           </View>
         </View>
       </Modal>:detail;})():null}
+      {route.page==="rep-max"?<View style={s.section}>
+        <Text style={s.label}>{repProof?.name??"Selected exercise"}</Text>
+        <Text style={s.muted}>{route.reps} {route.reps===1?"rep":"reps"} · {route.unit} · {route.range===0?"All dates":route.range===12?"1 year":`${route.range} ${route.range===1?"month":"months"}`}</Text>
+        <Text style={s.muted}>Actual record increases in this range, newest first. Tap a date to view the workout.</Text>
+        {!repPoints.length?<Text style={s.muted}>No verified record increases for this rep count and unit.</Text>:null}
+        {repPoints.slice().reverse().map(point=><Button key={point.date} label={`${format.format(point.weight)} ${route.unit} · ${labelGuestDay(point.date)}`}
+          action={()=>pushingFromHere({page:"day",date:point.date})}/>)}
+      </View>:null}
       {route.page==="exercise"?<>
         <FitTrackTabs tab={route.tab==="Track"||route.tab==="History"?route.tab:"Graph"} onPick={setTab}/>
         {!exerciseShell||stack.length>1||route.tab==="Stats"||route.tab==="Goals"?<View style={s.row}>{(["Records","Stats","Goals"] as const).map(t=><Button key={t} label={t} action={()=>setTab(t)} active={route.tab===t}/>)}</View>:null}
@@ -554,7 +572,9 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
         {route.tab==="Records"?<>
           <View style={s.row}><Button label="Actual" active={recordType==="actual"} action={()=>setRecordType("actual")}/><Button label="Estimated" active={recordType==="estimated"} action={()=>setRecordType("estimated")}/></View>
           {recordType==="actual"?(records.size?[...records].sort(([a],[b])=>a-b).map(([rep,r])=><Button key={rep}
-            label={`${rep} rep${rep===1?"":"s"} · ${format.format(r.weight)} ${unit} · ${labelGuestDay(r.date)}`} action={()=>push({page:"day",date:r.date})}/>)
+            label={`${rep} rep${rep===1?"":"s"} · ${format.format(r.weight)} ${unit} · ${labelGuestDay(r.date)}`}
+            action={()=>proof&&newest?pushingFromHere({page:"rep-max",key:route.key,exerciseId:proof.id,scope:goalScope,reps:rep,unit,after,through:newest,range})
+              :push({page:"day",date:r.date})}/>)
             :<Text style={s.muted}>{proof?"No verified weight and rep records for this exercise in this range.":"No logged weight and rep records in this range."}</Text>)
             :estimate?<><Text style={s.muted}>An estimate based on sets of up to 12 reps, not a logged lift.</Text>
               <Button label={`${format.format(estimate.value)} ${unit} · ${labelGuestDay(estimate.date)}`} action={()=>push({page:"day",date:estimate.date})}/></>
