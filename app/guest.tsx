@@ -1,3 +1,5 @@
+import {FitFavoriteExerciseRow,useExerciseFavorites,isFavoriteEligible} from "@/components/FitExerciseFavorites";
+import {FAVORITES_CATEGORY} from "@/lib/fit-exercise-favorites";
 import {datedSetKeys,nearestOccupiedDate,occupiedTrainingDates,skipDayNotice,useSkipEmptyExtraDates} from "@/lib/fit-skip-empty-days";
 import {FitDayPreviewSettings,useFitDayPreview} from "@/components/FitDayPreviewSettings";
 import {visibleDaySets} from "@/lib/fit-day-preview";
@@ -74,6 +76,7 @@ function GuestScreen() {
   const [query, setQuery] = useState("");
   const [limit,setLimit]=useState(40);
   const [category, setCategory] = useState<string | null>(null);
+  const favorites=useExerciseFavorites("guest");
   const [exerciseId, setExerciseId] = useState<string | null>(null);
   const [weight, setWeight] = useState("");
   const [reps, setReps] = useState("");
@@ -250,8 +253,8 @@ function GuestScreen() {
   })))),...extraRows],[rows,extraRows,timedHistory,training.copied,byId]);
   const search = query.trim().toLowerCase();
   useEffect(()=>setLimit(40),[query,category]);
-  const results = useMemo(() => !search && !category ? featured : catalog.filter((entry) => (!category || entry.category === category) &&
-    (!search || matchesExerciseName([entry.name, ...entry.aliases],search))), [search, category]);
+  const results = useMemo(() => !search && !category ? featured : catalog.filter((entry) => (!category || (category===FAVORITES_CATEGORY?favorites.ids.has(entry.id)&&isFavoriteEligible(entry):entry.category===category)) &&
+    (!search || matchesExerciseName([entry.name, ...entry.aliases],search))), [search, category, favorites.ids]);
 
   async function persist(key: string, next: unknown, done: () => void,compareLedger=false,stillCurrent?:()=>boolean|Promise<boolean>) {
     if (readStatus !== "ready" || savingRef.current || (key === GUEST_TRAINING_KEY && layoutUnavailable)) return false;
@@ -762,9 +765,11 @@ function GuestScreen() {
           ...routineChoices.map(item=>({label:`Routine: ${item.name}`,action:()=>openRoutines(item.id)}))
         ]}/>
         <FitExerciseSearch label="Search exercises" value={query} onChange={setQuery}/>
+        {favorites.error?<Text accessibilityLiveRegion="polite" style={styles.body}>{favorites.error}</Text>:null}
+        {!search&&!category&&favorites.ids.size>0?<FitListRow name={FAVORITES_CATEGORY} icon="star" onPress={()=>setCategory(FAVORITES_CATEGORY)}/>:null}
         {!search&&!category?exerciseCategoryOrder.map(item=><FitListRow key={item} name={item} onPress={()=>setCategory(item)}/>):null}
-        {(search||category)&&!results.length?<Text style={styles.body}>No exercises match this search.</Text>:null}
-        {search||category?results.slice(0,limit).map(entry=><FitListRow key={entry.id} name={entry.name} disabled={layoutDisabled} onPress={()=>addExercise(entry.id)}/>):null}
+        {(search||category)&&!results.length?<Text style={styles.body}>{category===FAVORITES_CATEGORY&&!search?"No favorite exercises.":"No exercises match this search."}</Text>:null}
+        {search||category?results.slice(0,limit).map(entry=><FitFavoriteExerciseRow key={entry.id} exercise={entry} favorites={favorites} disabled={layoutDisabled} onPress={()=>addExercise(entry.id)}/>):null}
         {(search||category)&&results.length>limit?<FitListRow name="Show more exercises" onPress={()=>setLimit(count=>count+60)}/>:null}
         {noticeView}
       </Card> : null}

@@ -1,3 +1,5 @@
+import {FitFavoriteExerciseRow,useExerciseFavorites,isFavoriteEligible} from "@/components/FitExerciseFavorites";
+import {FAVORITES_CATEGORY} from "@/lib/fit-exercise-favorites";
 import {datedSetKeys,nearestOccupiedDate,occupiedTrainingDates,skipDayNotice,useSkipEmptyExtraDates} from "@/lib/fit-skip-empty-days";
 import {FitDayPreviewSettings,useFitDayPreview} from "@/components/FitDayPreviewSettings";
 import {visibleDaySets} from "@/lib/fit-day-preview";
@@ -291,7 +293,8 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
     }).catch(()=>{if(current){setDiaryMessage("Could not load dated workouts. Nothing was changed.");setSkipLocalState("incomplete");}});
     return ()=>{current=false;};
   },[ownerId]));
-  const [selectedCategory, setSelectedCategory] = useState<ExerciseCategory>("Abs");
+  const [selectedCategory, setSelectedCategory] = useState<ExerciseCategory|typeof FAVORITES_CATEGORY>("Abs");
+  const favorites=useExerciseFavorites("account:"+ownerId);
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null);
   const [switchingExercise,setSwitchingExercise]=useState(false);
   const [librarySearch, setLibrarySearch] = useState("");
@@ -441,11 +444,11 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   const categoryExercises = useMemo(() => {
     const query = librarySearch.trim().toLowerCase();
     return allExercises.filter((exercise) => {
-      if (exercise.category !== selectedCategory) return false;
+      if(selectedCategory===FAVORITES_CATEGORY?(!isFavoriteEligible(exercise)||!favorites.ids.has(exercise.id)):exercise.category!==selectedCategory)return false;
       if (!query) return true;
       return matchesExercise(exercise,query);
     });
-  }, [allExercises, librarySearch, selectedCategory]);
+  }, [allExercises, librarySearch, selectedCategory,favorites.ids]);
 
   const globalMatches=useMemo(()=>{
     const query=librarySearch.trim().toLowerCase();
@@ -1277,7 +1280,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
       <ScreenContainer>
         <Card>
           <View style={styles.simpleTopBar}>
-            <Pressable onPress={() => { setLibrarySelection([]); setMode("categories"); }} style={styles.iconButton}>
+            <Pressable accessibilityRole="button" accessibilityLabel="All categories" onPress={() => { setLibrarySelection([]); setMode("categories"); }} style={styles.iconButton}>
               <Text style={styles.iconButtonText}>{"\u2039"}</Text>
             </Pressable>
             <Text style={styles.simpleTopBarTitle}>{selectedCategory}</Text>
@@ -1292,7 +1295,8 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
               </Pressable>
             </View>
           ) : null}
-          {categoryExercises.map(exercise=><FitListRow key={exercise.id} name={exercise.name}
+          {!categoryExercises.length&&selectedCategory===FAVORITES_CATEGORY?<Text style={styles.placeholderText}>{librarySearch.trim()?"No favorite exercises match this search.":"No favorite exercises."}</Text>:null}
+          {categoryExercises.map(exercise=><FitFavoriteExerciseRow key={exercise.id} exercise={exercise} favorites={favorites}
             selected={librarySelection.includes(exercise.id)} disabled={dateBusy||switchingExercise}
             onPress={()=>void handleExerciseLibraryTap(exercise)} onLongPress={()=>toggleLibrarySelection(exercise.id)}/>)}
         </Card>
@@ -1315,10 +1319,14 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
           <FitExerciseSearch label="Search all exercises" value={librarySearch} onChange={setLibrarySearch}/>
           {librarySearch.trim()?<>
             {!globalMatches.length?<Text style={styles.placeholderText}>No matching exercises.</Text>:null}
-            {globalMatches.map(exercise=><FitListRow key={exercise.id} name={exercise.name} sub={exercise.category}
+            {globalMatches.map(exercise=><FitFavoriteExerciseRow key={exercise.id} exercise={exercise} favorites={favorites} sub={exercise.category}
               disabled={dateBusy||switchingExercise} onPress={()=>void handleExerciseLibraryTap(exercise)}/>)}
           </>:null}
           {diaryMessage?<Text accessibilityLiveRegion="polite" style={styles.placeholderText}>{diaryMessage}</Text>:null}
+          {favorites.error?<Text accessibilityLiveRegion="polite" style={styles.placeholderText}>{favorites.error}</Text>:null}
+          {!librarySearch.trim()&&favorites.ids.size>0?<FitListRow name={FAVORITES_CATEGORY} icon="star" onPress={()=>{
+            setSelectedCategory(FAVORITES_CATEGORY);setLibrarySearch("");setLibrarySelection([]);setMode("category-detail");
+          }}/>:null}
           {!librarySearch.trim()?exerciseCategoryOrder.map(category=><FitListRow key={category} name={category} onPress={()=>{
             setSelectedCategory(category);setLibrarySearch("");setLibrarySelection([]);setMode("category-detail");
           }}/>):null}
