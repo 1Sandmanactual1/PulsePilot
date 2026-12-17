@@ -156,7 +156,7 @@ function TodayDashboard({ owner, router }: { owner?: string; router: ReturnType<
       <DefinedPanel>
         <View style={styles.headingRow}>
           <Text accessibilityRole="header" style={styles.cardTitle}>Device data</Text>
-          <Pill label={deviceStatus} tone={latest ? "success" : "accent"} />
+          <Pill label={deviceStatus} tone="accent" />
         </View>
         <Text style={styles.body}>{pending ? "Checking for saved device readings." : latest ?
           "Latest saved reading: " + dashboardDayLabel(latest.date) + ". This is not a live reading." :
@@ -193,7 +193,7 @@ function TodayDashboard({ owner, router }: { owner?: string; router: ReturnType<
         <View style={styles.headingRow}>
           <Text accessibilityRole="header" style={styles.cardTitle}>Hydration Readiness</Text>
           {!pending ? <Pill label={error || view?.waterUnavailable ? "Log unavailable" : hydrationStatus}
-            tone={water !== undefined && target !== undefined && water >= target ? "success" : "accent"} /> : null}
+            tone="accent" /> : null}
         </View>
         <Text style={styles.body}>{pending ? "Checking today’s water log." :
           error || view?.waterUnavailable ? "Couldn’t load today’s water log." :
