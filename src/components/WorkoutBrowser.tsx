@@ -258,7 +258,8 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
     return()=>{current=false;};
   },[timeDay,goalScope]);
   const proof=route.page==="exercise"&&stack.length===1&&exerciseShell&&manualHistoryIdentity&&
-    route.key===exerciseKey(manualHistoryIdentity.name)&&(route.tab==="History"||route.tab==="Graph")?manualHistoryIdentity:undefined;
+    route.key===exerciseKey(manualHistoryIdentity.name)&&
+    (route.tab==="History"||route.tab==="Graph"||route.tab==="Records"||route.tab==="Stats")?manualHistoryIdentity:undefined;
   const separated=useMemo(()=>proof?splitManualHistory(rows,proof):undefined,[rows,proof]);
   const series=route.page==="exercise"?exerciseDays(separated?.verified??days,route.key):[];
   const showingOther=!!separated&&route.page==="exercise"&&route.tab==="History"&&reviewSameName;
@@ -272,12 +273,16 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
       (row.name===manualTimedDistance.name&&row.historySetKind==="timed"&&!row.summaryOnly))
     ?manualTimedDistance.unit:undefined;
   const stableExercise=route.page==="exercise"?exerciseLibrary.filter(e=>e.name.trim().toLocaleLowerCase("en-US")===route.key):[];
-  const matchingCatalog=stableExercise.length===1&&series.every(d=>d.exercise.category===stableExercise[0].category)?stableExercise[0].id:undefined;
-  const seriesRows=series.flatMap(day=>day.exercise.items);
+  // Records/Stats use the verified metrics without changing the source of
+  // exercise-note preferences on these existing screens.
+  const recordsOrStats=route.page==="exercise"&&(route.tab==="Records"||route.tab==="Stats");
+  const preferenceSeries=proof&&recordsOrStats?exerciseDays(days,exerciseKey(proof.name)):series;
+  const matchingCatalog=stableExercise.length===1&&preferenceSeries.every(d=>d.exercise.category===stableExercise[0].category)?stableExercise[0].id:undefined;
+  const seriesRows=preferenceSeries.flatMap(day=>day.exercise.items);
   const identities=[...new Set(seriesRows.flatMap(r=>r.exerciseIdentity?[r.exerciseIdentity]:[]))];
   // Historical name-only rows may use a single catalog match. An explicit
   // different ID must never inherit that catalog preference onto a namesake.
-  const identity=proof?.id??(identities.length===0?matchingCatalog:identities.length===1&&
+  const identity=(recordsOrStats?undefined:proof?.id)??(identities.length===0?matchingCatalog:identities.length===1&&
     (identities[0]===matchingCatalog||seriesRows.every(r=>r.exerciseIdentity===identities[0]))?identities[0]:undefined);
   const scopedGraph=safeDefaultGraphKey(goalScope,identity);
   const noteKey=safeExerciseNoteKey(goalScope,identity);
@@ -488,7 +493,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           {units.length>1?<View style={s.row}>{units.map(u=><Button key={u} label={u} active={u===unit} action={()=>setSavedUnit(u)}/>)}</View>:null}
         </>:null}
         {separated&&separated.otherCount>0?<View style={s.section}>
-          <Text style={s.muted}>{showingOther?"These records share a name but aren't verified as this exercise. They aren't included in its totals or graphs.":"Totals and graphs use verified sets for this exercise only."}</Text>
+          <Text style={s.muted}>{showingOther?"These records share a name but aren't verified as this exercise. They aren't included in its totals or graphs.":recordsOrStats?"Records and stats use verified sets for this exercise only.":"Totals and graphs use verified sets for this exercise only."}</Text>
           <Button label={showingOther?"Back to verified history":`Review same-name records (${separated.otherCount})`} action={()=>{
             setDetail(null);setHistoryLimit(15);
             if(!showingOther&&route.tab!=="History")setTab("History");
@@ -542,10 +547,10 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           <View style={s.row}><Button label="Actual" active={recordType==="actual"} action={()=>setRecordType("actual")}/><Button label="Estimated" active={recordType==="estimated"} action={()=>setRecordType("estimated")}/></View>
           {recordType==="actual"?(records.size?[...records].sort(([a],[b])=>a-b).map(([rep,r])=><Button key={rep}
             label={`${rep} rep${rep===1?"":"s"} · ${format.format(r.weight)} ${unit} · ${labelGuestDay(r.date)}`} action={()=>push({page:"day",date:r.date})}/>)
-            :<Text style={s.muted}>No logged weight and rep records in this range.</Text>)
+            :<Text style={s.muted}>{proof?"No verified weight and rep records for this exercise in this range.":"No logged weight and rep records in this range."}</Text>)
             :estimate?<><Text style={s.muted}>An estimate based on sets of up to 12 reps, not a logged lift.</Text>
               <Button label={`${format.format(estimate.value)} ${unit} · ${labelGuestDay(estimate.date)}`} action={()=>push({page:"day",date:estimate.date})}/></>
-              :<Text style={s.muted}>No sets with sufficient data for an estimate in this range.</Text>}
+              :<Text style={s.muted}>{proof?"No verified sets with enough data for an estimate in this range.":"No sets with sufficient data for an estimate in this range."}</Text>}
         </>:null}
         {route.tab==="Goals"?<>
           <Text style={s.label}>Max weight goal</Text>
@@ -569,6 +574,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           {goalNotice?<Text accessibilityLiveRegion="polite" style={s.body}>{goalNotice}</Text>:null}
         </>:null}
         {route.tab==="Stats"?<>
+          {proof&&!measured?<Text style={s.muted}>No verified sets for this exercise in this range.</Text>:null}
           <Text style={s.body}>{relevant.length} workout{relevant.length===1?"":"s"} · {measured} measured {measured===1?"entry":"entries"}</Text>
           {metrics.map(m=>{
             const best=relevant.reduce<{date:string;value:number}|null>((prev,d)=>{
