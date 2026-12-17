@@ -1025,6 +1025,7 @@ const styles = StyleSheet.create({
   },
   inputRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: spacing.sm
   },
   summaryRow: {
@@ -1039,6 +1040,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     color: colors.text,
     flex: 1,
+    flexBasis: 96,
+    // The web input’s intrinsic default width otherwise prevents either column from shrinking.
+    minWidth: 0,
+    minHeight: 44,
     paddingHorizontal: 12,
     paddingVertical: 10
   },
@@ -1053,6 +1058,8 @@ const styles = StyleSheet.create({
   },
   unitRow: {
     flex: 1,
+    flexBasis: 84,
+    minWidth: 0,
     flexDirection: "row",
     flexWrap: "wrap",
     gap: spacing.xs
