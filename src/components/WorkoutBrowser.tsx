@@ -1,3 +1,4 @@
+import {FitRestTimer} from "@/components/FitTrainingShell";
 import {FitDefaultGraphNotes} from "@/components/FitDefaultGraphNotes";
 import {safeDefaultGraphKey,safeExerciseNoteKey,readDefaultGraph,type FitGraphMode} from "@/lib/fit-graph-default";
 import {exerciseLibrary} from "@/data/exercise-library";
@@ -204,6 +205,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
       {!dayOverCalendar&&!customExercise&&!flatExercise?<View style={s.row}><Button label={backLabel} action={back}/></View>:null}
       {customExercise?exerciseShell:flatExercise?<FitExerciseHeader title={title}>
         <Button label={backLabel} action={back}/>
+        {route.tab==="Track"?<FitRestTimer owner={goalScope==="guest"?{kind:"guest"}:{kind:"account",id:goalScope.startsWith("account:")?goalScope.slice(8):null}} exerciseNoteKey={noteKey}/>:null}
         {scopedGraph?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
       </FitExerciseHeader>:<Text accessibilityRole="header" style={s.heading}>{dayOverCalendar?(onCopySource?"Choose a workout to copy":"Workout calendar"):title}</Text>}
       {incomplete?<Text accessibilityRole="alert" style={s.muted}>Some history could not be loaded. Results may be incomplete.</Text>:null}
@@ -355,7 +357,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           {series.length>historyLimit?<Button label="Show more history" action={()=>setHistoryLimit(historyLimit+15)}/>:null}
         </>:null}
         {scopedGraph&&!flatExercise?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
-        {noteKey&&scopedGraph&&exerciseNotes===scopedGraph&&graphState?<FitDefaultGraphNotes key={scopedGraph} noteKey={noteKey} exerciseName={title} done={()=>setExerciseNotes(null)}
+        {noteKey&&scopedGraph&&exerciseNotes===scopedGraph&&graphState?<FitDefaultGraphNotes key={scopedGraph} noteKey={noteKey} scope={goalScope} exerciseName={title} done={()=>setExerciseNotes(null)}
            graph={{storageKey:scopedGraph,choices:availableFitGraphs(series),stored:graphState.mode,unreadable:!!graphState.error,onSaved:mode=>{
            delete graphMemory.current[graphMemoryKey];
            setGraphStored({key:scopedGraph,mode});

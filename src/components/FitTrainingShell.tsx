@@ -1,8 +1,9 @@
+import {exerciseRestPreferenceKey} from "@/lib/fit-graph-default";
 import {FitWorkoutShare} from "@/components/FitWorkoutShare";
 import type {BrowseSet} from "@/lib/workout-browse";
 import {FitWorkoutTime} from "@/components/FitWorkoutTime";
 import {useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from "react";
-import {pageRestCountdown,remainingRestSeconds} from "@/lib/fit-rest-countdown";
+import {pageRestCountdown,remainingRestSeconds,validRestSeconds} from "@/lib/fit-rest-countdown";
 import {Modal,PanResponder,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,useWindowDimensions,type ViewStyle} from "react-native";
 import Svg, {Circle} from "react-native-svg";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -201,33 +202,33 @@ const s=StyleSheet.create({
 
 type RestTimerOwner = {kind:"guest"} | {kind:"account";id:string|null};
 const defaultRestSeconds = "90";
-function validRestSeconds(value:string|null):number|null {
- if(value===null || !/^\d{1,4}$/.test(value))return null;
- const seconds=Number(value);
- return seconds>=1 && seconds<=3600 ? seconds : null;
-}
-export function FitRestTimer({owner,asWorkout=false,hidden=false,ticket=0}:{owner:RestTimerOwner;asWorkout?:boolean;hidden?:boolean;ticket?:number}){
+export function FitRestTimer({owner,exerciseNoteKey,asWorkout=false,hidden=false,ticket=0}:{owner:RestTimerOwner;exerciseNoteKey?:string|null;asWorkout?:boolean;hidden?:boolean;ticket?:number}){
  const scope=owner.kind==="guest"?"guest":owner.id&&owner.id.trim()? `account.${encodeURIComponent(owner.id)}` : null;
+ const ownerScope=owner.kind==="guest"?"guest":owner.id?`account:${owner.id}`:null;
  const preferenceKey=!asWorkout&&scope ? `pulsepilot.rest-timer-period.v1.${scope}` : null;
- return <FitRestTimerPanel key={preferenceKey??"no-preference"} preferenceKey={preferenceKey} asWorkout={asWorkout} hidden={hidden} ticket={ticket}/>;
+ const restKey=preferenceKey?exerciseRestPreferenceKey(ownerScope,exerciseNoteKey):null;
+ return <FitRestTimerPanel key={preferenceKey??"no-preference"} preferenceKey={preferenceKey} restKey={restKey} asWorkout={asWorkout} hidden={hidden} ticket={ticket}/>;
 }
-function FitRestTimerPanel({preferenceKey,asWorkout,hidden,ticket}:{preferenceKey:string|null;asWorkout:boolean;hidden:boolean;ticket:number}){
+function FitRestTimerPanel({preferenceKey,restKey,asWorkout,hidden,ticket}:{preferenceKey:string|null;restKey:string|null;asWorkout:boolean;hidden:boolean;ticket:number}){
  const {colors}=useGuestAppearance();
  const [open,setOpen]=useState(false),[duration,setDuration]=useState(defaultRestSeconds);
  const [preferenceStatus,setPreferenceStatus]=useState<"loading"|"ready"|"unavailable">("loading");
  const [start,setStart]=useState<number|null>(null),[now,setNow]=useState(Date.now()),[stopped,setStopped]=useState<number|null>(null);
  const rest=useSyncExternalStore(pageRestCountdown.subscribe,()=>pageRestCountdown.read(preferenceKey),()=>null);
  useEffect(()=>{
-  if(!preferenceKey)return;
+  if(!preferenceKey||!open||rest)return;
   let active=true;
-  void appStorage.getItem(preferenceKey).then(value=>{
+  setPreferenceStatus("loading");
+  const lastUsed=appStorage.getItem(preferenceKey).then(value=>({seconds:validRestSeconds(value),writable:true}))
+    .catch(()=>({seconds:null,writable:false}));
+  const exercise=restKey?appStorage.getItem(restKey).then(validRestSeconds).catch(()=>null):Promise.resolve(null);
+  void Promise.all([lastUsed,exercise]).then(([remembered,specific])=>{
    if(!active)return;
-   const remembered=validRestSeconds(value);
-   if(remembered!==null)setDuration(String(remembered));
-   setPreferenceStatus("ready");
-  }).catch(()=>{if(active)setPreferenceStatus("unavailable");});
+   setDuration(String(specific??remembered.seconds??defaultRestSeconds));
+   setPreferenceStatus(remembered.writable?"ready":"unavailable");
+  });
   return ()=>{active=false;};
- },[preferenceKey]);
+ },[preferenceKey,restKey,open,rest]);
  useEffect(()=>{if(ticket>0)setOpen(true);},[ticket]);
  useEffect(()=>{
   if(asWorkout?(start===null||stopped!==null):(!open||!rest))return;
@@ -241,10 +242,10 @@ function FitRestTimerPanel({preferenceKey,asWorkout,hidden,ticket}:{preferenceKe
  const elapsed=start===null?0:Math.max(0,Math.floor(((stopped??now)-start)/1000));
  const remaining=rest?remainingRestSeconds(rest,now):sec,display=asWorkout?elapsed:remaining;
  const timerStarted=asWorkout ? start!==null : rest!==null;
- const renderer=`${Math.floor(display/60)}:${String(display%60).padStart(2,"0")}`;
+ const renderer=!asWorkout&&!timerStarted&&preferenceStatus==="loading"?"…":`${Math.floor(display/60)}:${String(display%60).padStart(2,"0")}`;
  const panel=asWorkout?"Workout timer":"Rest timer";
  return <View>
-  {!hidden?<FitCommand small command={{label:panel,icon:asWorkout?"stopwatch-outline":"timer-outline",action:()=>{setNow(Date.now());setOpen(!open);}}}/>:null}
+  {!hidden?<FitCommand small command={{label:panel,icon:asWorkout?"stopwatch-outline":"timer-outline",action:()=>{setNow(Date.now());if(!asWorkout&&!rest)setPreferenceStatus("loading");setOpen(!open);}}}/>:null}
   {open?<Modal visible transparent animationType="none" onRequestClose={()=>setOpen(false)}>
     <View style={s.modal}>
      <View style={[s.timerCard,{backgroundColor:colors.card,borderColor:colors.border}]}>
@@ -263,7 +264,7 @@ function FitRestTimerPanel({preferenceKey,asWorkout,hidden,ticket}:{preferenceKe
           if(preferenceStatus==="ready")void appStorage.setItem(preferenceKey,String(validSeconds)).catch(()=>{});
          }}}/>
          :<FitCommand command={{label:asWorkout&&stopped===null?"Stop workout timer":"Reset timer",action:()=>{
-           if(!asWorkout){if(rest)pageRestCountdown.reset(preferenceKey,rest);return;}
+           if(!asWorkout){if(rest){setPreferenceStatus("loading");pageRestCountdown.reset(preferenceKey,rest);}return;}
            if(stopped===null)setStopped(Date.now());else{setStart(null);setStopped(null);}
          }}}/>}
        <FitCommand command={{label:"Close timer",action:()=>setOpen(false)}}/>

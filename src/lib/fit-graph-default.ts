@@ -32,3 +32,16 @@ export function safeLegacyManualExerciseNoteKey(scope:string,ledgerName:string|u
  if(!accountScope(scope)||!ledgerName?.trim()||ledgerName.length>250)return null;
  return "pulsepilot.exercise-note.v1.legacy-manual:"+scope+":"+JSON.stringify(ledgerName);
 }
+
+export function trackExerciseNoteKey(scope:string,exerciseId?:string,legacyManualLedgerName?:string){
+ return exerciseId?safeExerciseNoteKey(scope,exerciseId):safeLegacyManualExerciseNoteKey(scope,legacyManualLedgerName);
+}
+
+/** Only a proven exercise note identity in this same owner scope can carry a rest default. */
+export function exerciseRestPreferenceKey(scope:string|null,noteKey:string|null|undefined){
+ if(!scope||!noteKey||(scope!=="guest"&&!accountScope(scope)))return null;
+ const prefix="pulsepilot.exercise-note.v1.";
+ if(!noteKey.startsWith(prefix+scope+":")&&
+   !(accountScope(scope)&&noteKey.startsWith(prefix+"legacy-manual:"+scope+":")))return null;
+ return "pulsepilot.exercise-rest-seconds.v1."+noteKey.slice(prefix.length);
+}

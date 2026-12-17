@@ -1,3 +1,9 @@
+export function validRestSeconds(value:string|null):number|null {
+ if(value===null || !/^\d{1,4}$/.test(value))return null;
+ const seconds=Number(value);
+ return seconds>=1 && seconds<=3600 ? seconds : null;
+}
+
 export type RestCountdown = Readonly<{seconds:number; endsAt:number}>;
 
 export function remainingRestSeconds(countdown:RestCountdown,now:number){

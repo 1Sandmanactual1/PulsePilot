@@ -1,3 +1,4 @@
+import {trackExerciseNoteKey} from "@/lib/fit-graph-default";
 import {FitTrackNotes} from "@/components/FitDefaultGraphNotes";
 import { FitExerciseSearch, matchesExerciseName } from "@/components/FitExerciseSearch";
 import { workoutTableColors } from "@/theme/guest-theme";
@@ -1092,7 +1093,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
               onAdd={()=>openLibrary("exercise")} onHome={()=>setMode("log")}
               onGroup={selectedDay.exercises.length>=2?()=>{setWorkoutSelection([selectedExercise.id]);setMode("log");}:undefined}/>
             :null}
-        <FitRestTimer owner={{kind:"account",id:restTimerOwnerId}}/>
+        <FitRestTimer owner={{kind:"account",id:restTimerOwnerId}} exerciseNoteKey={trackExerciseNoteKey(timedScope,selectedExercise.exerciseId,legacyManualLedgerName)}/>
         {mode==="exercise"&&backToMode==="log"?<FitTrackNotes scope={timedScope} exerciseId={selectedExercise.exerciseId} legacyManualLedgerName={legacyManualLedgerName} exerciseName={selectedExercise.exerciseName} disabled={dateBusy||manualSetBusy}/>:null}
         <Pressable accessibilityRole="button" accessibilityLabel="Records" onPress={()=>openBrowser("exercise",{exercise:{
           key:exerciseKey(selectedExercise.exerciseName),tab:"Records"
