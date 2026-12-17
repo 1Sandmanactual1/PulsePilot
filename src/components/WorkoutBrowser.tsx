@@ -25,7 +25,7 @@ import {Card} from "@/components/Card";
 import {useGuestAppearance} from "@/components/GuestAppearance";
 import {radius,type GuestColors} from "@/theme/guest-theme";
 import {labelGuestDay,localDay} from "@/lib/guest-workout";
-import {exerciseDays,exerciseKey,filterWorkouts,firstDateForMonths,indexWorkouts,metricLabel,metricUnit,metricValue,monthCells,monthStep,type BrowseMetric,type BrowseSet} from "@/lib/workout-browse";
+import {civilDate,exerciseDays,exerciseKey,filterWorkouts,firstDateForMonths,indexWorkouts,metricLabel,metricUnit,metricValue,monthCells,monthStep,type BrowseMetric,type BrowseSet} from "@/lib/workout-browse";
 
 type Tab="Track"|"History"|"Graph"|"Records"|"Stats"|"Goals";
 type RepMaxRoute={page:"rep-max";key:string;exerciseId:string;scope:string;reps:number;unit:"lb"|"kg";after:string;through:string;range:number};
@@ -128,6 +128,8 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const [statsWorkout,setStatsWorkout]=useState<{scope:string;date:string|null}|null>(null);
   const [statsDateMenu,setStatsDateMenu]=useState<string|null>(null);
   const [statsDateLimit,setStatsDateLimit]=useState(30);
+  const [statsCustom,setStatsCustom]=useState<{scope:string;from:string;to:string}|null>(null);
+  const [statsCustomDraft,setStatsCustomDraft]=useState<{scope:string;from:string;to:string;error?:string}|null>(null);
   const [savedUnit,setSavedUnit]=useState<"lb"|"kg">("lb");
   const graphMemory=useRef<Record<string,FitGraphView>>(Object.create(null));
   const [recordType,setRecordType]=useState<"actual"|"estimated">("actual");
@@ -334,7 +336,20 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const workoutStats=workoutStatsScope&&statsWorkout?.scope===workoutStatsScope?statsWorkout:undefined;
   const workoutDates=workoutStatsScope?workoutStatDates(series):[];
   const workoutDateAvailable=!!workoutStats?.date&&workoutDates.includes(workoutStats.date);
-  const statsRelevant=workoutStats?statsOnWorkoutDate(series,workoutStats.date,workoutDates):relevant;
+  const customStats=workoutStatsScope&&statsCustom?.scope===workoutStatsScope?statsCustom:undefined;
+  const customStatsDraft=workoutStatsScope&&statsCustomDraft?.scope===workoutStatsScope?statsCustomDraft:undefined;
+  const statsRelevant=workoutStats?statsOnWorkoutDate(series,workoutStats.date,workoutDates):
+    customStats?series.filter(day=>day.date>=customStats.from&&day.date<=customStats.to):relevant;
+  function applyStatsCustom(){
+    if(!customStatsDraft)return;
+    const {scope,from,to}=customStatsDraft;
+    const error=!civilDate(from)||!civilDate(to)?"Enter real dates in YYYY-MM-DD format.":
+      from>to?"Start date must be on or before End date.":
+      from<"1900-01-01"||to>localDay()?"Use dates from 1900-01-01 through today.":undefined;
+    if(error){setStatsCustomDraft({...customStatsDraft,error});return;}
+    setStatsCustom({scope,from,to});
+    setStatsWorkout(null);setStatsDateMenu(null);setStatsCustomDraft(null);
+  }
   const units=[...new Set(series.flatMap(d=>d.exercise.items.flatMap(x=>x.unit?[x.unit]:[])))];
   const unit=units.includes(savedUnit)?savedUnit:units[0]??"lb";
   const metrics=(Object.keys(metricLabel) as BrowseMetric[]).filter(m=>series.some(d=>metricValue(d.exercise.items,m,unit)!==null));
@@ -523,14 +538,40 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           </>;
         })():null}
         {route.tab==="Records"||route.tab==="Stats"?<>
-          <Text style={s.label}>{workoutStats?"Period · Workout":`Date range${newest?` · ending ${labelGuestDay(newest)}`:""}`}</Text>
+          <Text style={s.label}>{workoutStats?"Period · Workout":customStats?"Period · Custom":`Date range${newest?` · ending ${labelGuestDay(newest)}`:""}`}</Text>
           <View style={s.row}>
             {workoutStatsScope?<Button label="Workout" active={!!workoutStats} action={()=>{
-              if(!workoutStats)setStatsWorkout({scope:workoutStatsScope,date:null});
+              if(!workoutStats){setStatsWorkout({scope:workoutStatsScope,date:null});setStatsCustom(null);}
+            }}/>:null}
+            {workoutStatsScope?<Button label="Custom" active={!!customStats} action={()=>{
+              setStatsCustomDraft({scope:workoutStatsScope,from:customStats?.from??"",to:customStats?.to??""});
             }}/>:null}
             {[1,3,6,12,0].map(n=><Button key={n} label={n===0?"All dates":n===12?"1 year":`${n} month${n===1?"":"s"}`}
-              active={!workoutStats&&range===n} action={()=>{if(workoutStatsScope){setStatsWorkout(null);setStatsDateMenu(null);}setRange(n);}}/>)}
+              active={!workoutStats&&!customStats&&range===n} action={()=>{if(workoutStatsScope){setStatsWorkout(null);setStatsDateMenu(null);setStatsCustom(null);}setRange(n);}}/>)}
           </View>
+          {customStats?<View style={s.section}>
+            <Text style={s.body}>{labelGuestDay(customStats.from)} to {labelGuestDay(customStats.to)} · both dates included</Text>
+          </View>:null}
+          {customStatsDraft?<Modal visible transparent animationType="none" onRequestClose={()=>setStatsCustomDraft(null)}>
+            <View style={{flex:1,justifyContent:"center",alignItems:"center",padding:14,backgroundColor:"rgba(0,0,0,.55)"}}>
+              <Pressable accessibilityRole="button" accessibilityLabel="Dismiss custom Stats dates" onPress={()=>setStatsCustomDraft(null)} style={StyleSheet.absoluteFill}/>
+              <View accessibilityViewIsModal style={[s.section,{width:"100%",maxWidth:420,maxHeight:"85%",backgroundColor:colors.card}]}>
+                <ScrollView keyboardShouldPersistTaps="handled" style={{flexShrink:1}} contentContainerStyle={{gap:8}}>
+                  <Text accessibilityRole="header" style={s.heading}>Custom Stats dates</Text>
+                  <Text style={s.muted}>Both dates are included. Use YYYY-MM-DD, from 1900-01-01 through today.</Text>
+                  <Text style={s.label}>Start date</Text>
+                  <TextInput accessibilityLabel="Start date" placeholder="YYYY-MM-DD" placeholderTextColor={colors.muted}
+                    style={s.input} value={customStatsDraft.from} onChangeText={from=>setStatsCustomDraft({...customStatsDraft,from,error:undefined})}/>
+                  <Text style={s.label}>End date</Text>
+                  <TextInput accessibilityLabel="End date" placeholder="YYYY-MM-DD" placeholderTextColor={colors.muted}
+                    style={s.input} value={customStatsDraft.to} onChangeText={to=>setStatsCustomDraft({...customStatsDraft,to,error:undefined})}/>
+                  {customStatsDraft.error?<Text accessibilityLiveRegion="polite" style={s.body}>{customStatsDraft.error}</Text>:null}
+                  <Button label="Apply dates" action={applyStatsCustom}/>
+                  <Button label="Cancel" action={()=>setStatsCustomDraft(null)}/>
+                </ScrollView>
+              </View>
+            </View>
+          </Modal>:null}
           {workoutStats&&workoutStatsScope?<View style={s.section}>
             <Text style={s.label}>Workout date</Text>
             {workoutStats.date?<Text style={s.body}>{labelGuestDay(workoutStats.date)}</Text>:null}
