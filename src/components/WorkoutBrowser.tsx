@@ -272,6 +272,11 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const repProof=route.page==="rep-max"&&stack.length===2&&exerciseShell&&manualHistoryIdentity&&
     route.scope===goalScope&&route.exerciseId===manualHistoryIdentity.id&&route.key===exerciseKey(manualHistoryIdentity.name)
     &&stack[0]?.page==="exercise"&&stack[0].tab==="Records"&&stack[0].key===route.key?manualHistoryIdentity:undefined;
+  // Apply the same verified manual evidence to goal progress alone. The
+  // existing target key and exercise-note/graph identity resolution stay unchanged.
+  const goalProof=route.page==="exercise"&&route.tab==="Goals"&&stack.length===1&&exerciseShell&&manualHistoryIdentity&&
+    route.key===exerciseKey(manualHistoryIdentity.name)?manualHistoryIdentity:undefined;
+  const goalProgressDays=useMemo(()=>goalProof?splitManualHistory(rows,goalProof).verified:null,[rows,goalProof]);
   const separated=useMemo(()=>proof?splitManualHistory(rows,proof):undefined,[rows,proof]);
   const repPoints=useMemo(()=>route.page==="rep-max"&&repProof?
     fitRepMaxHistory(exerciseDays(splitManualHistory(rows,repProof).verified,route.key),route.reps,route.unit,route.after,route.through):[],
@@ -617,13 +622,15 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
         </>:null}
         {route.tab==="Goals"?<>
           <Text style={s.label}>Max weight goal</Text>
-          <Text style={s.muted}>A target for this exercise, saved on this device. Only completed sets in the same unit count toward it.</Text>
+          <Text style={s.muted}>{goalProgressDays?
+            "Target saved by exercise name. Only verified sets in the goal's unit count here.":
+            "A target for this exercise, saved on this device. Only completed sets in the same unit count toward it."}</Text>
           {goal?<Text style={s.body}>{(()=>{
-            const best=series.reduce<number|null>((n,d)=>{
+            const best=(goalProgressDays?exerciseDays(goalProgressDays,route.key):series).reduce<number|null>((n,d)=>{
               const v=metricValue(d.exercise.items,"weight",goal.unit);
               return v===null?n:n===null?v:Math.max(n,v);
             },null);
-            return best===null?`Goal: ${format.format(goal.weight)} ${goal.unit} · No matching sets yet`:
+            return best===null?`Goal: ${format.format(goal.weight)} ${goal.unit} · ${goalProgressDays?`No verified sets in ${goal.unit} yet`:"No matching sets yet"}`:
               `Best: ${format.format(best)} / ${format.format(goal.weight)} ${goal.unit}${best>=goal.weight?" · Goal reached":""}`;
           })()}</Text>:null}
           <TextInput accessibilityLabel="Goal weight" placeholder="Target weight" placeholderTextColor={colors.muted} style={s.input}
