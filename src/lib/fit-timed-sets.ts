@@ -13,6 +13,8 @@ export type TimedChange =
 type Storage={getItem(key:string):Promise<string|null>;setItem(key:string,value:string):Promise<void>};
 export type DistanceUnit="mi"|"km";
 const factor:Record<DistanceUnit,number>={mi:1609.344,km:1000};
+export const MANUAL_TIMED_DISTANCE_UNIT:DistanceUnit="mi";
+export const metersPerDistanceUnit=(unit:DistanceUnit)=>factor[unit];
 const DAY=/^\d{4}-\d{2}-\d{2}$/;
 const MAX_SECONDS=7*24*60*60;
 const MAX_METERS=10_000_000;

@@ -5,6 +5,7 @@ import Svg,{Circle,Line,Path,Text as SvgText} from "react-native-svg";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {useGuestAppearance} from "@/components/GuestAppearance";
 import {FitListRow} from "@/components/FitTrainingShell";
+import {metersPerDistanceUnit,type DistanceUnit} from "@/lib/fit-timed-sets";
 import {labelGuestDay} from "@/lib/guest-workout";
 import {civilDate,firstDateForMonths,type BrowseSet} from "@/lib/workout-browse";
 
@@ -17,7 +18,8 @@ const sum=(values:number[])=>values.length?values.reduce((a,b)=>a+b,0):null;
 const best=(values:number[],minimum=false)=>values.length?(minimum?Math.min(...values):Math.max(...values)):null;
 const has=(v:number|undefined):v is number=>v!==undefined&&Number.isFinite(v)&&v>=0;
 
-function measurement(rows:BrowseSet[],mode:Mode,unit:"lb"|"kg",repCount:number){
+function measurement(rows:BrowseSet[],mode:Mode,unit:"lb"|"kg",repCount:number,distanceUnit?:DistanceUnit){
+ const distanceFactor=metersPerDistanceUnit(distanceUnit??"km");
  const data=rows.filter(r=>!r.summaryOnly&&r.completed!==false);
  const weight=(r:BrowseSet)=>!has(r.weight)||!r.unit?null:r.unit===unit?r.weight:unit==="kg"?r.weight*.45359237:r.weight/.45359237;
  const strength=data.flatMap(r=>{const w=weight(r);return w===null||!has(r.reps)?[]:[{w,reps:r.reps}];});
@@ -30,28 +32,28 @@ function measurement(rows:BrowseSet[],mode:Mode,unit:"lb"|"kg",repCount:number){
  case "maxReps":return best(data.flatMap(r=>has(r.reps)?[r.reps]:[]));
  case "reps":return sum(data.flatMap(r=>has(r.reps)?[r.reps]:[]));
  case "maxDistance":case "distance":{
-  const km=data.flatMap(r=>has(r.meters)?[r.meters/1000]:[]);return mode==="distance"?sum(km):best(km);
+  const km=data.flatMap(r=>has(r.meters)&&(!distanceUnit||r.meters>0)?[r.meters/distanceFactor]:[]);return mode==="distance"?sum(km):best(km);
  }
  case "maxTime":case "time":{
   const mins=data.flatMap(r=>has(r.seconds)?[r.seconds/60]:[]);return mode==="time"?sum(mins):best(mins);
  }
  case "speed":case "pace":return best(data.flatMap(r=>has(r.meters)&&r.meters>0&&has(r.seconds)&&r.seconds>0?
-  [mode==="speed"?r.meters/r.seconds*3.6:r.seconds/r.meters*1000/60]:[]),mode==="pace");
+  [mode==="speed"?r.meters/r.seconds*3600/distanceFactor:r.seconds/r.meters*distanceFactor/60]:[]),mode==="pace");
  }
 }
-function suffix(mode:Mode,unit:"lb"|"kg"){
+function suffix(mode:Mode,unit:"lb"|"kg",distanceUnit:DistanceUnit="km"){
  return mode==="volume"||mode==="maxVolume"?unit+" × reps":weighted.has(mode)?unit:
-  mode==="reps"||mode==="maxReps"?"reps":mode==="maxDistance"||mode==="distance"?"km":mode==="speed"?"km/h":mode==="pace"?"min/km":"min";
+  mode==="reps"||mode==="maxReps"?"reps":mode==="maxDistance"||mode==="distance"?distanceUnit:mode==="speed"?distanceUnit==="mi"?"mph":"km/h":mode==="pace"?"min/"+distanceUnit:"min";
 }
-export function availableFitGraphs(series:Day[],unit:"lb"|"kg"="lb",repCount=1){
+export function availableFitGraphs(series:Day[],unit:"lb"|"kg"="lb",repCount=1,distanceUnit?:DistanceUnit){
  return (Object.keys(modes) as Mode[]).filter(mode=>series.some(d=>
   mode==="records"||mode==="weightForReps"?d.exercise.items.some(r=>!r.summaryOnly&&r.completed!==false&&has(r.weight)&&r.unit&&has(r.reps)&&r.reps>=1):
-   measurement(d.exercise.items,mode,unit,repCount)!==null));
+   measurement(d.exercise.items,mode,unit,repCount,distanceUnit)!==null));
 }
 const X0=51,X1=341,Y0=18,Y1=208;
 
 export type FitGraphView={metric:Mode;range:number;unit:"lb"|"kg";repCount:number;dots:boolean;trend:boolean;zero:boolean;picked:string|null;custom:{from:string;to:string}|null};
-export function FitExerciseGraph({series,onViewDay,view,remember,defaultMetric}:{series:Day[];onViewDay:(day:string)=>void;view?:FitGraphView;defaultMetric?:Mode;remember?:(state:FitGraphView)=>void}){
+export function FitExerciseGraph({series,onViewDay,view,remember,defaultMetric,distanceUnit}:{distanceUnit?:DistanceUnit;series:Day[];onViewDay:(day:string)=>void;view?:FitGraphView;defaultMetric?:Mode;remember?:(state:FitGraphView)=>void}){
  const {colors}=useGuestAppearance();
  const [metric,setMetric]=useState<Mode>(view?.metric??defaultMetric??"estimate");
  const [panel,setPanel]=useState<null|"metric"|"options"|"dates"|"reps">(null);
@@ -78,18 +80,18 @@ export function FitExerciseGraph({series,onViewDay,view,remember,defaultMetric}:
  const [repDraft,setRepDraft]=useState("1");
  const [note,setNote]=useState("");
  useEffect(()=>{remember?.({metric,range,unit,repCount,dots,trend,zero,picked,custom});},[remember,metric,range,unit,repCount,dots,trend,zero,picked,custom]);
- const choices=useMemo(()=>availableFitGraphs(series,unit,repCount),[series,unit,repCount]);
+ const choices=useMemo(()=>availableFitGraphs(series,unit,repCount,distanceUnit),[series,unit,repCount,distanceUnit]);
  const current=choices.includes(metric)?metric:choices[0]??"weight";
  const newest=series[0]?.date;
  const from=custom?.from??(range&&newest?firstDateForMonths(newest,range):"");
  const to=custom?.to??newest??"";
  const points=useMemo(()=>{
-   const raw=series.slice().reverse().flatMap(d=>{const value=measurement(d.exercise.items,current,unit,repCount);return value===null?[]:[{day:d.date,value}];});
+   const raw=series.slice().reverse().flatMap(d=>{const value=measurement(d.exercise.items,current,unit,repCount,distanceUnit);return value===null?[]:[{day:d.date,value}];});
    const view=raw.filter(p=>p.day>=from&&p.day<=to);
    if(current!=="records")return view;
    let record=-Infinity;
    return raw.flatMap(p=>{record=Math.max(record,p.value);return p.day>=from&&p.day<=to?[{...p,value:record}]:[];});
- },[series,current,unit,repCount,from,to]);
+ },[series,current,unit,repCount,from,to,distanceUnit]);
  const active=points.find(p=>p.day===picked)??points.at(-1);
  const pos=active?points.indexOf(active):-1;
  const minimum=points.reduce((a,p)=>Math.min(a,p.value),Infinity);
@@ -115,7 +117,7 @@ export function FitExerciseGraph({series,onViewDay,view,remember,defaultMetric}:
  function share(){
   if(!points.length)return;
   if(Platform.OS!=="web"||typeof document==="undefined"){setNote("Chart image export is currently available in the web app.");return;}
-  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="720" height="520" viewBox="0 0 360 260"><rect width="360" height="260" fill="white"/><text x="55" y="14">${modes[current]} (${suffix(current,unit).replace("×","x")})</text><path d="${area}" fill="#d2effc"/><path d="${line}" fill="none" stroke="#147ba8" stroke-width="2"/>${reg?`<line x1="${X0}" x2="${X1}" y1="${reg.first}" y2="${reg.last}" stroke="#bc3829" stroke-dasharray="5 3"/>`:""}${dots?points.map(p=>`<circle cx="${scaleX(p.day)}" cy="${scaleY(p.value)}" r="2.5" fill="#147ba8"/>`).join(""):""}<text x="53" y="240">${points[0].day} to ${points.at(-1)!.day}</text></svg>`;
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="720" height="520" viewBox="0 0 360 260"><rect width="360" height="260" fill="white"/><text x="55" y="14">${modes[current]} (${suffix(current,unit,distanceUnit).replace("×","x")})</text><path d="${area}" fill="#d2effc"/><path d="${line}" fill="none" stroke="#147ba8" stroke-width="2"/>${reg?`<line x1="${X0}" x2="${X1}" y1="${reg.first}" y2="${reg.last}" stroke="#bc3829" stroke-dasharray="5 3"/>`:""}${dots?points.map(p=>`<circle cx="${scaleX(p.day)}" cy="${scaleY(p.value)}" r="2.5" fill="#147ba8"/>`).join(""):""}<text x="53" y="240">${points[0].day} to ${points.at(-1)!.day}</text></svg>`;
   const url=URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"}));
   const a=document.createElement("a");a.href=url;a.download="pulsepilot-exercise-graph.svg";a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);
   setPanel(null);
@@ -159,7 +161,7 @@ export function FitExerciseGraph({series,onViewDay,view,remember,defaultMetric}:
   </View>:<Text accessibilityRole="alert" style={{color:colors.muted}}>No measured values for this range. Missing data is not zero.</Text>}
   {active?<View style={st.controls}>
    <Pressable accessibilityRole="button" accessibilityLabel="Older point" disabled={pos<=0} onPress={()=>setPicked(points[pos-1].day)} style={st.dots}><Ionicons name="chevron-back" size={20} color={pos<=0?colors.muted:colors.action}/></Pressable>
-   <Pressable accessibilityRole="button" accessibilityLabel="View source workout" onPress={()=>onViewDay(active.day)} style={{flex:1}}><Text style={{color:colors.text,textAlign:"center"}}>{labelGuestDay(active.day)} · {n.format(active.value)} {suffix(current,unit)}</Text></Pressable>
+   <Pressable accessibilityRole="button" accessibilityLabel="View source workout" onPress={()=>onViewDay(active.day)} style={{flex:1}}><Text style={{color:colors.text,textAlign:"center"}}>{labelGuestDay(active.day)} · {n.format(active.value)} {suffix(current,unit,distanceUnit)}</Text></Pressable>
    <Pressable accessibilityRole="button" accessibilityLabel="Newer point" disabled={pos>=points.length-1} onPress={()=>setPicked(points[pos+1].day)} style={st.dots}><Ionicons name="chevron-forward" size={20} color={pos>=points.length-1?colors.muted:colors.action}/></Pressable>
   </View>:null}
   <Modal transparent visible={panel!==null} animationType="none" onRequestClose={()=>setPanel(null)}>

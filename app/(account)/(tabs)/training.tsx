@@ -17,7 +17,7 @@ import {FitWorkoutAnalysis} from "@/components/FitWorkoutAnalysis";
 import {FitBodyTracker} from "@/components/FitBodyTracker";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import {FitTimedTrack} from "@/components/FitTimedTrack";
-import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,type TimedChange,type TimedHistory} from "@/lib/fit-timed-sets";
+import {MANUAL_TIMED_DISTANCE_UNIT,applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,type TimedChange,type TimedHistory} from "@/lib/fit-timed-sets";
 import { importedStrengthBrowse, loadImportedStrength, withAccountStrengthHistory } from "@/lib/strength-history-import";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
@@ -1180,7 +1180,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
             <FitTrackTabs tab="Track" onPick={tab=>{if(tab!=="Track")openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab}});}} disabled={manualSetBusy}/>
             {currentTimedMode?timedReady?<FitTimedTrack key={currentSessionKey} current={currentTimedSets}
               previous={previousTimedSet(timedHistory,selectedDateIso,selectedExercise.exerciseName,currentTimedMode)}
-              mode={currentTimedMode} unit="mi" save={async change=>{
+              mode={currentTimedMode} unit={MANUAL_TIMED_DISTANCE_UNIT} save={async change=>{
                 if(!alive.current||dateWrites.current||busy.current)return false;
                 const copiedExercise=selectedExercise as DatedExercise;
                 if("id" in change&&copiedExercise.copiedTimed?.some(r=>r.id===change.id))return saveCopiedTimed(selectedDateIso,copiedExercise,change);
@@ -1474,6 +1474,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
     return <ScreenContainer>
       <WorkoutBrowser goalScope={"account:"+ownerId} rows={browseRows} initialDate={selectedDateIso} initialReviewDate={reviewDate} initialExercise={reviewExercise}
         incomplete={!diaryReady||activities.incomplete}
+        manualTimedDistance={reviewReturn==="exercise"&&currentTimedMode==="distance-time"&&selectedExercise?{name:selectedExercise.exerciseName,unit:MANUAL_TIMED_DISTANCE_UNIT}:undefined}
         exerciseShell={reviewReturn==="exercise"&&reviewExercise?renderExerciseHeader("log"):undefined}
         onTrack={reviewReturn==="exercise"?()=>setMode("exercise"):undefined}
         onNativeStrengthEdit={async change=>{

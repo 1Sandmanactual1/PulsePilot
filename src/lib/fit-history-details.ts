@@ -1,12 +1,15 @@
+import type {DistanceUnit} from "./fit-timed-sets";
 import type {BrowseSet} from "./workout-browse";
 
 type Metric = {label:string;value:number;unit:string};
 const positive=(value:number|undefined):value is number=>typeof value==="number"&&Number.isFinite(value)&&value>0;
 const weight=(value:number|undefined):value is number=>value===0||positive(value);
 const durationMetric=(value:number):Metric=>({label:"Duration",value,unit:"s"});
-const distanceMetric=(value:number):Metric=>({label:"Distance",value:value/1000,unit:"km"});
+type DistanceDisplay={unit:DistanceUnit;metersPerUnit:number};
+const metricDistance:DistanceDisplay={unit:"km",metersPerUnit:1000};
+const distanceMetric=(value:number,{unit,metersPerUnit}:DistanceDisplay):Metric=>({label:"Distance",value:value/metersPerUnit,unit});
 
-export function singleSetDetails(set:BrowseSet):Metric[]{
+export function singleSetDetails(set:BrowseSet,display:DistanceDisplay=metricDistance):Metric[]{
  if(set.summaryOnly)return [];
  const stats:Metric[]=[];
  if(weight(set.weight)&&set.unit&&positive(set.reps)){
@@ -16,14 +19,14 @@ export function singleSetDetails(set:BrowseSet):Metric[]{
    stats.unshift({label:"Estimated 1RM",value:set.reps===1?set.weight:set.weight*36/(37-set.reps),unit});
  }
  if(positive(set.meters)&&positive(set.seconds)){
-  stats.push({label:"Speed",value:set.meters/set.seconds*3.6,unit:"km/h"});
-  stats.push({label:"Pace",value:set.seconds*1000/set.meters,unit:"s/km"});
+  stats.push({label:"Speed",value:(set.meters/display.metersPerUnit)/(set.seconds/3600),unit:display.unit==="mi"?"mph":"km/h"});
+  stats.push({label:"Pace",value:set.seconds/(set.meters/display.metersPerUnit),unit:"s/"+display.unit});
  }else if(positive(set.seconds))stats.push(durationMetric(set.seconds));
- else if(positive(set.meters))stats.push(distanceMetric(set.meters));
+ else if(positive(set.meters))stats.push(distanceMetric(set.meters,display));
  return stats;
 }
 
-export function workoutSetDetails(rows:readonly BrowseSet[]):Metric[]{
+export function workoutSetDetails(rows:readonly BrowseSet[],display:DistanceDisplay=metricDistance):Metric[]{
  const completed=rows.filter(row=>!row.summaryOnly&&row.completed!==false);
  const values=(field:"reps"|"meters"|"seconds")=>completed.flatMap(row=>positive(row[field])?[row[field]]:[]);
  const sum=(values:number[])=>values.reduce((a,b)=>a+b,0);
@@ -35,7 +38,7 @@ export function workoutSetDetails(rows:readonly BrowseSet[]):Metric[]{
  }
  const reps=values("reps"),distance=values("meters"),duration=values("seconds");
  if(reps.length)stats.push({label:"Total Reps",value:sum(reps),unit:"reps"});
- if(distance.length)stats.push({...distanceMetric(sum(distance)),label:"Total Distance"});
+ if(distance.length)stats.push({...distanceMetric(sum(distance),display),label:"Total Distance"});
  if(duration.length)stats.push({...durationMetric(sum(duration)),label:"Total Duration"});
  return stats;
 }

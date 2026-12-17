@@ -8,6 +8,7 @@ import {exerciseLibrary} from "@/data/exercise-library";
 import {formatWorkoutTime,readWorkoutClock,workoutClockKey,workoutTimeSeconds} from "@/lib/fit-workout-timer";
 import {FitCopyWorkout} from "@/components/FitCopyWorkout";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
+import {metersPerDistanceUnit,type DistanceUnit} from "@/lib/fit-timed-sets";
 import {FitHistoryActions,type FitHistoryActionsProps} from "@/components/FitHistoryActions";
 import {appStorage} from "@/lib/storage";
 import {useEffect,useMemo,useRef,useState,type ReactNode} from "react";
@@ -31,13 +32,13 @@ const categoryColor:Record<string,string>={Abs:"#9eabff",Back:"#70b6ff",Biceps:"
 const numeric=(n:number|undefined)=>n===undefined?"":format.format(n);
 const historyKey=(row:BrowseSet,index:number)=>row.nativeStrengthId!==undefined?`native:${row.nativeStrengthId}`:row.historySetId!==undefined?`${row.historySetKind}:${row.historySetId}`:`readonly:${index}`;
 const pointLabel=(metric:BrowseMetric,v:number,unit:"lb"|"kg")=>format.format(v)+" "+metricUnit(metric,unit);
-function itemLabel(item:BrowseSet){
+function itemLabel(item:BrowseSet,distanceUnit:DistanceUnit="km"){
   if(item.summaryOnly)return item.detail??"Workout summary · no individual sets available";
   const pieces=[
     item.weight!==undefined&&item.unit?`${numeric(item.weight)} ${item.unit}`:null,
     item.reps!==undefined?`${numeric(item.reps)} reps`:null,
     item.seconds!==undefined?`${numeric(item.seconds/60)} min`:null,
-    item.meters!==undefined?`${numeric(item.meters/1000)} km`:null
+    item.meters!==undefined?`${numeric(item.meters/metersPerDistanceUnit(distanceUnit))} ${distanceUnit}`:null
   ].filter(Boolean);
   return [pieces.join(" × "),item.detail].filter(Boolean).join(" · ")||"No verified set details";
 }
@@ -80,7 +81,8 @@ function CalendarPanelSwipe({previous,next,children}:{previous:()=>void;next:()=
  return <View onTouchStart={begin} onTouchMove={move} onTouchEnd={end} onTouchCancel={cancel}
    style={Platform.OS==="web"?({touchAction:"pan-y pinch-zoom"} as ViewStyle):undefined}>{children}</View>;
 }
-export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,incomplete=false,initialMode="month",initialBackLabel,initialExercise,initialReviewDate,goalScope,exerciseShell,onTrack,onNativeStrengthEdit,onHistoryEdit,onHistoryCopy,canHistoryCopy}:{
+export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,incomplete=false,initialMode="month",initialBackLabel,initialExercise,initialReviewDate,goalScope,exerciseShell,onTrack,onNativeStrengthEdit,onHistoryEdit,onHistoryCopy,canHistoryCopy,manualTimedDistance}:{
+  manualTimedDistance?:{name:string;unit:DistanceUnit};
   rows:readonly BrowseSet[];initialDate:string;goalScope:string;onClose:()=>void;onEditDay:(date:string)=>void;
   exerciseShell?:React.ReactNode;onTrack?:()=>void;onNativeStrengthEdit?:(change:NativeStrengthChange)=>Promise<void>;onCopySource?:(date:string,exercises:readonly FitCopyExercise[])=>Promise<void>;incomplete?:boolean;initialMode?:"month"|"list";
   initialBackLabel?:string;initialExercise?:{key:string;tab:Tab};initialReviewDate?:string;
@@ -253,6 +255,14 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
     return()=>{current=false;};
   },[timeDay,goalScope]);
   const series=route.page==="exercise"?exerciseDays(days,route.key):[];
+  // This presentation context belongs to the editable manual Track entry, not the
+  // Calendar browser or same-name imports. If anything shares the history
+  // bucket without the exact manual name/source, keep the existing metric view.
+  const manualDistanceUnit=route.page==="exercise"&&manualTimedDistance
+    &&route.key===manualTimedDistance.name.trim().toLowerCase()
+    &&rows.every(row=>row.name.trim().toLowerCase()!==route.key||
+      (row.name===manualTimedDistance.name&&row.historySetKind==="timed"&&!row.summaryOnly))
+    ?manualTimedDistance.unit:undefined;
   const stableExercise=route.page==="exercise"?exerciseLibrary.filter(e=>e.name.trim().toLocaleLowerCase("en-US")===route.key):[];
   const matchingCatalog=stableExercise.length===1&&series.every(d=>d.exercise.category===stableExercise[0].category)?stableExercise[0].id:undefined;
   const seriesRows=series.flatMap(day=>day.exercise.items);
@@ -482,21 +492,21 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
                 {i.weight!==undefined&&i.unit?<Text accessibilityElementsHidden importantForAccessibility="no" style={[s.body,{minWidth:72,textAlign:"right",fontWeight:"800"}]}>{numeric(i.weight)} {i.unit}</Text>:null}
                 {i.reps!==undefined?<Text accessibilityElementsHidden importantForAccessibility="no" style={[s.body,{minWidth:65,textAlign:"right"}]}>{numeric(i.reps)} reps</Text>:null}
                 {i.seconds!==undefined?<Text accessibilityElementsHidden importantForAccessibility="no" style={s.body}>{numeric(i.seconds/60)} min</Text>:null}
-                {i.meters!==undefined?<Text accessibilityElementsHidden importantForAccessibility="no" style={s.body}>{numeric(i.meters/1000)} km</Text>:null}
+                {i.meters!==undefined?<Text accessibilityElementsHidden importantForAccessibility="no" style={s.body}>{numeric(i.meters/metersPerDistanceUnit(manualDistanceUnit??"km"))} {manualDistanceUnit??"km"}</Text>:null}
               </>;
               return i.summaryOnly?<View key={n} style={s.historySet}>{display}</View>:
-               <Pressable key={historyKey(i,n)} accessibilityRole="button" accessibilityLabel={itemLabel(i)}
+               <Pressable key={historyKey(i,n)} accessibilityRole="button" accessibilityLabel={itemLabel(i,manualDistanceUnit)}
                 onPress={()=>setDetail({day:d.date,set:historyKey(i,n)})} style={[s.historySet,{minHeight:44}]}>{display}</Pressable>;
             })}
           </View>)}
           {detail?(()=>{
             const selected=series.find(d=>d.date===detail.day);
             if(!selected)return null;
-            const entries=selected.exercise.items.map((row,index)=>({row,label:itemLabel(row),index,identity:historyKey(row,index)}));
+            const entries=selected.exercise.items.map((row,index)=>({row,label:itemLabel(row,manualDistanceUnit),index,identity:historyKey(row,index)}));
             const entry=detail.set===undefined?undefined:entries.find(e=>historyKey(e.row,e.index)===detail.set);
             if(detail.set!==undefined&&!entry)return null;
             return <FitHistoryActions key={`${detail.day}:${detail.set??"day"}`} date={detail.day} name={selected.exercise.name}
-              targetDay={initialDate} entries={entries} entry={entry} close={()=>setDetail(null)}
+              targetDay={initialDate} distanceUnit={manualDistanceUnit} entries={entries} entry={entry} close={()=>setDetail(null)}
               view={()=>{const date=detail.day;setDetail(null);push({page:"day",date});}}
               edit={onHistoryEdit} copy={onHistoryCopy} canCopy={canHistoryCopy}/>;
           })():null}
@@ -509,7 +519,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
            setGraphStored({key:scopedGraph,mode});
           }}}/>:null}
         {route.tab==="Graph"&&(!scopedGraph||graphState)?<FitExerciseGraph key={graphMemoryKey+":"+(graphState?.mode??"automatic")} series={series} view={graphMemory.current[graphMemoryKey]}
-          defaultMetric={graphState?.mode??undefined}
+          distanceUnit={manualDistanceUnit} defaultMetric={graphState?.mode??undefined}
           remember={view=>{graphMemory.current[graphMemoryKey]=view;}} onViewDay={date=>push({page:"day",date})}/>:null}
         {route.tab==="Records"?<>
           <View style={s.row}><Button label="Actual" active={recordType==="actual"} action={()=>setRecordType("actual")}/><Button label="Estimated" active={recordType==="estimated"} action={()=>setRecordType("estimated")}/></View>

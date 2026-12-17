@@ -17,7 +17,7 @@ import {FitBodyTracker} from "@/components/FitBodyTracker";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import type {ExerciseDefinition} from "@/types/domain";
 import {FitTimedTrack} from "@/components/FitTimedTrack";
-import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,timedSetKey,type TimedChange,type TimedHistory} from "@/lib/fit-timed-sets";
+import {MANUAL_TIMED_DISTANCE_UNIT,applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,timedSetKey,type TimedChange,type TimedHistory} from "@/lib/fit-timed-sets";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
 import {FitMoreSets,FitProgress,FitCompletion,FitDayBar,FitSwipeDay,FitEmpty,FitListRow,FitTrackTabs,FitRestTimer,FitCommand,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
@@ -771,6 +771,7 @@ function GuestScreen() {
 
       {mode === "calendar" ? <WorkoutBrowser goalScope="guest" rows={browseRows} initialDate={date} initialReviewDate={reviewDate} initialExercise={reviewExercise}
         incomplete={readStatus!=="ready"||browseIncomplete}
+        manualTimedDistance={returnTo==="exercise"&&currentTimedMode==="distance-time"&&selected?{name:selected.name,unit:MANUAL_TIMED_DISTANCE_UNIT}:undefined}
         exerciseShell={returnTo==="exercise"&&reviewExercise?exerciseHeader():undefined}
         onTrack={returnTo==="exercise"?()=>go("exercise"):undefined}
         onNativeStrengthEdit={async change=>{
@@ -806,7 +807,7 @@ function GuestScreen() {
           setReviewExercise({key:exerciseKey(selected?.name??importedName(exerciseId)??exerciseId),tab});setMode("calendar");
         }}/>
           {currentTimedMode&&currentTimedKey&&selected?timedReady?<FitTimedTrack key={currentTimedKey} current={[...(training.copied?.[date]?.[selected.id]?.timed??[]),...(timedHistory[currentTimedKey]??[])]}
-            previous={previousTimedSet(timedHistory,date,selected.name,currentTimedMode)} mode={currentTimedMode} unit="mi"
+            previous={previousTimedSet(timedHistory,date,selected.name,currentTimedMode)} mode={currentTimedMode} unit={MANUAL_TIMED_DISTANCE_UNIT}
             save={async change=>{
               if(savingRef.current||readStatus!=="ready"||date>localDay())return false;
               if("id" in change&&training.copied?.[date]?.[selected.id]?.timed?.some(r=>r.id===change.id))return await saveGuestCopiedTimed(date,selected.id,change);

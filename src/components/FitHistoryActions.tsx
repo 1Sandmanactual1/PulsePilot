@@ -3,7 +3,7 @@ import {Modal,Pressable,ScrollView,StyleSheet,Text,View} from "react-native";
 import {useGuestAppearance} from "@/components/GuestAppearance";
 import {FitListRow,FitNumber} from "@/components/FitTrainingShell";
 import {singleSetDetails,workoutSetDetails} from "@/lib/fit-history-details";
-import {formatTimedDuration,readTimedFields,timedDistance} from "@/lib/fit-timed-sets";
+import {formatTimedDuration,readTimedFields,timedDistance,metersPerDistanceUnit,type DistanceUnit} from "@/lib/fit-timed-sets";
 import {labelGuestDay} from "@/lib/guest-workout";
 import type {BrowseSet} from "@/lib/workout-browse";
 
@@ -11,7 +11,7 @@ type Entry={row:BrowseSet;label:string;index:number;identity:string};
 
 export type HistoryMeasurements={weight?:number;reps?:number;seconds?:number;meters?:number};
 export type FitHistoryActionsProps={
- date:string;name:string;targetDay:string;entries:Entry[];entry?:Entry;close:()=>void;view:()=>void;
+ date:string;name:string;targetDay:string;distanceUnit?:DistanceUnit;entries:Entry[];entry?:Entry;close:()=>void;view:()=>void;
  edit?:(source:BrowseSet,value:HistoryMeasurements)=>Promise<void>;
  copy?:(source:readonly BrowseSet[])=>Promise<void>;
  canCopy?:(source:BrowseSet)=>boolean;
@@ -20,7 +20,7 @@ const num=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
 const decimal=/^(?:\d+(?:\.\d+)?|\.\d+)$/;
 const editable=(row:BrowseSet)=>!row.summaryOnly&&(row.historySetId!==undefined||row.nativeStrengthId!==undefined);
 
-export function FitHistoryActions({date,name,targetDay,entries,entry,close,view,edit,copy,canCopy}:FitHistoryActionsProps){
+export function FitHistoryActions({date,name,targetDay,distanceUnit,entries,entry,close,view,edit,copy,canCopy}:FitHistoryActionsProps){
  const {colors}=useGuestAppearance();
  const [stage,setStage]=useState<"details"|"copy"|"pickEdit"|"edit">("details");
  const [picked,setPicked]=useState<string[]>([]);
@@ -30,12 +30,14 @@ export function FitHistoryActions({date,name,targetDay,entries,entry,close,view,
  const chosen=entry?[entry]:entries;
  const copyable=(x:Entry)=>!!copy&&!!canCopy?.(x.row);
  const canEdit=(x:Entry)=>!!edit&&editable(x.row);
- const stats=entry?singleSetDetails(entry.row):workoutSetDetails(chosen.map(x=>x.row));
+ const unit=distanceUnit??"km";
+ const display=distanceUnit?{unit,metersPerUnit:metersPerDistanceUnit(unit)}:undefined;
+ const stats=entry?singleSetDetails(entry.row,display):workoutSetDetails(chosen.map(x=>x.row),display);
  function startEdit(x:Entry){
   const row=x.row;
   if(!canEdit(x))return;
   setNotice("");setSelected(x);setStage("edit");
-  setQuantity(row.seconds!==undefined?timedDistance(row.meters,"km"):String(row.weight??""));
+  setQuantity(row.seconds!==undefined?timedDistance(row.meters,unit):String(row.weight??""));
   setSecond(row.seconds!==undefined?formatTimedDuration(row.seconds):String(row.reps??""));
  }
  async function save(){
@@ -43,7 +45,12 @@ export function FitHistoryActions({date,name,targetDay,entries,entry,close,view,
   const row=selected.row;
   let value:HistoryMeasurements;
   try{
-   if(row.seconds!==undefined)value=readTimedFields({time:second,distance:quantity},row.meters===undefined?"time-only":"distance-time","km");
+   if(row.seconds!==undefined){
+    value=readTimedFields({time:second,distance:quantity},row.meters===undefined?"time-only":"distance-time",unit);
+    // Retain canonical millimeters on a time-only edit of a distance set:
+    // an unchanged six-decimal display value need not round-trip exactly.
+    if(distanceUnit&&row.meters!==undefined&&quantity.trim()===timedDistance(row.meters,unit))value.meters=row.meters;
+   }
    else{
     const w=decimal.test(quantity.trim())?Number(quantity):NaN;
     const reps=/^\d+$/.test(second.trim())?Number(second):NaN;
@@ -79,7 +86,7 @@ export function FitHistoryActions({date,name,targetDay,entries,entry,close,view,
       {entry?<Text style={{color:colors.text}}>{entry.label}</Text>:null}
       {stats.map(stat=><View key={stat.label+stat.unit} style={s.metric}>
        <Text style={{color:colors.muted}}>{stat.label}</Text>
-       <Text style={{color:colors.text,fontWeight:"800"}}>{stat.unit==="s"?formatTimedDuration(Math.round(stat.value)):stat.unit==="s/km"?formatTimedDuration(Math.round(stat.value))+" /km":num.format(stat.value)+" "+stat.unit}</Text>
+       <Text style={{color:colors.text,fontWeight:"800"}}>{stat.unit==="s"?formatTimedDuration(Math.round(stat.value)):stat.unit.startsWith("s/")?formatTimedDuration(Math.round(stat.value))+" "+stat.unit.slice(1):num.format(stat.value)+" "+stat.unit}</Text>
       </View>)}
       {!entry?<FitListRow name="View Workout" onPress={view}/>:null}
       {chosen.some(canEdit)?<FitListRow name={entry?"Edit Set":"Edit Sets"} onPress={()=>{setNotice("");if(entry)startEdit(entry);else setStage("pickEdit");}}/>:null}
@@ -103,7 +110,7 @@ export function FitHistoryActions({date,name,targetDay,entries,entry,close,view,
       <FitListRow name="Cancel" disabled={busy} onPress={()=>{setStage("details");setPicked([]);}}/>
      </>:null}
      {stage==="edit"&&row?<>
-      {!timed||row.meters!==undefined?<FitNumber field={timed?"Distance":"Weight"} label={timed?"Distance (km)":`Weight (${row.unit??"lb"})`} value={quantity}
+      {!timed||row.meters!==undefined?<FitNumber field={timed?"Distance":"Weight"} label={timed?`Distance (${unit})`:`Weight (${row.unit??"lb"})`} value={quantity}
        change={setQuantity} step={d=>setQuantity(v=>String(Number(Math.max(0,(Number(v)||0)+d*(timed ? 0.1 : 1)).toFixed(4))))} disabled={busy}/>:null}
       <FitNumber field={timed?"Time":"Reps"} label={timed?"Time (seconds or MM:SS)":"Reps"} value={second}
        change={setSecond} step={d=>setSecond(v=>{
