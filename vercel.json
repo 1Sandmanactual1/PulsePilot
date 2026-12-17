@@ -10,5 +10,10 @@
     "api/owner-coach.js": {
       "maxDuration": 45
     }
+  },
+  "git": {
+    "deploymentEnabled": {
+      "ci/pulsepilot-cloud-validation": false
+    }
   }
 }
