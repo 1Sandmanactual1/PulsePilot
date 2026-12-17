@@ -1,3 +1,4 @@
+import {datedSetKeys,nearestOccupiedDate,occupiedTrainingDates,skipDayNotice,useSkipEmptyExtraDates} from "@/lib/fit-skip-empty-days";
 import {FitDayPreviewSettings,useFitDayPreview} from "@/components/FitDayPreviewSettings";
 import {visibleDaySets} from "@/lib/fit-day-preview";
 import {drawerOrderLockAvailable,permuteWorkoutRows,sameWorkoutOrder} from "@/lib/workout-drawer-order";
@@ -111,6 +112,8 @@ function GuestScreen() {
   const [groupOnDay, setGroupOnDay] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [skipLocalState,setSkipLocalState]=useState<"loading"|"ready"|"incomplete">("loading");
+  const [skipImportState,setSkipImportState]=useState<"loading"|"ready"|"incomplete">("loading");
   const [readStatus, setReadStatus] = useState<"loading" | "ready" | "error">("loading");
   const [layoutUnavailable, setLayoutUnavailable] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -121,12 +124,15 @@ function GuestScreen() {
 
   useFocusEffect(useCallback(() => {
     let active = true;
+    setSkipLocalState("loading");
     void Promise.allSettled([
       appStorage.getItem(GUEST_WORKOUT_KEY).then(raw=>({raw,ledger:readGuestLedger(raw)})),
       appStorage.getItem(GUEST_TRAINING_KEY).then(raw=>({raw,layout:readGuestTraining(raw)})),
       appStorage.getItem(timedScopeKey("guest")).then(decodeTimedHistory)
     ]).then(([setData, layoutData,timed]) => {
-      if (!active || savingRef.current) return;
+      if (!active) return;
+      if(savingRef.current){setSkipLocalState("incomplete");return;}
+      setSkipLocalState(setData.status==="fulfilled"&&setData.value.ledger.rows.every(row=>civilDate(row.date))&&layoutData.status==="fulfilled"&&timed.status==="fulfilled"&&datedSetKeys(timed.value).every(civilDate)?"ready":"incomplete");
       if (setData.status === "fulfilled") { rawLedger.current=setData.value.raw; setRows(setData.value.ledger.rows); setReadStatus("ready"); }
       else setReadStatus("error");
       if (layoutData.status === "fulfilled") { rawLayout.current=layoutData.value.raw;setTraining(layoutData.value.layout); }
@@ -200,6 +206,7 @@ function GuestScreen() {
   useEffect(()=>{
     if((mode!=="calendar"&&mode!=="log")||Platform.OS!=="web")return;
     let current=true;
+    setSkipImportState("loading");
     void Promise.allSettled([guestNativeStore.load("guest"),loadGuestActivities()]).then(([native,activities])=>{
       if(!current)return;
       const source:readonly NativeRow[]=native.status==="fulfilled"?native.value.rows:[];
@@ -208,11 +215,24 @@ function GuestScreen() {
         seconds:row.seconds,meters:row.meters??undefined,source:row.source,detail:row.timeBasis
       })):[];
       setExtraRows([...nativeBrowseRows(source),...activityRows]);
-      setBrowseIncomplete(native.status==="rejected"||activities.status==="rejected"||activities.value.incomplete);
+      const incomplete=native.status==="rejected"||activities.status==="rejected"||activities.value.incomplete;
+      setBrowseIncomplete(incomplete);setSkipImportState(incomplete||source.some(row=>!civilDate(row.date))?"incomplete":"ready");
     });
     return ()=>{current=false;};
   },[mode]);
   const importedSelectedDay=useMemo(()=>extraRows.filter(r=>r.date===date),[extraRows,date]);
+  const skipEmpty=Platform.OS==="web"&&dayPreview.value.skipEmptyDates===true;
+  const skipExtra=useSkipEmptyExtraDates("guest",skipEmpty);
+  const skipStatus=[skipLocalState,skipImportState,skipExtra.state].includes("incomplete")?"incomplete":
+    skipLocalState==="ready"&&skipImportState==="ready"&&skipExtra.state==="ready"?"ready":"loading";
+  const occupied=useMemo(()=>skipEmpty&&skipStatus==="ready"?occupiedTrainingDates([
+    ...rows.map(row=>row.date),...datedSetKeys(timedHistory),...Object.keys(training.days).filter(day=>training.days[day].length),
+    ...Object.keys(training.supersets??{}).filter(day=>training.supersets?.[day]?.length),...extraRows.map(row=>row.date),...skipExtra.dates
+  ]):[],[skipEmpty,skipStatus,rows,timedHistory,training.days,training.supersets,extraRows,skipExtra.dates]);
+  const priorSkip=nearestOccupiedDate(occupied,date,-1,today),nextSkip=nearestOccupiedDate(occupied,date,1,today);
+  const navigatePrevious=()=>{if(!dateLocked&&(!skipEmpty||!activeSelection)){const target=skipEmpty?priorSkip:stepGuestDay(date,-1);if(target)chooseDay(target);}};
+  const navigateNext=()=>{if(!dateLocked&&(!skipEmpty||!activeSelection)&&date<today){const target=skipEmpty?nextSkip:stepGuestDay(date,1);if(target)chooseDay(target);}};
+  const skipNotice=skipEmpty?skipDayNotice(skipStatus,priorSkip,nextSkip):null;
   const reorderScope=drawerOrderLockAvailable()&&mode==="exercise"&&exerciseId&&readStatus==="ready"&&!layoutUnavailable&&!draftDay&&!editing&&date<=today&&
     !groups.length&&!activeSelection&&!browseIncomplete&&!importedSelectedDay.length&&exerciseOrder.length>1&&
     exerciseOrder.every(id=>catalogById.has(id))&&sameWorkoutOrder(training.days[date]??[],exerciseOrder)
@@ -665,12 +685,11 @@ function GuestScreen() {
       {layoutUnavailable ? <Text style={styles.alert} accessibilityRole="alert">Exercise order and routines could not be loaded. Existing set history is still shown if available; routine and exercise-list changes are off.</Text> : null}
 
       {mode === "log" ? <FitSwipeDay
-        previous={()=>{if(!dateLocked&&!activeSelection)chooseDay(stepGuestDay(date,-1));}}
-        next={()=>{if(!dateLocked&&!activeSelection&&date<today)chooseDay(stepGuestDay(date,1));}}>
+        previous={()=>{if(!activeSelection)navigatePrevious();}} next={()=>{if(!activeSelection)navigateNext();}} enabled={!skipEmpty||skipStatus==="ready"}>
         <FitDayBar label={date===today?"Today":labelGuestDay(date)} onToday={()=>chooseDay(localDay())}
           workout={{scope:"guest",date,shareRows:browseRows}}
-          previous={{label:"Previous day",icon:"chevron-back",action:()=>chooseDay(stepGuestDay(date,-1)),disabled:dateLocked}}
-          next={{label:"Next day",icon:"chevron-forward",action:()=>chooseDay(stepGuestDay(date,1)),disabled:dateLocked||date>=today}}
+          previous={{label:"Previous day",icon:"chevron-back",action:navigatePrevious,disabled:dateLocked||Boolean(skipEmpty&&(!priorSkip||activeSelection))}}
+          next={{label:"Next day",icon:"chevron-forward",action:navigateNext,disabled:dateLocked||date>=today||Boolean(skipEmpty&&(!nextSkip||activeSelection))}}
           calendar={{label:"Calendar",icon:"calendar-outline",action:()=>go("calendar"),disabled:dateLocked}}
           add={{label:"Add Exercise",icon:"add",action:enterExerciseLibrary,disabled:layoutDisabled}}
           menu={[
@@ -682,6 +701,7 @@ function GuestScreen() {
             {label:"Body Tracker",icon:"body-outline",action:()=>go("body"),disabled:dateLocked},
             {label:"Analysis",icon:"analytics-outline",action:()=>go("analysis"),disabled:dateLocked}
           ]}/>
+        {skipNotice?<Text accessibilityLiveRegion="polite" style={styles.muted}>{skipNotice}</Text>:null}
         {showPreviewSettings?<FitDayPreviewSettings preview={dayPreview.value} onSave={dayPreview.save} onClose={()=>setShowPreviewSettings(false)}/>:null}
         {readStatus==="ready"&&!exerciseOrder.length&&!importedSelectedDay.length?<FitEmpty
           start={{label:"Start New Workout",icon:"add",action:enterExerciseLibrary,disabled:layoutDisabled}}

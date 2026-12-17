@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {KeyboardAvoidingView,Modal,Platform,ScrollView,Text,TextInput,View} from "react-native";
+import {KeyboardAvoidingView,Modal,Platform,ScrollView,Switch,Text,TextInput,View} from "react-native";
 import {FitCommand,FitListRow} from "@/components/FitTrainingShell";
 import {useGuestAppearance} from "@/components/GuestAppearance";
 import {defaultFitDayPreview,fitDayPreviewKey,parseFitDayPreview,readFitDayPreview,type FitDayPreview} from "@/lib/fit-day-preview";
@@ -30,9 +30,10 @@ export function FitDayPreviewSettings({preview,onSave,onClose}:{
 }){
  const {colors}=useGuestAppearance();
  const [limit,setLimit]=useState(String(preview.limit)),[order,setOrder]=useState(preview.order);
+ const [skipEmpty,setSkipEmpty]=useState(preview.skipEmptyDates===true);
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  const saving=useRef(false);
- const valid=parseFitDayPreview(limit,order);
+ const valid=parseFitDayPreview(limit,order,skipEmpty);
  const close=()=>{if(!saving.current)onClose();};
  async function save(){
    if(!valid||saving.current)return;
@@ -53,6 +54,13 @@ export function FitDayPreviewSettings({preview,onSave,onClose}:{
      {!valid?<Text accessibilityRole="alert" style={{color:colors.text}}>Enter a whole number from 1 to 10.</Text>:null}
      <FitListRow name="First sets" selected={order==="first"} disabled={busy} onPress={()=>setOrder("first")}/>
      <FitListRow name="Last sets" selected={order==="last"} disabled={busy} onPress={()=>setOrder("last")}/>
+     {Platform.OS==="web"?<>
+       <View style={{flexDirection:"row",alignItems:"center",justifyContent:"space-between",paddingVertical:7,gap:8}}>
+        <Text style={{fontWeight:"700",color:colors.text}}>Skip empty dates</Text>
+        <Switch accessibilityLabel="Skip empty dates" value={skipEmpty} onValueChange={setSkipEmpty} disabled={busy}/>
+       </View>
+       <Text style={{color:colors.muted}}>Training arrows and swipes skip days without a workout or plan. Calendar can still open any date.</Text>
+     </>:null}
      {error?<Text accessibilityRole="alert" style={{color:colors.text}}>{error}</Text>:null}
     </ScrollView>
     <View style={{flexDirection:"row",flexWrap:"wrap",justifyContent:"flex-end",gap:8}}>

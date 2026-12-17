@@ -1,3 +1,4 @@
+import {datedSetKeys,nearestOccupiedDate,occupiedTrainingDates,skipDayNotice,useSkipEmptyExtraDates} from "@/lib/fit-skip-empty-days";
 import {FitDayPreviewSettings,useFitDayPreview} from "@/components/FitDayPreviewSettings";
 import {visibleDaySets} from "@/lib/fit-day-preview";
 import {drawerOrderLockAvailable,permuteWorkoutRows,sameWorkoutOrder} from "@/lib/workout-drawer-order";
@@ -226,13 +227,17 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   const [selectedDateIso, setSelectedDateIso] = useState(() => validWorkoutDate(date)?date:toIsoDate(new Date()));
   const [journal,setJournal]=useState<Journal>({});
   const timedScope="account:"+ownerId;
+  const [skipLocalState,setSkipLocalState]=useState<"loading"|"ready"|"incomplete">("loading");
+  const [skipTimedState,setSkipTimedState]=useState<"loading"|"ready"|"incomplete">("loading");
+  const [skipImportState,setSkipImportState]=useState<"loading"|"ready"|"incomplete">("loading");
   const [timedHistory,setTimedHistory]=useState<TimedHistory>({});
   const [timedReady,setTimedReady]=useState(false);
   useFocusEffect(useCallback(()=>{
     let active=true;
+    setSkipTimedState("loading");
     void appStorage.getItem(timedScopeKey(timedScope)).then(decodeTimedHistory).then(history=>{
-      if(active){setTimedHistory(history);setTimedReady(true);}
-    }).catch(()=>{if(active)setTimedReady(false);});
+      if(active){setTimedHistory(history);setTimedReady(true);setSkipTimedState(datedSetKeys(history).every(validWorkoutDate)?"ready":"incomplete");}
+    }).catch(()=>{if(active){setTimedReady(false);setSkipTimedState("incomplete");}});
     return ()=>{active=false;};
   },[timedScope]));
 
@@ -243,8 +248,11 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   useEffect(()=>setActivityPage(1),[selectedDateIso]);
   useFocusEffect(useCallback(()=>{
     let active=true;
-    if(Platform.OS==="web")void loadAccountActivities(ownerId).then(r=>{if(active)setActivities(r);})
-      .catch(()=>{if(active)setActivities({rows:[],incomplete:true});});
+    if(Platform.OS==="web"){
+      setSkipImportState("loading");
+      void loadAccountActivities(ownerId).then(r=>{if(active){setActivities(r);setSkipImportState(r.incomplete?"incomplete":"ready");}})
+        .catch(()=>{if(active){setActivities({rows:[],incomplete:true});setSkipImportState("incomplete");}});
+    }
     return ()=>{active=false;};
   },[ownerId]));
   const [diaryReady,setDiaryReady]=useState(false);
@@ -258,22 +266,29 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   const [dateBusy,setDateBusy]=useState(false);
   const [showPreviewSettings,setShowPreviewSettings]=useState(false);
   const dayPreview=useFitDayPreview("account:"+ownerId);
+  const skipEmpty=Platform.OS==="web"&&dayPreview.value.skipEmptyDates===true;
+  const skipExtra=useSkipEmptyExtraDates(timedScope,skipEmpty);
+  const skipStatus=[skipLocalState,skipTimedState,skipImportState,skipExtra.state].includes("incomplete")?"incomplete":
+    skipLocalState==="ready"&&skipTimedState==="ready"&&skipImportState==="ready"&&skipExtra.state==="ready"?"ready":"loading";
   const alive=useRef(false);
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;};},[ownerId]);
   useFocusEffect(useCallback(()=>{
     let current=true;
+    setSkipLocalState("loading");
     void Promise.all([
       appStorage.getItem(dateWorkoutKey(ownerId)).then(readDatedJournal),
       ownerNativeStore.load(ownerId).then(j=>j.rows).catch(()=>null),
       appStorage.getItem(manualSetsKey(ownerId)).then(decodeManualSets),
       loadImportedStrength(ownerId).then(importedStrengthBrowse).catch(() => null)
     ]).then(([d,items,manual,strength])=>{
-      if(!current||dateWrites.current||busy.current)return;
+      if(!current)return;
+      if(dateWrites.current||busy.current){setSkipLocalState("incomplete");return;}
+      setSkipLocalState(items!==null&&strength!==null&&items.every(row=>validWorkoutDate(row.date))&&strength.every(row=>validWorkoutDate(row.date))&&datedSetKeys(manual).every(validWorkoutDate)?"ready":"incomplete");
       setJournal(d);setDiaryReady(true);setTrackSets(manual);setManualSetsReady(true);
       setManualSetStatus("");
       if(strength)setImportedStrength(strength);
       if(items)setNativeRows(items);else setDiaryMessage("Imported backup history could not be loaded on this browser.");
-    }).catch(()=>{if(current)setDiaryMessage("Could not load dated workouts. Nothing was changed.");});
+    }).catch(()=>{if(current){setDiaryMessage("Could not load dated workouts. Nothing was changed.");setSkipLocalState("incomplete");}});
     return ()=>{current=false;};
   },[ownerId]));
   const [selectedCategory, setSelectedCategory] = useState<ExerciseCategory>("Abs");
@@ -327,6 +342,10 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   const previousDate = addDays(selectedDate, -1);
   const nextDate = addDays(selectedDate, 1);
   const selectedSupersets = supersetsByDay[selectedDay.id] ?? [];
+  const occupied=useMemo(()=>skipEmpty&&skipStatus==="ready"?occupiedTrainingDates([
+    ...datedSetKeys(trackSets),...datedSetKeys(timedHistory),...Object.keys(journal).filter(key=>journal[key].length),
+    ...nativeRows.map(row=>row.date),...importedStrength.map(row=>row.date),...activities.rows.map(row=>row.date),...skipExtra.dates
+  ]):[],[skipEmpty,skipStatus,trackSets,timedHistory,journal,nativeRows,importedStrength,activities.rows,skipExtra.dates]);
 
   const allExercises = useMemo(() => [...exerciseLibrary, ...customExercises], [customExercises]);
   const allExercisesMap = useMemo(() => new Map(allExercises.map((e) => [e.name, e])), [allExercises]);
@@ -862,15 +881,17 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
 
   function renderLogScreen() {
     const canChangeDay=!dateBusy&&!manualSetBusy&&!workoutSelection.length;
-    const goPrevious=()=>{if(canChangeDay)openLogDate(toIsoDate(previousDate));};
-    const goNext=()=>{if(canChangeDay)openLogDate(toIsoDate(nextDate));};
+    const priorSkip=nearestOccupiedDate(occupied,selectedDateIso,-1),nextSkip=nearestOccupiedDate(occupied,selectedDateIso,1);
+    const goPrevious=()=>{if(canChangeDay){const target=skipEmpty?priorSkip:toIsoDate(previousDate);if(target)openLogDate(target);}};
+    const goNext=()=>{if(canChangeDay){const target=skipEmpty?nextSkip:toIsoDate(nextDate);if(target)openLogDate(target);}};
+    const skipNotice=skipEmpty?skipDayNotice(skipStatus,priorSkip,nextSkip):null;
     return (
       <ScreenContainer padded={false}>
-        <FitSwipeDay previous={goPrevious} next={goNext}>
+        <FitSwipeDay previous={goPrevious} next={goNext} enabled={!skipEmpty||skipStatus==="ready"}>
         <FitDayBar label={getRelativeDayLabel(selectedDate)} onToday={()=>openLogDate(localDay())}
           workout={{scope:"account:"+ownerId,date:selectedDateIso,shareRows:browseRows}}
-          previous={{label:"Previous workout date",icon:"chevron-back",action:goPrevious,disabled:!canChangeDay}}
-          next={{label:"Next workout date",icon:"chevron-forward",action:goNext,disabled:!canChangeDay}}
+          previous={{label:"Previous workout date",icon:"chevron-back",action:goPrevious,disabled:!canChangeDay||Boolean(skipEmpty&&!priorSkip)}}
+          next={{label:"Next workout date",icon:"chevron-forward",action:goNext,disabled:!canChangeDay||Boolean(skipEmpty&&!nextSkip)}}
           calendar={{label:"Calendar",icon:"calendar-outline",action:()=>openBrowser()}}
           add={{label:"Add Exercise",icon:"add",action:()=>openLibrary(),disabled:dateBusy||manualSetBusy}}
           menu={[
@@ -886,6 +907,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
           {jumpOpen&&Platform.OS==="web" ? createElement("input",{type:"date","aria-label":"Workout date",value:selectedDateIso,
             onChange:(e:{currentTarget:HTMLInputElement})=>openLogDate(e.currentTarget.value)}) : null}
         </FitDayBar>
+        {skipNotice?<Text accessibilityLiveRegion="polite" style={styles.placeholderText}>{skipNotice}</Text>:null}
         {showPreviewSettings?<FitDayPreviewSettings preview={dayPreview.value} onSave={dayPreview.save} onClose={()=>setShowPreviewSettings(false)}/>:null}
         {diaryMessage?<Text style={styles.placeholderText} accessibilityLiveRegion="polite">{diaryMessage}</Text>:null}
         {workoutSelection.length ? (
