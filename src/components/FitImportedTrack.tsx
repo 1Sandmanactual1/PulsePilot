@@ -10,7 +10,7 @@ import type {NativeStrengthChange} from "@/lib/fitnotes-native-browser";
 type Saver=(change:NativeStrengthChange)=>Promise<void>;
 const amount=/^(?:\d+(?:\.\d+)?|\.\d+)$/;
 const n=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
-export function FitImportedTrack({date,rows,save}:{date:string;rows:BrowseSet[];save?:Saver}){
+export function FitImportedTrack({date,rows,save,readOnlyReason}:{date:string;rows:BrowseSet[];save?:Saver;readOnlyReason?:string}){
  const {colors}=useGuestAppearance();
  const table=workoutTableColors(colors);
  const writing=useRef(false);
@@ -27,6 +27,7 @@ export function FitImportedTrack({date,rows,save}:{date:string;rows:BrowseSet[];
  }
  function begin(row:BrowseSet){
   if(writing.current||!editable(row))return;
+  if(editing?.nativeStrengthId===row.nativeStrengthId){setEditing(null);setNotice("");return;}
   setEditing(row);setWeight(String(row.weight));setReps(String(row.reps));setNotice("");
  }
  async function update(row:BrowseSet,patch:NativeStrengthChange["patch"],after?:()=>void){
@@ -55,14 +56,15 @@ export function FitImportedTrack({date,rows,save}:{date:string;rows:BrowseSet[];
   <View testID="imported-track-sets" style={[s.table,{backgroundColor:table.surface,borderColor:table.edge}]}>
   <Text accessibilityRole="header" style={[s.banner,{color:colors.text,backgroundColor:table.header,borderBottomColor:table.rule}]}>{labelGuestDay(date)}</Text>
   {!rows.length?<Text style={[s.note,{color:colors.muted}]}>No sets on this date.</Text>:null}
-  {rows.length>0&&!rows.some(editable)?<Text style={[s.note,{color:colors.muted}]}>Saved history is read-only for this activity.</Text>:null}
+  {rows.length>0&&!rows.some(editable)?<Text style={[s.note,{color:colors.muted}]}>{readOnlyReason??"Saved history is read-only for this activity."}</Text>:null}
   {rows.map((row,i)=>{
    const edit=editable(row);
    const label=[row.weight===undefined?null:`${n.format(row.weight)} ${row.unit??""}`,row.reps===undefined?null:`${row.reps} reps`,
     row.seconds===undefined?null:`${n.format(row.seconds/60)} min`,row.meters===undefined?null:`${n.format(row.meters/1000)} km`,row.detail].filter(Boolean).join(" · ")||"Set details unavailable";
-   return <View key={row.nativeStrengthId??i} style={[s.row,{borderTopWidth:i>0?1:0,borderColor:table.rule}]}>
+   const active=edit&&editing?.nativeStrengthId===row.nativeStrengthId;
+   return <View key={row.nativeStrengthId??i} style={[s.row,{borderTopWidth:i>0?1:0,borderColor:table.rule},active&&{backgroundColor:table.header}]}>
     {edit?<Pressable accessibilityRole="button" accessibilityLabel={`Edit set ${i+1}`} disabled={busy}
-       onPress={()=>begin(row)} style={s.reading}><Text style={{color:colors.muted}}>{i+1}</Text><Text style={[s.value,{color:colors.text}]}>{label}</Text></Pressable>:
+       aria-pressed={active} accessibilityState={{selected:active}} onPress={()=>begin(row)} style={s.reading}><Text style={{color:colors.muted}}>{i+1}</Text><Text style={[s.value,{color:colors.text}]}>{label}</Text></Pressable>:
        <View style={s.reading}><Text style={{color:colors.muted}}>{i+1}</Text><Text style={[s.value,{color:colors.text}]}>{label}</Text></View>}
     <FitCompletion number={i+1} complete={row.completed!==false} disabled={busy||!edit||editing!==null}
       onPress={()=>void update(row,{complete:row.completed===false})}/>

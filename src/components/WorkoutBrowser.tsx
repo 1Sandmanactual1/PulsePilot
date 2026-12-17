@@ -19,7 +19,7 @@ import {labelGuestDay,localDay} from "@/lib/guest-workout";
 import {exerciseDays,filterWorkouts,firstDateForMonths,indexWorkouts,metricLabel,metricUnit,metricValue,monthCells,monthStep,type BrowseMetric,type BrowseSet} from "@/lib/workout-browse";
 
 type Tab="Track"|"History"|"Graph"|"Records"|"Stats"|"Goals";
-type Route={page:"calendar"}|{page:"day";date:string}|{page:"exercise";key:string;tab:Tab};
+type Route={page:"calendar"}|{page:"day";date:string}|{page:"exercise";key:string;tab:Tab;trackDate?:string};
 const calendarRoute:Route={page:"calendar"};
 const format=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
 const monthFormat=new Intl.DateTimeFormat(undefined,{month:"long",year:"numeric",timeZone:"UTC"});
@@ -47,7 +47,7 @@ function Button({label,action,active=false,disabled=false,accessible}:{
 function Dots({categories}:{categories:string[]}){
   const {colors}=useGuestAppearance();
   const s=useBrowserStyles();
-  return <View style={s.dots}>{categories.slice(0,4).map(x=><View key={x} style={[s.dot,{backgroundColor:categoryColor[x]??colors.action}]}/>)}</View>;
+  return <View testID="calendar-category-dots" style={s.dots}>{categories.map(x=><View key={x} testID="calendar-category-dot" style={[s.dot,{backgroundColor:categoryColor[x]??colors.action}]}/>)}</View>;
 }
 export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,incomplete=false,initialMode="month",initialBackLabel,initialExercise,initialReviewDate,goalScope,exerciseShell,onTrack,onNativeStrengthEdit,onHistoryEdit,onHistoryCopy,canHistoryCopy}:{
   rows:readonly BrowseSet[];initialDate:string;goalScope:string;onClose:()=>void;onEditDay:(date:string)=>void;
@@ -66,6 +66,9 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const [matchAll,setMatchAll]=useState(false);
   const [filterOpen,setFilterOpen]=useState(false);
   const [showSets,setShowSets]=useState(false);
+  const [listDots,setListDots]=useState(true);
+  const [listNames,setListNames]=useState(true);
+  const [listOptions,setListOptions]=useState(false);
   const [dots,setDots]=useState(true);
   const [limit,setLimit]=useState(20);
   const [historyLimit,setHistoryLimit]=useState(15);
@@ -132,11 +135,11 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
     if(tab==="Track"&&onTrack&&stack.length===1){onTrack();return;}
     setStack(prev=>[...prev.slice(0,-1),{...route,tab}]);
   };
-  const openAnalysis=(key:string)=>{
+  const openAnalysis=(key:string,trackDate:string)=>{
     const history=exerciseDays(days,key);
     const items=history.flatMap(d=>d.exercise.items);
     setSavedUnit(items.some(i=>i.unit==="lb")?"lb":"kg");
-    setHistoryLimit(15);setRange(0);setRecordType("actual");push({page:"exercise",key,tab:"History"});
+    setHistoryLimit(15);setRange(0);setRecordType("actual");push({page:"exercise",key,tab:"History",trackDate});
   };
   const prev=filtered.find(d=>d.date<chosen);
   const next=[...filtered].reverse().find(d=>d.date>chosen);
@@ -191,14 +194,14 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   }
   const estimate=relevant.flatMap(d=>{const v=metricValue(d.exercise.items,"estimated",unit);return v===null?[]:[{date:d.date,value:v}];})
     .reduce<{date:string;value:number}|null>((best,p)=>!best||p.value>best.value?p:best,null);
-  const standaloneExercise=route.page==="exercise"&&stack.length===1&&!exerciseShell;
   const customExercise=route.page==="exercise"&&stack.length===1&&exerciseShell;
+  const flatExercise=route.page==="exercise"&&!customExercise;
   const backLabel=stack.length===1?(initialBackLabel??(initialExercise?(onTrack?"Back to Track":"Back to workout log"):"Back to Training")):"Back";
-  const Surface=standaloneExercise?View:Card;
-  return <Surface style={standaloneExercise?undefined:{backgroundColor:colors.card,borderColor:colors.border}}>
+  const Surface=flatExercise?View:Card;
+  return <Surface style={flatExercise?undefined:{backgroundColor:colors.card,borderColor:colors.border}}>
     <View style={s.stack}>
-      {!dayOverCalendar&&!customExercise&&!standaloneExercise?<View style={s.row}><Button label={backLabel} action={back}/></View>:null}
-      {customExercise?exerciseShell:standaloneExercise?<FitExerciseHeader title={title}>
+      {!dayOverCalendar&&!customExercise&&!flatExercise?<View style={s.row}><Button label={backLabel} action={back}/></View>:null}
+      {customExercise?exerciseShell:flatExercise?<FitExerciseHeader title={title}>
         <Button label={backLabel} action={back}/>
         {scopedGraph?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
       </FitExerciseHeader>:<Text accessibilityRole="header" style={s.heading}>{dayOverCalendar?(onCopySource?"Choose a workout to copy":"Workout calendar"):title}</Text>}
@@ -244,14 +247,30 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           <Button label={dots?"Show one workout marker":"Show category markers"} action={()=>setDots(!dots)}/>
           {filtering?<Text style={s.muted}>Markers show workouts matching the current filters. Tap any date to inspect it.</Text>:null}
         </>:<>
-          <View style={s.row}><Button label={showSets?"Hide sets":"Show sets"} action={()=>setShowSets(!showSets)} active={showSets}/></View>
+          <View style={s.row}><Button label="List options" action={()=>setListOptions(true)}/></View>
+          {listOptions?<Modal visible transparent animationType="none" onRequestClose={()=>setListOptions(false)}>
+            <View style={s.optionBackdrop}>
+              <View accessibilityViewIsModal style={[s.optionPanel,{backgroundColor:colors.card,borderColor:colors.border}]}>
+                <Text accessibilityRole="header" style={s.heading}>Calendar list options</Text>
+                <Button label="Category dots" active={listDots} action={()=>setListDots(value=>!value)}/>
+                <Button label="Category names" active={listNames} action={()=>setListNames(value=>!value)}/>
+                <Button label="Sets" active={showSets} action={()=>setShowSets(value=>!value)}/>
+                <Button label="Done" action={()=>setListOptions(false)}/>
+              </View>
+            </View>
+          </Modal>:null}
           {!filtered.length?<Text style={s.muted}>{filtering?"No workouts match these filters.":"No completed workouts to show yet."}</Text>:null}
           {filtered.slice(0,limit).map(d=><View key={d.date} style={s.section}>
             <Button label={labelGuestDay(d.date)} accessible={`View workout on ${labelGuestDay(d.date)}`} action={()=>openDate(d.date)}/>
             {d.exercises.map(e=><View key={e.key}>
-              <Text style={s.body}>{e.name} · {e.category}</Text>
+              <View style={s.listExercise}>
+                {listDots?<Dots categories={[e.category]}/>:null}
+                <Text style={[s.body,{flex:1}]}>{e.name}</Text>
+              </View>
               {showSets?e.items.map((item,i)=><Text key={i} style={s.muted}>{itemLabel(item)}</Text>):null}
             </View>)}
+            {listNames?<View testID="calendar-category-names" style={s.listNames}>{[...new Set(d.exercises.map(e=>e.category))].map(category=>
+              <Text key={category} style={[s.muted,{color:categoryColor[category]??colors.accentDark}]}>{category}</Text>)}</View>:null}
           </View>)}
           {filtered.length>limit?<Button label="Show more workouts" action={()=>setLimit(limit+20)}/>:null}
         </>}
@@ -267,7 +286,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
         {duration?.date===route.date?<Text style={s.body}>Workout duration: {formatWorkoutTime(duration.seconds)}</Text>:null}
         {!day?<Text style={s.muted}>No completed workout recorded on this date.</Text>:null}
         {day?.exercises.map(e=><View key={e.key} style={s.section}>
-          <Button label={e.name} accessible={`View ${e.name} exercise overview`} action={()=>openAnalysis(e.key)}/>
+          <Button label={e.name} accessible={`View ${e.name} exercise overview`} action={()=>openAnalysis(e.key,route.date)}/>
           <Text style={s.muted}>{e.category}</Text>
           {e.items.map((item,i)=><Text key={i} style={s.body}>{itemLabel(item)}</Text>)}
         </View>)}
@@ -286,8 +305,15 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
         <FitTrackTabs tab={route.tab==="Track"||route.tab==="History"?route.tab:"Graph"} onPick={setTab}/>
         {!exerciseShell||stack.length>1||route.tab==="Stats"||route.tab==="Goals"?<View style={s.row}>{(["Records","Stats","Goals"] as const).map(t=><Button key={t} label={t} action={()=>setTab(t)} active={route.tab===t}/>)}</View>:null}
         {route.tab==="Track"?(()=>{
-          const active=rows.filter(row=>row.date===initialDate&&row.name.trim().toLowerCase()===route.key&&!row.summaryOnly);
-          return <FitImportedTrack key={`${goalScope}:${initialDate}:${route.key}`} date={initialDate} rows={active} save={onNativeStrengthEdit}/>;
+          const trackDate=route.trackDate??initialDate;
+          const inWorkoutLog=trackDate===initialDate;
+          const active=rows.filter(row=>row.date===trackDate&&row.name.trim().toLowerCase()===route.key&&!row.summaryOnly);
+          return <>
+            <FitImportedTrack key={`${goalScope}:${trackDate}:${route.key}`} date={trackDate} rows={active}
+              save={inWorkoutLog?onNativeStrengthEdit:undefined}
+              readOnlyReason={!inWorkoutLog?"Open this date in the workout log to make edits.":undefined}/>
+            {!inWorkoutLog?<Button label="Open workout day" action={()=>onEditDay(trackDate)}/>:null}
+          </>;
         })():null}
         {route.tab==="Records"||route.tab==="Stats"?<>
           <Text style={s.label}>Date range{newest? ` · ending ${labelGuestDay(newest)}`:""}</Text>
@@ -327,7 +353,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           })():null}
           {series.length>historyLimit?<Button label="Show more history" action={()=>setHistoryLimit(historyLimit+15)}/>:null}
         </>:null}
-        {scopedGraph&&!standaloneExercise?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
+        {scopedGraph&&!flatExercise?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
         {scopedGraph&&exerciseNotes===scopedGraph&&graphState?<FitDefaultGraphNotes key={scopedGraph} storageKey={scopedGraph} choices={availableFitGraphs(series)}
           stored={graphState.mode} unreadable={!!graphState.error} done={()=>setExerciseNotes(null)} onSaved={mode=>{
            delete graphMemory.current[graphMemoryKey];
@@ -390,10 +416,14 @@ const makeBrowserStyles=(colors:GuestColors)=>StyleSheet.create({historySet:{fle
   buttonText:{color:colors.text,fontWeight:"700",fontSize:13},activeButton:{backgroundColor:colors.action,borderColor:colors.action},activeText:{color:"#fff"},
   disabled:{opacity:0.43},section:{borderWidth:1,borderColor:colors.border,borderRadius:radius.sm,padding:10,gap:7},
   input:{color:colors.text,borderColor:colors.border,borderWidth:1,borderRadius:radius.sm, padding:10,minHeight:44},
+  optionBackdrop:{flex:1,justifyContent:"center",alignItems:"center",padding:16,backgroundColor:"rgba(0,0,0,0.55)"},
+  optionPanel:{width:"100%",maxWidth:360,borderWidth:1,borderRadius:8,padding:12,gap:8},
+  listExercise:{flexDirection:"row",alignItems:"center",gap:8,minWidth:0},
+  listNames:{flexDirection:"row",flexWrap:"wrap",gap:8},
   grid:{flexDirection:"row",flexWrap:"wrap"},week:{width:"14.285%",textAlign:"center",fontSize:11,color:colors.muted,paddingBottom:5},
-  cell:{width:"14.285%",height:42,alignItems:"center",justifyContent:"center",gap:3,borderRadius:8,borderWidth:1,borderColor:"transparent"},
+  cell:{width:"14.285%",minHeight:45,alignItems:"center",justifyContent:"center",gap:3,borderRadius:8,borderWidth:1,borderColor:"transparent"},
   cellText:{color:colors.text,fontSize:13,fontWeight:"700"},dimCell:{opacity:0.48},selectedCell:{borderColor:colors.action,backgroundColor:colors.surfaceMuted},
-  dots:{flexDirection:"row",gap:3,height:5},dot:{width:4,height:4,borderRadius:2},
+  dots:{maxWidth:"95%",flexDirection:"row",flexWrap:"wrap",justifyContent:"center",columnGap:2,rowGap:2,minHeight:4},dot:{width:4,height:4,borderRadius:2},
   plot:{height:110,flexDirection:"row",alignItems:"flex-end",gap:2,paddingHorizontal:4,paddingBottom:2,borderBottomColor:colors.border,borderBottomWidth:1},
   column:{height:"100%",flex:1,justifyContent:"flex-end"},bar:{backgroundColor:colors.muted,borderRadius:3},barSelected:{backgroundColor:colors.action}
 });

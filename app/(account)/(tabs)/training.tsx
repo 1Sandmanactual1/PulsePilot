@@ -1,3 +1,4 @@
+import { FitExerciseSearch, matchesExerciseName } from "@/components/FitExerciseSearch";
 import { workoutTableColors } from "@/theme/guest-theme";
 import {nextPlannedExercise} from "@/lib/fit-next-exercise";
 import {FitNextExercise} from "@/components/FitNextExercise";
@@ -13,7 +14,7 @@ import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet
 import { importedStrengthBrowse, loadImportedStrength, withAccountStrengthHistory } from "@/lib/strength-history-import";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
-import {FitProgress,FitCompletion,FitDayBar,FitSwipeDay,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
+import {fitDayPreviewLimit,FitMoreSets,FitProgress,FitCompletion,FitDayBar,FitSwipeDay,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
 import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
 import {fitPlanSlots,type FitPlanSet} from "@/lib/fit-plan-slots";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
@@ -408,7 +409,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   },[allExercises,librarySearch]);
 
   function matchesExercise(exercise:ExerciseDefinition,query:string){
-    return [exercise.name,...exercise.aliases].some(name=>name.toLowerCase().includes(query));
+    return matchesExerciseName([exercise.name,...exercise.aliases],query);
   }
   const importedStrengthCards=useMemo(()=>{
     const indexed=new Map<string,{name:string;rows:BrowseSet[]}>();
@@ -687,12 +688,14 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
       reps:plan.reps??previousHistoryRows[0]?.sets[0]?.reps};
   }
 
-  function selectExerciseSlot(slot:typeof currentSlots[number]) {
+  function selectExerciseSlot(slot:typeof currentSlots[number],allowDeselect=false) {
     setConfirmRemoveSet(false);
     if(!currentSessionKey||slot.plan?.durationSeconds!==undefined&&!slot.set)return;
+    const id=slot.set?.id??slot.id;
+    if(allowDeselect&&currentEditingSetId===id){clearTrackDraft();return;}
     const values=slot.set??(slot.plan?resolvePlan(slot.plan):undefined);
     if(!values)return;
-    setEditingSetId(current=>({...current,[currentSessionKey]:slot.set?.id??slot.id}));
+    setEditingSetId(current=>({...current,[currentSessionKey]:id}));
     setDraftWeight(current=>({...current,[currentSessionKey]:values.weightLb===undefined?"":String(Number(values.weightLb.toFixed(2)))}));
     setDraftReps(current=>({...current,[currentSessionKey]:values.reps===undefined?"":String(values.reps)}));
   }
@@ -905,10 +908,11 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
                 <FitProgress done={group.rows.filter(row=>row.completed!==false&&!row.summaryOnly).length}
                   total={group.rows.filter(row=>!row.summaryOnly).length}/>
               </View>
-              {group.rows.map((row,i)=><View key={i} style={styles.setRow}>
+              {group.rows.slice(0,fitDayPreviewLimit).map((row,i)=><View key={i} style={styles.setRow}>
                 <Text style={styles.setRowText}>{row.weight===undefined?"":`${row.unit==="kg"?displayLoad(row.weight,"lb"):row.weight} lb`}</Text>
                 <Text style={styles.setRowText}>{row.reps!==undefined?`${row.reps} reps`:row.seconds!==undefined?`${row.seconds} seconds`:row.detail??"Set details unavailable"}</Text>
               </View>)}
+              <FitMoreSets total={group.rows.length}/>
             </Pressable>
           </View>)}
         </>:exactLegacy ? <Card>
@@ -977,14 +981,17 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
                           <Text style={[styles.exerciseCardTitle,{flex:1}]}>{exercise.exerciseName}</Text>
                           <FitProgress done={cardio?intervals.filter(set=>set.complete).length:sets.filter(set=>set.completed).length} total={cardio?intervals.length:slots.length}/>
                         </View>
-                      {cardio?intervals.length?intervals.map((interval,i)=><View key={interval.id} style={styles.setRow}><Text style={styles.setRowText}>{i+1}</Text><Text style={styles.setRowText}>{interval.meters!==undefined?timedDistance(interval.meters,"mi")+" mi":""}</Text><Text style={styles.setRowText}>{formatTimedDuration(interval.seconds)}</Text></View>):<Text style={styles.placeholderText}>No sets logged yet</Text>:null}
+                      {!workoutSelection.length?<>
+{cardio?intervals.length?intervals.slice(0,fitDayPreviewLimit).map((interval,i)=><View key={interval.id} style={styles.setRow}><Text style={styles.setRowText}>{i+1}</Text><Text style={styles.setRowText}>{interval.meters!==undefined?timedDistance(interval.meters,"mi")+" mi":""}</Text><Text style={styles.setRowText}>{formatTimedDuration(interval.seconds)}</Text></View>):<Text style={styles.placeholderText}>No sets logged yet</Text>:null}
                       {!cardio&&!slots.length?<Text style={styles.placeholderText}>No sets logged yet</Text>:null}
                       {!cardio&&slots.length>0&&!sets.length?<Text style={styles.placeholderText}>Planned sets · not logged</Text>:null}
-                      {!cardio&&slots.map((slot,i)=><View key={slot.id} style={styles.setRow}>
+                      {!cardio&&slots.slice(0,fitDayPreviewLimit).map((slot,i)=><View key={slot.id} style={styles.setRow}>
                         <Text style={styles.setRowText}>{i+1}</Text>
                         <Text style={styles.setRowText}>{slot.set?`${slot.set.weightLb.toFixed(1)} lbs`:slot.plan?.durationSeconds!==undefined?`${slot.plan.durationSeconds} seconds`:slot.plan?.weight!==undefined?`${formatFitWeight(slot.plan.weight)} ${slot.plan.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${formatFitWeight(slot.plan.weightLb)} lbs`}</Text>
                         <Text style={styles.setRowText}>{slot.set?`${slot.set.reps} reps`:slot.plan?.durationSeconds!==undefined?"":slot.plan?.reps===undefined?"Use previous reps":`${slot.plan.reps} reps`}</Text>
                       </View>)}
+<FitMoreSets total={cardio?intervals.length:slots.length}/>
+</>:null}
                       </View>
 
                     </Pressable>
@@ -1143,10 +1150,11 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
                 currentSlots.map((slot,index)=>{
                   const set=slot.set;const plan=slot.plan;const reading=set??(plan?resolvePlan(plan):undefined);
                   const timed=(!set&&plan?.durationSeconds!==undefined);
-                  return <View key={slot.id} style={styles.currentSetRow}>
+                  const active=(set?.id??slot.id)===currentEditingSetId;
+                  return <View key={slot.id} style={[styles.currentSetRow,active&&{backgroundColor:table.header}]}>
                     {set?<FitSetNote value={set.comment} disabled={manualSetBusy} onSave={comment=>persistManualSet(currentSessionKey,{type:"comment",id:set.id,comment})}/>:null}
                     <Pressable accessibilityRole="button" accessibilityLabel={`Edit set ${index+1}`} disabled={manualSetBusy||timed}
-                      onPress={()=>selectExerciseSlot(slot)} style={styles.currentSetMain}>
+                      aria-pressed={active} accessibilityState={{selected:active}} onPress={()=>selectExerciseSlot(slot,true)} style={styles.currentSetMain}>
                       <Text style={styles.currentSetText}>{index+1}</Text>
                       <Text style={styles.currentSetText}>{timed?`${plan?.durationSeconds} seconds`:reading?.weightLb===undefined?"Set weight":`${reading.weightLb.toFixed(1)} lbs`}</Text>
                       {!timed?<Text style={styles.currentSetText}>{reading?.reps===undefined?"Set reps":`${reading.reps} reps`}</Text>:null}
@@ -1199,13 +1207,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
             <Text style={styles.simpleTopBarTitle}>{selectedCategory}</Text>
             <View style={styles.simpleTopBarSpacer} />
           </View>
-          <TextInput
-            value={librarySearch}
-            onChangeText={setLibrarySearch}
-            placeholder={`Search ${selectedCategory}`}
-            placeholderTextColor={colors.muted}
-            style={styles.searchInput}
-          />
+          <FitExerciseSearch label={`Search ${selectedCategory}`} value={librarySearch} onChange={setLibrarySearch}/>
           {librarySelection.length ? (
             <View style={styles.selectionToolbar}>
               <Text style={styles.selectionCount}>{librarySelection.length} selected</Text>
@@ -1234,8 +1236,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
               {label:"Create New Routine",icon:"add",action:()=>openRoutines("new")},
               ...routineChoices.map(entry=>({label:`Routine: ${entry.name}`,action:()=>openRoutines(entry.id)}))
             ]}/>
-          <TextInput value={librarySearch} onChangeText={setLibrarySearch} accessibilityLabel="Search all exercises"
-            placeholder="Search all exercises" placeholderTextColor={colors.muted} style={styles.searchInput}/>
+          <FitExerciseSearch label="Search all exercises" value={librarySearch} onChange={setLibrarySearch}/>
           {librarySearch.trim()?<>
             {!globalMatches.length?<Text style={styles.placeholderText}>No matching exercises.</Text>:null}
             {globalMatches.map(exercise=><FitListRow key={exercise.id} name={exercise.name} sub={exercise.category}

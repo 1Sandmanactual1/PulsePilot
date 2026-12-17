@@ -1,3 +1,4 @@
+import { FitExerciseSearch, matchesExerciseName } from "@/components/FitExerciseSearch";
 import {nextPlannedExercise} from "@/lib/fit-next-exercise";
 import {FitNextExercise} from "@/components/FitNextExercise";
 import {autoStartWorkoutClock,readWorkoutClock,workoutClockKey} from "@/lib/fit-workout-timer";
@@ -12,7 +13,7 @@ import {FitTimedTrack} from "@/components/FitTimedTrack";
 import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet,saveTimedChange,timedDistance,timedExerciseMode,timedScopeKey,timedSetKey,type TimedChange,type TimedHistory} from "@/lib/fit-timed-sets";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
-import {FitProgress,FitCompletion,FitDayBar,FitSwipeDay,FitEmpty,FitListRow,FitTrackTabs,FitRestTimer,FitCommand,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
+import {fitDayPreviewLimit,FitMoreSets,FitProgress,FitCompletion,FitDayBar,FitSwipeDay,FitEmpty,FitListRow,FitTrackTabs,FitRestTimer,FitCommand,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
 import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
 import {fitPlanSlots,type FitPlanSet} from "@/lib/fit-plan-slots";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
@@ -214,7 +215,7 @@ function GuestScreen() {
   const search = query.trim().toLowerCase();
   useEffect(()=>setLimit(40),[query,category]);
   const results = useMemo(() => !search && !category ? featured : catalog.filter((entry) => (!category || entry.category === category) &&
-    (!search || [entry.name, ...entry.aliases].some((name) => name.toLowerCase().includes(search)))), [search, category]);
+    (!search || matchesExerciseName([entry.name, ...entry.aliases],search))), [search, category]);
 
   async function persist(key: string, next: unknown, done: () => void,compareLedger=false) {
     if (readStatus !== "ready" || savingRef.current || (key === GUEST_TRAINING_KEY && layoutUnavailable)) return false;
@@ -302,7 +303,7 @@ function GuestScreen() {
   }
 
   function clearDraft() {
-    setDraftDay(null); setEditing(null); setWeight(""); setReps(""); setPendingUnit(null);
+    setDraftDay(null); setEditing(null); setWeight(""); setReps(""); setPendingUnit(null); setPendingDelete(null);
   }
 
   function selectDraftUnit(next: GuestSet["unit"]) {
@@ -329,12 +330,17 @@ function GuestScreen() {
       reps:plan.reps??previous?.reps,unit:plan.unit??"lb" as const};
   }
 
-  function editGuestSlot(slot:ReturnType<typeof guestSlots>[number]){
+  function editGuestSlot(slot:ReturnType<typeof guestSlots>[number],allowDeselect=false){
     if(!exerciseId)return;
     const saved=slot.set;
+    const id=saved?.id??slot.id;
+    if(allowDeselect){
+      setPendingDelete(null);
+      if(editing===id){clearDraft();setNotice("");return;}
+    }
     const values=saved??(slot.plan?guestPlanValues(exerciseId,slot.plan):undefined);
     if(!values)return;
-    setEditing(saved?.id??slot.id);setDraftDay(date);setUnit(values.unit);
+    setEditing(id);setDraftDay(date);setUnit(values.unit);
     setWeight(values.weight===undefined?"":String(Number(values.weight.toFixed(2))));
     setReps(values.reps===undefined?"":String(values.reps));setNotice("");
   }
@@ -470,14 +476,17 @@ function GuestScreen() {
         }}/></View>
        <FitProgress done={cardio?intervals.filter(row=>row.complete).length:sets.filter(row=>row.completed!==false).length} total={cardio?intervals.length:guestSlots(id,date).length}/>
       </View>
-      {cardio?intervals.map((interval,i)=><View key={interval.id} style={{flexDirection:"row",justifyContent:"space-between",paddingHorizontal:8,paddingVertical:5,borderBottomWidth:1,borderBottomColor:table.rule}}>
+      {!activeSelection?<>
+      {cardio?intervals.slice(0,fitDayPreviewLimit).map((interval,i)=><View key={interval.id} style={{flexDirection:"row",justifyContent:"space-between",paddingHorizontal:8,paddingVertical:5,borderBottomWidth:1,borderBottomColor:table.rule}}>
         <Text style={styles.body}>{i+1}</Text><Text style={styles.body}>{interval.meters===undefined?"":timedDistance(interval.meters,"mi")+" mi"}</Text><Text style={styles.body}>{formatTimedDuration(interval.seconds)}</Text>
-      </View>):guestSlots(id,date).map((slot,i)=><View key={slot.id} style={{flexDirection:"row",justifyContent:"space-between",gap:16,paddingHorizontal:8,paddingVertical:5,borderBottomWidth:1,borderBottomColor:table.rule}}>
+      </View>):guestSlots(id,date).slice(0,fitDayPreviewLimit).map((slot,i)=><View key={slot.id} style={{flexDirection:"row",justifyContent:"space-between",gap:16,paddingHorizontal:8,paddingVertical:5,borderBottomWidth:1,borderBottomColor:table.rule}}>
         <Text style={styles.body}>{i+1}</Text>
         <Text style={styles.body}>{slot.set?`${formatFitWeight(slot.set.weight)} ${slot.set.unit}`:slot.plan?.weight!==undefined?`${formatFitWeight(slot.plan.weight)} ${slot.plan.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${formatFitWeight(slot.plan.weightLb)} lb`}</Text>
         <Text style={styles.body}>{slot.set?`${slot.set.reps} reps`:slot.plan?.reps===undefined?"Use previous reps":`${slot.plan.reps} reps`}</Text>
       </View>)}
       {!(cardio?intervals.length:guestSlots(id,date).length)?<Text style={styles.muted}>No sets logged.</Text>:null}
+<FitMoreSets total={cardio?intervals.length:guestSlots(id,date).length}/>
+</>:null}
     </View>;
   }
 
@@ -674,13 +683,14 @@ function GuestScreen() {
                 }}/></View>
                 <FitProgress done={items.filter(item=>!item.summaryOnly&&item.completed!==false).length} total={items.filter(item=>!item.summaryOnly).length}/>
               </View>
-              {items.map((item,i)=><Text key={i} style={styles.body}>{[
+              {items.slice(0,fitDayPreviewLimit).map((item,i)=><Text key={i} style={styles.body}>{[
                 item.weight===undefined?null:`${item.weight} ${item.unit??""}`,
                 item.reps===undefined?null:`${item.reps} reps`,
                 item.seconds===undefined?null:`${Math.round(item.seconds/60)} min`,
                 item.meters===undefined?null:`${item.meters/1000} km`,
                 item.detail,item.completed===false?"Not complete":null
               ].filter(Boolean).join(" · ")||"Workout entry"}</Text>)}
+              <FitMoreSets total={items.length}/>
             </View>;
           })}
         </>:null}
@@ -696,11 +706,11 @@ function GuestScreen() {
           {label:"Create New Routine",icon:"add",action:()=>openRoutines("new")},
           ...routineChoices.map(item=>({label:`Routine: ${item.name}`,action:()=>openRoutines(item.id)}))
         ]}/>
-        <TextInput accessibilityLabel="Search exercises" placeholderTextColor={colors.muted} placeholder="Search exercises" value={query} onChangeText={setQuery} style={styles.input} />
-        {!query&&!category?exerciseCategoryOrder.map(item=><FitListRow key={item} name={item} onPress={()=>setCategory(item)}/>):null}
-        {(query||category)&&!results.length?<Text style={styles.body}>No exercises match this search.</Text>:null}
-        {query||category?results.slice(0,limit).map(entry=><FitListRow key={entry.id} name={entry.name} disabled={layoutDisabled} onPress={()=>addExercise(entry.id)}/>):null}
-        {(query||category)&&results.length>limit?<FitListRow name="Show more exercises" onPress={()=>setLimit(count=>count+60)}/>:null}
+        <FitExerciseSearch label="Search exercises" value={query} onChange={setQuery}/>
+        {!search&&!category?exerciseCategoryOrder.map(item=><FitListRow key={item} name={item} onPress={()=>setCategory(item)}/>):null}
+        {(search||category)&&!results.length?<Text style={styles.body}>No exercises match this search.</Text>:null}
+        {search||category?results.slice(0,limit).map(entry=><FitListRow key={entry.id} name={entry.name} disabled={layoutDisabled} onPress={()=>addExercise(entry.id)}/>):null}
+        {(search||category)&&results.length>limit?<FitListRow name="Show more exercises" onPress={()=>setLimit(count=>count+60)}/>:null}
         {noticeView}
       </Card> : null}
 
@@ -765,33 +775,33 @@ function GuestScreen() {
               onChange={(value) => changeField("reps", value)} disabled={saving || Boolean(pendingUnit)} />
             <View style={styles.row}>
               <Action label={editing ? "Update set" : "Save set"} disabled={saveDisabled || Boolean(pendingUnit)} onPress={addOrEdit} primary />
-              <Action label={editing ? "Clear edit fields" : "Clear draft"} disabled={saving || (!weight && !reps && !pendingUnit)} onPress={() => {
+              {editingRow?<Action label={pendingDelete===editingRow.id?"Confirm delete set":"Delete set"} disabled={saveDisabled} onPress={()=>{
+                const id=editingRow.id;
+                if(pendingDelete!==id){setPendingDelete(id);return;}
+                saveRows(rows.filter(row=>row.id!==id),()=>{clearDraft();setNotice("Set removed.");});
+              }}/>:<Action label={editing ? "Clear edit fields" : "Clear draft"} disabled={saving || (!weight && !reps && !pendingUnit)} onPress={() => {
                 if (editing) { setWeight(""); setReps(""); setPendingUnit(null); }
                 else clearDraft();
                 setNotice("");
-              }} />
+              }} />}
               {editing ? <Action label="Cancel edit" disabled={saving} onPress={() => { clearDraft(); setNotice(""); }} /> : null}
             </View>
           </> : null}
           {!currentTimedMode&&guestSlots(exerciseId,date).length>0?<View testID="track-set-table" style={[styles.trackSetTable,{borderColor:table.edge,backgroundColor:table.surface}]}>{guestSlots(exerciseId,date).map((slot,index)=>{
             const row=slot.set;const plan=slot.plan?guestPlanValues(exerciseId,slot.plan):undefined;
-            return <View key={slot.id} style={styles.trackSetRow}>
+            const active=editing===(row?.id??slot.id);
+            return <View key={slot.id} style={[styles.trackSetRow,active&&{backgroundColor:table.header}]}>
             <View style={styles.trackSetLine}>
               {row?<FitSetNote value={row.notes} disabled={dateLocked||saveDisabled} onSave={async note=>{
                 const next=rows.map(r=>r.id===row.id?{...r,notes:note||undefined}:r);
                 return (await persist(GUEST_WORKOUT_KEY,next,()=>setRows(next)))===true;
               }}/>:null}
-              <Pressable accessibilityRole="button" accessibilityLabel={`Edit set ${index+1}`} disabled={dateLocked||!selected}
-                style={styles.flex} onPress={()=>editGuestSlot(slot)}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Edit set ${index+1}`} disabled={saveDisabled||!selected||(dateLocked&&!active)}
+                aria-pressed={active} accessibilityState={{selected:active}} style={styles.flex} onPress={()=>editGuestSlot(slot,true)}>
                 {row?<SetLine row={row} number={index+1} compact/>:<Text style={styles.body}>{index+1} · {plan?.weight===undefined?"Set weight":`${Number(plan.weight.toFixed(2))} ${plan.unit}`} · {plan?.reps===undefined?"Set reps":`${plan.reps} reps`}</Text>}
               </Pressable>
               <FitCompletion number={index+1} complete={!!row&&row.completed!==false} disabled={dateLocked||saveDisabled} onPress={()=>completeGuestSlot(slot)}/>
             </View>
-            {row&&editing===row.id?<View style={styles.row}><Action label="Remove set" disabled={dateLocked||saveDisabled} onPress={()=>setPendingDelete(row.id)}/></View>:null}
-            {row&&pendingDelete===row.id?<View style={styles.row}>
-              <Action label="Cancel removal" disabled={saving} onPress={()=>setPendingDelete(null)}/>
-              <Action label="Confirm removal" disabled={dateLocked||saveDisabled} onPress={()=>saveRows(rows.filter(r=>r.id!==row.id),()=>{setPendingDelete(null);clearDraft();setNotice("Set removed.");})}/>
-            </View>:null}
           </View>;})}</View>:null}
 
         {noticeView}

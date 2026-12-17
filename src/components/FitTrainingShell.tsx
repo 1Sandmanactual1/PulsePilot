@@ -19,6 +19,14 @@ export function FitCommand({command,small=false}:{command:Command;small?:boolean
   {!small?<Text style={[s.commandText,{color:colors.text}]}>{command.label}</Text>:null}
  </Pressable>;
 }
+export const fitDayPreviewLimit=5;
+export function FitMoreSets({total}:{total:number}){
+ const {colors}=useGuestAppearance();
+ const remainder=total-fitDayPreviewLimit;
+ return remainder>0?<Text style={{color:colors.muted,fontSize:12,paddingHorizontal:9,paddingVertical:5}}>
+  {remainder} more {remainder===1?"set":"sets"}
+ </Text>:null;
+}
 export function FitExerciseHeader({title,children,style}:{title:string;children:ReactNode;style?:ViewStyle}){
  const {colors}=useGuestAppearance();
  return <View style={[s.exerciseHeader,style]}>
