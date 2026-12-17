@@ -1,5 +1,6 @@
+import {WorkoutDrawerReorderList,type DrawerReorder} from "@/components/WorkoutDrawerReorderList";
 import {useEffect,useRef,useState,type MutableRefObject} from "react";
-import {Modal,Pressable,ScrollView,StyleSheet,Text,View,type GestureResponderEvent} from "react-native";
+import {Modal,Pressable,StyleSheet,Text,View,type GestureResponderEvent} from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {useGuestAppearance} from "@/components/GuestAppearance";
 import {FitListRow} from "@/components/FitTrainingShell";
@@ -42,10 +43,11 @@ export function useTrackDrawerEdge(scope:string|null,disabled:boolean){
 }
 
 type Item={id:string;name:string;sets:number};
-export function WorkoutExerciseNavigation({items,current,onPick,onAdd,onHome,onGroup,disabled=false,edgeOpener}:{
- items:readonly Item[];current:string;onPick:(id:string)=>void;onAdd:()=>void;onHome?:()=>void;onGroup?:()=>void;disabled?:boolean;edgeOpener?:DrawerOpener;
+export function WorkoutExerciseNavigation({items,current,onPick,onAdd,onHome,onGroup,disabled=false,edgeOpener,reorder}:{
+ items:readonly Item[];current:string;onPick:(id:string)=>void;onAdd:()=>void;onHome?:()=>void;onGroup?:()=>void;disabled?:boolean;edgeOpener?:DrawerOpener;reorder?:DrawerReorder;
 }){
- const [open,setOpen]=useState(false);
+ const [open,setOpen]=useState(false),[moving,setMoving]=useState(false);
+ const close=()=>{if(!moving)setOpen(false);};
  useEffect(()=>{
   if(!edgeOpener)return;
   const show=()=>setOpen(true);
@@ -53,24 +55,22 @@ export function WorkoutExerciseNavigation({items,current,onPick,onAdd,onHome,onG
   return()=>{if(edgeOpener.current===show)edgeOpener.current=null;};
  },[edgeOpener]);
  const {colors}=useGuestAppearance();
- const run=(action:()=>void)=>{setOpen(false);action();};
+ const run=(action:()=>void)=>{if(!moving){setOpen(false);action();}};
  return <View>
   <Pressable accessibilityRole="button" accessibilityLabel={`Workout exercises (${items.length})`} accessibilityState={{expanded:open}}
     onPress={()=>setOpen(true)} style={[styles.button,{borderColor:colors.border,backgroundColor:colors.card}]}>
    <Ionicons name="menu" size={20} color={colors.text}/>
   </Pressable>
-  <Modal visible={open} transparent animationType="none" onRequestClose={()=>setOpen(false)}>
+  <Modal visible={open} transparent animationType="none" onRequestClose={close}>
    <View style={styles.overlay}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Close workout navigation" style={StyleSheet.absoluteFill} onPress={()=>setOpen(false)}/>
+    <Pressable accessibilityRole="button" accessibilityLabel="Close workout navigation" style={StyleSheet.absoluteFill} onPress={close}/>
     <View accessibilityViewIsModal style={[styles.drawer,{backgroundColor:colors.card}]}>
      <Text style={[styles.heading,{color:colors.muted}]}>{items.length} {items.length===1?"EXERCISE":"EXERCISES"}</Text>
-     <ScrollView style={styles.list}>
-      {items.map(item=><FitListRow key={item.id} name={`${item.name} · ${item.sets} ${item.sets===1?"set":"sets"}`}
-        selected={current===item.id} disabled={disabled} onPress={()=>run(()=>onPick(item.id))}/>)}
-     </ScrollView>
-     <FitListRow name="Add another exercise" icon="add" disabled={disabled} onPress={()=>run(onAdd)}/>
-     {onGroup?<FitListRow name="Add to group" icon="link-outline" disabled={disabled} onPress={()=>run(onGroup)}/>:null}
-     {onHome?<FitListRow name="Home" icon="home-outline" disabled={disabled} onPress={()=>run(onHome)}/>:null}
+     {open?<WorkoutDrawerReorderList items={items} current={current} disabled={disabled||moving}
+       reorder={reorder} onPick={id=>run(()=>onPick(id))} onBusy={setMoving}/>:null}
+     <FitListRow name="Add another exercise" icon="add" disabled={disabled||moving} onPress={()=>run(onAdd)}/>
+     {onGroup?<FitListRow name="Add to group" icon="link-outline" disabled={disabled||moving} onPress={()=>run(onGroup)}/>:null}
+     {onHome?<FitListRow name="Home" icon="home-outline" disabled={disabled||moving} onPress={()=>run(onHome)}/>:null}
     </View>
    </View>
   </Modal>
@@ -79,5 +79,5 @@ export function WorkoutExerciseNavigation({items,current,onPick,onAdd,onHome,onG
 const styles=StyleSheet.create({
  button:{alignItems:"center",justifyContent:"center",alignSelf:"flex-start",minWidth:44,minHeight:44,borderBottomWidth:1},
  overlay:{flex:1,backgroundColor:"rgba(0,0,0,0.54)"},drawer:{height:"100%",width:"82%",maxWidth:380},
- list:{flex:1},heading:{padding:14,fontSize:12,fontWeight:"700"}
+ heading:{padding:14,fontSize:12,fontWeight:"700"}
 });

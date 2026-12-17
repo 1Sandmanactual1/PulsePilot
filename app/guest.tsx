@@ -1,3 +1,4 @@
+import {drawerOrderLockAvailable,permuteWorkoutRows,sameWorkoutOrder} from "@/lib/workout-drawer-order";
 import {stepWeightDraft,useExerciseWeightIncrement} from "@/lib/fit-weight-increment";
 import {trackExerciseNoteKey} from "@/lib/fit-graph-default";
 import {FitTrackNotes} from "@/components/FitDefaultGraphNotes";
@@ -208,6 +209,11 @@ function GuestScreen() {
     return ()=>{current=false;};
   },[mode]);
   const importedSelectedDay=useMemo(()=>extraRows.filter(r=>r.date===date),[extraRows,date]);
+  const reorderScope=drawerOrderLockAvailable()&&mode==="exercise"&&exerciseId&&readStatus==="ready"&&!layoutUnavailable&&!draftDay&&!editing&&date<=today&&
+    !groups.length&&!activeSelection&&!browseIncomplete&&!importedSelectedDay.length&&exerciseOrder.length>1&&
+    exerciseOrder.every(id=>catalogById.has(id))&&sameWorkoutOrder(training.days[date]??[],exerciseOrder)
+    ?`guest:${date}:${exerciseId}`:null;
+  const reorderScopeRef=useRef(reorderScope);reorderScopeRef.current=reorderScope;
   const browseRows=useMemo<BrowseSet[]>(()=>[...rows.map(row=>{
     const known=byId.get(row.exerciseId);
     return {date:row.date,name:known?.name??row.exerciseName??row.exerciseId,exerciseIdentity:known?.id,category:known?.category,
@@ -223,13 +229,14 @@ function GuestScreen() {
   const results = useMemo(() => !search && !category ? featured : catalog.filter((entry) => (!category || entry.category === category) &&
     (!search || matchesExerciseName([entry.name, ...entry.aliases],search))), [search, category]);
 
-  async function persist(key: string, next: unknown, done: () => void,compareLedger=false) {
+  async function persist(key: string, next: unknown, done: () => void,compareLedger=false,stillCurrent?:()=>boolean|Promise<boolean>) {
     if (readStatus !== "ready" || savingRef.current || (key === GUEST_TRAINING_KEY && layoutUnavailable)) return false;
     savingRef.current = true;
     setSaving(true);
     try {
       const serialized=JSON.stringify(next);
       const write=async()=>{
+        if(stillCurrent&&!await stillCurrent())return false;
         if((key===GUEST_WORKOUT_KEY||compareLedger)&&await appStorage.getItem(GUEST_WORKOUT_KEY)!==rawLedger.current ||
           key===GUEST_TRAINING_KEY&&await appStorage.getItem(key)!==rawLayout.current) {
           setNotice("The workout log changed in another tab. Reload before saving."); return false;
@@ -610,10 +617,25 @@ function GuestScreen() {
     if(!await persist(GUEST_WORKOUT_KEY,next,()=>setRows(next)))throw Error("Couldn’t update this set. Reopen its history before retrying.");
   }
 
+  async function reorderDrawer(scope:string,expected:readonly string[],next:readonly string[]){
+    if(!drawerOrderLockAvailable()||dateLocked||savingRef.current||scope!==reorderScopeRef.current)return false;
+    const order=permuteWorkoutRows(training.days[date]??[],id=>id,expected,next);
+    if(!order||!sameWorkoutOrder(exerciseOrder,expected))return false;
+    const layout={...training,days:{...training.days,[date]:order}};
+    const target=date;
+    return persist(GUEST_TRAINING_KEY,layout,()=>setTraining(layout),true,async()=>{
+      if(!drawerOrderLockAvailable()||scope!==reorderScopeRef.current)return false;
+      const [native,activities]=await Promise.all([guestNativeStore.load("guest"),loadGuestActivities()]);
+      if(native.rows.some(row=>row.date===target)||activities.incomplete||activities.rows.some(row=>row.date===target))return false;
+      return drawerOrderLockAvailable()&&scope===reorderScopeRef.current;
+    });
+  }
+
   function exerciseHeader(){
     if(!exerciseId)return null;
     return <FitExerciseHeader title={selected?.name??importedName(exerciseId)??"Previously logged exercise"}>
             <WorkoutExerciseNavigation current={exerciseId} disabled={dateLocked} edgeOpener={mode==="exercise"?workoutDrawerEdge.opener:undefined}
+              reorder={reorderScope?{scope:reorderScope,commit:reorderDrawer}:undefined}
               items={exerciseOrder.map(id=>({id,name:byId.get(id)?.name??importedName(id)??"Previously logged exercise",sets:dayRows.filter(row=>row.exerciseId===id).length+(byId.has(id)?(timedHistory[timedSetKey(date,byId.get(id)!.name)]?.length??0):0)}))}
               onPick={id=>{if(id!==exerciseId)openExercise(id);}}
               onAdd={()=>{setLibraryReturn("exercise");go("library");}} onHome={()=>go("log")}

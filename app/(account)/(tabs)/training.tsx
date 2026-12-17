@@ -1,3 +1,4 @@
+import {drawerOrderLockAvailable,permuteWorkoutRows,sameWorkoutOrder} from "@/lib/workout-drawer-order";
 import {stepWeightDraft,useExerciseWeightIncrement} from "@/lib/fit-weight-increment";
 import {trackExerciseNoteKey} from "@/lib/fit-graph-default";
 import {FitTrackNotes} from "@/components/FitDefaultGraphNotes";
@@ -326,6 +327,12 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   const allExercises = useMemo(() => [...exerciseLibrary, ...customExercises], [customExercises]);
   const allExercisesMap = useMemo(() => new Map(allExercises.map((e) => [e.name, e])), [allExercises]);
   const selectedExercise = selectedDay.exercises.find((exercise) => exercise.id === selectedExerciseId) ?? null;
+  const journalIds=(journal[selectedDateIso]??[]).map(row=>row.id);
+  const reorderScope=drawerOrderLockAvailable()&&mode==="exercise"&&selectedExercise&&diaryReady&&manualSetsReady&&selectedDateIso<=localDay()&&
+    !selectedSupersets.length&&!workoutSelection.length&&!selectedNative.length&&!strengthSetsForDay.length&&!exactLegacy&&
+    !selectedActivities.length&&!activities.incomplete&&journalIds.length>1&&journalIds.every(id=>!id.startsWith("logged:"))&&
+    sameWorkoutOrder(journalIds,selectedDay.exercises.map(row=>row.id))?`${ownerId}:${selectedDateIso}:${selectedExercise.id}`:null;
+  const reorderScopeRef=useRef(reorderScope);reorderScopeRef.current=reorderScope;
   const workoutDrawerEdge=useTrackDrawerEdge(mode==="exercise"&&selectedExercise?`${selectedDateIso}:${selectedExercise.id}`:null,dateBusy||manualSetBusy);
   const selectedExerciseDefinition = selectedExercise ? getExerciseDefinition(allExercises, selectedExercise.exerciseName) : null;
   const currentSessionKey = selectedExercise ? makeSessionKey(selectedDateIso, selectedExercise.exerciseName) : null;
@@ -1090,10 +1097,32 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
     );
   }
 
+  async function reorderDrawer(scope:string,expected:readonly string[],next:readonly string[]){
+    if(!drawerOrderLockAvailable()||!alive.current||scope!==reorderScopeRef.current||dateWrites.current||busy.current)return false;
+    const target=selectedDateIso;
+    const write=()=>writeDay(target,(rows,manual)=>{
+      if(!drawerOrderLockAvailable()||!alive.current||scope!==reorderScopeRef.current||
+        !sameWorkoutOrder(datedExercises(target,{[target]:rows},manual).map(row=>row.id),expected))
+        throw Error("The workout changed. Reopen the drawer to try again.");
+      const order=permuteWorkoutRows(rows,row=>row.id,expected,next);
+      if(!order)throw Error("The workout order changed. No exercises were moved.");
+      return order;
+    });
+    try{
+      const [native,activity]=await Promise.all([ownerNativeStore.load(ownerId),loadAccountActivities(ownerId)]);
+      if(native.rows.some(row=>row.date===target)||activity.incomplete||activity.rows.some(row=>row.date===target))return false;
+      return await withAccountStrengthHistory(ownerId,async imported=>{
+        if(!drawerOrderLockAvailable()||!alive.current||scope!==reorderScopeRef.current||imported.some(row=>row.date===target))return false;
+        return write();
+      });
+    }catch{return false;}
+  }
+
   function renderExerciseHeader(backToMode: ScreenMode) {
     if (!selectedExercise) return null;
     return <FitExerciseHeader title={selectedExercise.exerciseName} style={styles.exerciseHeaderBar}>
           {backToMode==="log"?<WorkoutExerciseNavigation current={selectedExercise.id} disabled={dateBusy||manualSetBusy} edgeOpener={mode==="exercise"?workoutDrawerEdge.opener:undefined}
+              reorder={reorderScope?{scope:reorderScope,commit:reorderDrawer}:undefined}
               items={selectedDay.exercises.map(item=>({id:item.id,name:item.exerciseName,sets:(trackSets[makeSessionKey(selectedDateIso,item.exerciseName)]??[]).length+(timedHistory[makeSessionKey(selectedDateIso,item.exerciseName)]?.length??0)}))}
               onPick={id=>{const next=selectedDay.exercises.find(item=>item.id===id);if(next&&next.id!==selectedExercise.id)openExercise(next);}}
               onAdd={()=>openLibrary("exercise")} onHome={()=>setMode("log")}
