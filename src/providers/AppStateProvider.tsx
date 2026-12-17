@@ -40,6 +40,8 @@ import { hasImportedMealTotal } from "@/lib/meal-history-import";
 import { accountFoodsForDay, isDiaryDay, isDiaryMeal, type DiaryDestination } from "@/lib/diary-meals";
 import { localDiaryDay, ownerAppStateKey } from "@/lib/owner-app-state-key";
 import { useAuth } from "@/providers/AuthProvider";
+import { getAccountClient } from "@/lib/supabase";
+import { decodeWeeklyMealPlan, weeklyMealPlanStorageKey, writeWeeklyMealPlan, type WeeklyMealEdit } from "@/lib/weekly-meal-plan";
 import {
   AppPreferences,
   CoachMemory,
@@ -114,8 +116,7 @@ type AppStateContextValue = {
   scanBarcode: (barcode: string, destination?: DiaryDestination) => Promise<{ matched: boolean; foodName?: string }>;
   updateNutritionTargets: (next: NutritionTargets) => Promise<void>;
   logWeight: (weightLb: number, note?: string) => Promise<void>;
-  addMealPlanItem: (dayLabel: string, meal: string) => Promise<void>;
-  removeMealPlanItem: (dayLabel: string, meal: string) => Promise<void>;
+  saveWeeklyMealEdit: (edit: WeeklyMealEdit) => Promise<void>;
   updateCoachMemory: (next: Partial<CoachMemory>) => Promise<void>;
 };
 
@@ -133,7 +134,6 @@ const SAVED_FOODS_KEY = "pulsepilot.saved-foods";
 const SAVED_MEALS_KEY = "pulsepilot.saved-meals";
 const RECIPES_KEY = "pulsepilot.recipes";
 const WEIGHT_HISTORY_KEY = "pulsepilot.weight-history";
-const DAILY_MEAL_PLAN_KEY = "pulsepilot.daily-meal-plan";
 const COACH_MEMORY_KEY = "pulsepilot.coach-memory";
 
 const workoutDayLookup = [
@@ -193,6 +193,25 @@ function ensureWorkoutDay(plan: WorkoutDay[], dayId: string) {
 export function AppStateProvider({ children }: PropsWithChildren) {
   const { session } = useAuth();
   const ownerId = session?.user.id;
+  const mealActor = useRef(ownerId);
+  const mounted = useRef(false);
+  mealActor.current = ownerId;
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const currentMealOwner = () => mounted.current && mealActor.current === ownerId;
+  async function storedMealPlan() {
+    if (!ownerId) return null;
+    return decodeWeeklyMealPlan(await appStorage.getItem(weeklyMealPlanStorageKey(ownerId)));
+  }
+  async function updateUnsavedMealSuggestions(goal: FitnessGoal) {
+    try {
+      if (await storedMealPlan() === null && currentMealOwner()) setDailyMealPlan(buildDailyMealPlan(goal));
+    } catch {
+      // Invalid or inaccessible stored bytes are not permission to replace user data.
+    }
+  }
   // The layout remounts this provider at an account change. Captured writes remain
   // pinned to that mount's owner even when an older async operation finishes.
   function getJson<T>(key: string, fallback: T) {
@@ -243,7 +262,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       const storedSavedMeals = await getJson(SAVED_MEALS_KEY, defaultSavedMeals);
       const storedRecipes = await getJson(RECIPES_KEY, defaultRecipes);
       const storedWeightHistory = await getJson(WEIGHT_HISTORY_KEY, defaultWeightHistory);
-      const storedDailyMealPlan = await getJson(DAILY_MEAL_PLAN_KEY, mockDailyMealPlan);
       const storedCoachMemory = await getJson<CoachMemory>(COACH_MEMORY_KEY, {
         acceptedActionCount: 0,
         declinedActionCount: 0,
@@ -255,7 +273,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       let nextNutrition = mockNutrition;
       let nextFoodLog = storedFoodLog;
       let nextWeeklyPlan = storedWeeklyPlan;
-      let nextDailyMealPlan = storedDailyMealPlan;
       let nextNutritionTargets = storedNutritionTargets;
       let nextSavedFoods = storedSavedFoods;
       let nextSavedMeals = storedSavedMeals;
@@ -322,10 +339,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         nextFitNotesImports = await loadFitNotesImports(session.user.id);
       }
 
-      if (!nextDailyMealPlan.length) {
-        nextDailyMealPlan = buildDailyMealPlan(nextProfile.goal);
-      }
-
       const autoTargets = getNutritionTargetsForGoal(
         nextProfile.goal,
         nextProfile.currentWeightLb,
@@ -348,7 +361,9 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         fatGrams: nextNutrition.fatGrams
       };
       const derivedNutrition = buildNutritionFromFoodLog(accountFoodsForDay(nextFoodLog, localDiaryDay(new Date())), nutritionWithTargets);
-      nextDailyMealPlan = buildDailyMealPlan(nextProfile.goal);
+      let nextDailyMealPlan: NutritionDayPlan[] = [];
+      try { nextDailyMealPlan = await storedMealPlan() ?? buildDailyMealPlan(nextProfile.goal); }
+      catch { /* Keep ambiguous saved bytes intact, and do not show guesses as the saved plan. */ }
 
       if (!active) return;
       if(!ownerId)setProfile(nextProfile);
@@ -404,14 +419,13 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       next.heightInches,
       next.biologicalSex
     );
-    const nextDailyPlan = buildDailyMealPlan(next.goal);
     setNutritionTargets(macroTargets);
     setNutrition((current) => ({
       ...current,
       caloriesTarget: macroTargets.calories
     }));
-    setDailyMealPlan(nextDailyPlan);
-    await Promise.allSettled([setJson(PROFILE_KEY,next),setJson(NUTRITION_TARGETS_KEY,macroTargets),setJson(DAILY_MEAL_PLAN_KEY,nextDailyPlan)]);
+    await Promise.allSettled([setJson(PROFILE_KEY,next),setJson(NUTRITION_TARGETS_KEY,macroTargets)]);
+    await updateUnsavedMealSuggestions(next.goal);
   }
 
   async function submitWeeklyCheckIn(feeling: WeeklyStrengthFeeling, phase: "start" | "end", notes?: string) {
@@ -463,9 +477,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         caloriesTarget: macroTargets.calories
       }));
       setNutritionTargets(macroTargets);
-      const nextDailyPlan = buildDailyMealPlan(goal);
-      setDailyMealPlan(nextDailyPlan);
-      await setJson(DAILY_MEAL_PLAN_KEY, nextDailyPlan);
+      await updateUnsavedMealSuggestions(goal);
     }
   }
 
@@ -842,20 +854,18 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     });
   }
 
-  async function addMealPlanItem(dayLabel: string, meal: string) {
-    const next = dailyMealPlan.map((day) =>
-      day.dayLabel === dayLabel ? { ...day, meals: [...day.meals, meal] } : day
-    );
-    setDailyMealPlan(next);
-    await setJson(DAILY_MEAL_PLAN_KEY, next);
-  }
-
-  async function removeMealPlanItem(dayLabel: string, meal: string) {
-    const next = dailyMealPlan.map((day) =>
-      day.dayLabel === dayLabel ? { ...day, meals: day.meals.filter((entry) => entry !== meal) } : day
-    );
-    setDailyMealPlan(next);
-    await setJson(DAILY_MEAL_PLAN_KEY, next);
+  async function saveWeeklyMealEdit(edit: WeeklyMealEdit) {
+    if (loading || !ownerId || edit.snapshot.owner !== ownerId || !currentMealOwner()) {
+      throw new Error("Sign in to the original account before saving.");
+    }
+    const committed = await writeWeeklyMealPlan(edit, {
+      isCurrent: currentMealOwner,
+      verifyOwner: async () => {
+        const actor = await getAccountClient()?.auth.getUser();
+        return !actor?.error && actor?.data.user?.id === ownerId;
+      }
+    });
+    if (currentMealOwner()) setDailyMealPlan(committed);
   }
 
   async function updateCoachMemory(next: Partial<CoachMemory>) {
@@ -920,8 +930,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         scanBarcode,
         updateNutritionTargets,
         logWeight,
-        addMealPlanItem,
-        removeMealPlanItem,
+        saveWeeklyMealEdit,
         updateCoachMemory
       }}
     >
