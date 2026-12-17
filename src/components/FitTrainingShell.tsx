@@ -21,9 +21,9 @@ export function FitCommand({command,small=false}:{command:Command;small?:boolean
  </Pressable>;
 }
 export const fitDayPreviewLimit=5;
-export function FitMoreSets({total}:{total:number}){
+export function FitMoreSets({total,shown=fitDayPreviewLimit}:{total:number;shown?:number}){
  const {colors}=useGuestAppearance();
- const remainder=total-fitDayPreviewLimit;
+ const remainder=total-shown;
  return remainder>0?<Text style={{color:colors.muted,fontSize:12,paddingHorizontal:9,paddingVertical:5}}>
   {remainder} more {remainder===1?"set":"sets"}
  </Text>:null;

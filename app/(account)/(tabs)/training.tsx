@@ -1,3 +1,5 @@
+import {FitDayPreviewSettings,useFitDayPreview} from "@/components/FitDayPreviewSettings";
+import {visibleDaySets} from "@/lib/fit-day-preview";
 import {drawerOrderLockAvailable,permuteWorkoutRows,sameWorkoutOrder} from "@/lib/workout-drawer-order";
 import {stepWeightDraft,useExerciseWeightIncrement} from "@/lib/fit-weight-increment";
 import {trackExerciseNoteKey} from "@/lib/fit-graph-default";
@@ -18,7 +20,7 @@ import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet
 import { importedStrengthBrowse, loadImportedStrength, withAccountStrengthHistory } from "@/lib/strength-history-import";
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
-import {fitDayPreviewLimit,FitMoreSets,FitProgress,FitCompletion,FitDayBar,FitSwipeDay,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
+import {FitMoreSets,FitProgress,FitCompletion,FitDayBar,FitSwipeDay,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
 import {WorkoutExerciseNavigation,useTrackDrawerEdge} from "@/components/WorkoutExerciseNavigation";
 import {fitPlanSlots,type FitPlanSet} from "@/lib/fit-plan-slots";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
@@ -254,6 +256,8 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   const [reviewReturn,setReviewReturn]=useState<ScreenMode>("log");
   const dateWrites=useRef(false);
   const [dateBusy,setDateBusy]=useState(false);
+  const [showPreviewSettings,setShowPreviewSettings]=useState(false);
+  const dayPreview=useFitDayPreview("account:"+ownerId);
   const alive=useRef(false);
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;};},[ownerId]);
   useFocusEffect(useCallback(()=>{
@@ -870,6 +874,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
           calendar={{label:"Calendar",icon:"calendar-outline",action:()=>openBrowser()}}
           add={{label:"Add Exercise",icon:"add",action:()=>openLibrary(),disabled:dateBusy||manualSetBusy}}
           menu={[
+            {label:"Set preview",icon:"list-outline",action:()=>setShowPreviewSettings(true),disabled:!dayPreview.ready||!canChangeDay},
             {label:"Settings",icon:"settings-outline",action:()=>router.push("/settings")},
             {label:"Copy workout from another date",icon:"copy-outline" as const,action:()=>openBrowser("log",{copy:true}),disabled:dateBusy},
             {label:"Body Tracker",icon:"body-outline",action:()=>setMode("body")},
@@ -881,6 +886,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
           {jumpOpen&&Platform.OS==="web" ? createElement("input",{type:"date","aria-label":"Workout date",value:selectedDateIso,
             onChange:(e:{currentTarget:HTMLInputElement})=>openLogDate(e.currentTarget.value)}) : null}
         </FitDayBar>
+        {showPreviewSettings?<FitDayPreviewSettings preview={dayPreview.value} onSave={dayPreview.save} onClose={()=>setShowPreviewSettings(false)}/>:null}
         {diaryMessage?<Text style={styles.placeholderText} accessibilityLiveRegion="polite">{diaryMessage}</Text>:null}
         {workoutSelection.length ? (
           <Card>
@@ -929,11 +935,11 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
                 <FitProgress done={group.rows.filter(row=>row.completed!==false&&!row.summaryOnly).length}
                   total={group.rows.filter(row=>!row.summaryOnly).length}/>
               </View>
-              {group.rows.slice(0,fitDayPreviewLimit).map((row,i)=><View key={i} style={styles.setRow}>
+              {visibleDaySets(group.rows,dayPreview.value).map(({item:row,index:i})=><View key={i} style={styles.setRow}>
                 <Text style={styles.setRowText}>{row.weight===undefined?"":`${row.unit==="kg"?displayLoad(row.weight,"lb"):row.weight} lb`}</Text>
                 <Text style={styles.setRowText}>{row.reps!==undefined?`${row.reps} reps`:row.seconds!==undefined?`${row.seconds} seconds`:row.detail??"Set details unavailable"}</Text>
               </View>)}
-              <FitMoreSets total={group.rows.length}/>
+              <FitMoreSets shown={dayPreview.value.limit} total={group.rows.length}/>
             </Pressable>
           </View>)}
         </>:exactLegacy ? <Card>
@@ -1003,15 +1009,15 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
                           <FitProgress done={cardio?intervals.filter(set=>set.complete).length:sets.filter(set=>set.completed).length} total={cardio?intervals.length:slots.length}/>
                         </View>
                       {!workoutSelection.length?<>
-{cardio?intervals.length?intervals.slice(0,fitDayPreviewLimit).map((interval,i)=><View key={interval.id} style={styles.setRow}><Text style={styles.setRowText}>{i+1}</Text><Text style={styles.setRowText}>{interval.meters!==undefined?timedDistance(interval.meters,"mi")+" mi":""}</Text><Text style={styles.setRowText}>{formatTimedDuration(interval.seconds)}</Text></View>):<Text style={styles.placeholderText}>No sets logged yet</Text>:null}
+{cardio?intervals.length?visibleDaySets(intervals,dayPreview.value).map(({item:interval,index:i})=><View key={interval.id} style={styles.setRow}><Text style={styles.setRowText}>{i+1}</Text><Text style={styles.setRowText}>{interval.meters!==undefined?timedDistance(interval.meters,"mi")+" mi":""}</Text><Text style={styles.setRowText}>{formatTimedDuration(interval.seconds)}</Text></View>):<Text style={styles.placeholderText}>No sets logged yet</Text>:null}
                       {!cardio&&!slots.length?<Text style={styles.placeholderText}>No sets logged yet</Text>:null}
                       {!cardio&&slots.length>0&&!sets.length?<Text style={styles.placeholderText}>Planned sets · not logged</Text>:null}
-                      {!cardio&&slots.slice(0,fitDayPreviewLimit).map((slot,i)=><View key={slot.id} style={styles.setRow}>
+                      {!cardio&&visibleDaySets(slots,dayPreview.value).map(({item:slot,index:i})=><View key={slot.id} style={styles.setRow}>
                         <Text style={styles.setRowText}>{i+1}</Text>
                         <Text style={styles.setRowText}>{slot.set?`${slot.set.weightLb.toFixed(1)} lbs`:slot.plan?.durationSeconds!==undefined?`${slot.plan.durationSeconds} seconds`:slot.plan?.weight!==undefined?`${formatFitWeight(slot.plan.weight)} ${slot.plan.unit}`:slot.plan?.weightLb===undefined?"Use previous weight":`${formatFitWeight(slot.plan.weightLb)} lbs`}</Text>
                         <Text style={styles.setRowText}>{slot.set?`${slot.set.reps} reps`:slot.plan?.durationSeconds!==undefined?"":slot.plan?.reps===undefined?"Use previous reps":`${slot.plan.reps} reps`}</Text>
                       </View>)}
-<FitMoreSets total={cardio?intervals.length:slots.length}/>
+<FitMoreSets shown={dayPreview.value.limit} total={cardio?intervals.length:slots.length}/>
 </>:null}
                       </View>
 
