@@ -97,6 +97,7 @@ export default function NutritionScreen() {
   const [today, setToday] = useState(localDay);
   const [selectedDay, setSelectedDay] = useState(() => isDiaryDay(day, localDay()) ? day : "");
   const [draftDay, setDraftDay] = useState("");
+  const [manualFoodDraft,setManualFoodDraft]=useState(false);
   const [saving, setSaving] = useState(false);
   const [foodNotice, setFoodNotice] = useState("");
   const [showUndated, setShowUndated] = useState(false);
@@ -106,6 +107,12 @@ export default function NutritionScreen() {
   const date = draftDay || selectedDay || today;
   const dateLocked = Boolean(draftDay) || saving;
   const future = date > today;
+  const mealOnlyRef=useRef(false);
+  mealOnlyRef.current=!!draftDay&&!manualFoodDraft;
+  useFocusEffect(useCallback(()=>()=> {
+    if(!mealOnlyRef.current||pendingWrite.current)return;
+    setForm(emptyForm);setDraftDay("");
+  },[]));
   useFocusEffect(useCallback(() => {
     if (!visit || handledVisit.current === visit || dateLocked) return;
     const current = localDay();
@@ -113,6 +120,7 @@ export default function NutritionScreen() {
     handledVisit.current = visit;
     setToday(current);
     setSelectedDay(day === current ? "" : day);
+    setForm(emptyForm);
     setFoodNotice("");
     setBarcodeMessage(null);
   }, [day, visit, dateLocked]));
@@ -140,12 +148,20 @@ export default function NutritionScreen() {
     if (dateLocked || pendingWrite.current || !validWorkoutDate(next)) return;
     setToday(current);
     setSelectedDay(next === current ? "" : next);
+    if(next!==date)setForm(emptyForm);
     setFoodNotice("");
     setBarcodeMessage(null);
   }
 
   function lockDraft() {
+    setManualFoodDraft(true);
     if (!draftDay) setDraftDay(selectedDay || localDay());
+  }
+
+  function chooseDraftMeal(meal:FoodForm["meal"]) {
+    if(pendingWrite.current)return;
+    setDraftDay(current=>current||date);
+    setForm(current=>({...current,meal}));
   }
 
   function reviseFood(patch: Partial<Omit<FoodForm, "meal">>) {
@@ -154,8 +170,9 @@ export default function NutritionScreen() {
   }
 
   function clearFood() {
-    setForm((current) => ({...emptyForm, meal: current.meal}));
+    setForm(emptyForm);
     setDraftDay("");
+    setManualFoodDraft(false);
     setLookupKey((value) => value + 1);
   }
 
@@ -289,6 +306,10 @@ export default function NutritionScreen() {
     await logWeight(nextWeight, "Logged from nutrition tab");
   }
 
+  async function writeQuickFood(action:()=>Promise<void>,success:string) {
+    if(await writeDiary(action,success)&&draftDay&&!manualFoodDraft)clearFood();
+  }
+
   async function handleBarcodeLookup() {
     if (!barcodeDraft.trim()) {
       return;
@@ -298,7 +319,10 @@ export default function NutritionScreen() {
       setBarcodeMessage(result.matched
         ? `Added "${result.foodName}" to ${mealLabel(form.meal)} on ${labelGuestDay(date)}.`
         : "Barcode not found. Add the food from its label instead.");
-      if (result.matched) setBarcodeDraft("");
+      if (result.matched) {
+        setBarcodeDraft("");
+        if(draftDay&&!manualFoodDraft)clearFood();
+      }
     });
   }
 
@@ -374,7 +398,7 @@ export default function NutritionScreen() {
           style={styles.fullInput}
           value={barcodeDraft}
         />
-        <Pressable onPress={handleBarcodeLookup} disabled={dateLocked || loading} style={styles.addButton}>
+        <Pressable onPress={handleBarcodeLookup} disabled={manualFoodDraft || saving || loading} style={styles.addButton}>
           <Text style={styles.addButtonText}>Lookup barcode</Text>
         </Pressable>
         {barcodeMessage ? <Text style={styles.helper}>{barcodeMessage}</Text> : null}
@@ -388,7 +412,7 @@ export default function NutritionScreen() {
           {diaryMeals.map(({value, label}) => (
             <Pressable key={value} accessibilityRole="button" accessibilityLabel={label}
               accessibilityState={{ selected: form.meal === value, disabled: saving }} aria-pressed={form.meal === value}
-              disabled={saving} onPress={() => setForm((current) => ({ ...current, meal: value }))}
+              disabled={saving} onPress={() => chooseDraftMeal(value)}
               style={[styles.segment, form.meal === value && styles.segmentActive]}>
               <Text style={[styles.segmentText, form.meal === value && styles.segmentTextActive]}>{label}</Text>
             </Pressable>
@@ -757,7 +781,7 @@ export default function NutritionScreen() {
                 {food.defaultMeal} · {food.calories} cal · P {food.proteinGrams} / C {food.carbsGrams} / F {food.fatGrams}
               </Text>
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Add saved food: ${food.name}`} disabled={dateLocked || loading} onPress={() => void writeDiary(() => quickAddSavedFood(food.id, destination), `Saved to ${mealLabel(form.meal)} on ${labelGuestDay(date)}.`)} style={styles.smallAction}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Add saved food: ${food.name}`} disabled={manualFoodDraft || saving || loading} onPress={() => void writeQuickFood(() => quickAddSavedFood(food.id, destination), `Saved to ${mealLabel(form.meal)} on ${labelGuestDay(date)}.`)} style={styles.smallAction}>
               <Text style={styles.smallActionText}>Quick add</Text>
             </Pressable>
           </View>
@@ -793,7 +817,7 @@ export default function NutritionScreen() {
               <Pressable onPress={() => updateSavedMeal(meal.id, mealEditDrafts[meal.id] ?? meal.name)} style={styles.smallAction}>
                 <Text style={styles.smallActionText}>Save name</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Add saved meal: ${meal.name}`} disabled={dateLocked || loading || !meal.items.length} onPress={() => void writeDiary(() => quickAddSavedMeal(meal.id, destination), `Saved to ${mealLabel(form.meal)} on ${labelGuestDay(date)}.`)} style={styles.smallAction}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Add saved meal: ${meal.name}`} disabled={manualFoodDraft || saving || loading || !meal.items.length} onPress={() => void writeQuickFood(() => quickAddSavedMeal(meal.id, destination), `Saved to ${mealLabel(form.meal)} on ${labelGuestDay(date)}.`)} style={styles.smallAction}>
                 <Text style={styles.smallActionText}>Quick add</Text>
               </Pressable>
               <Pressable onPress={() => removeSavedMeal(meal.id)} style={styles.removeButton}>
@@ -840,7 +864,7 @@ export default function NutritionScreen() {
                 {recipe.items.length} ingredients · {recipe.servings} servings
               </Text>
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel={`Add recipe serving: ${recipe.name}`} disabled={dateLocked || loading || !recipe.items.length} onPress={() => void writeDiary(() => quickAddRecipe(recipe.id, form.meal, date), `Saved to ${mealLabel(form.meal)} on ${labelGuestDay(date)}.`)} style={styles.smallAction}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Add recipe serving: ${recipe.name}`} disabled={manualFoodDraft || saving || loading || !recipe.items.length} onPress={() => void writeQuickFood(() => quickAddRecipe(recipe.id, form.meal, date), `Saved to ${mealLabel(form.meal)} on ${labelGuestDay(date)}.`)} style={styles.smallAction}>
               <Text style={styles.smallActionText}>Add serving</Text>
             </Pressable>
           </View>
