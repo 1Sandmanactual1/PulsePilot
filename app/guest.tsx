@@ -1,3 +1,4 @@
+import {FitTrackNotes} from "@/components/FitDefaultGraphNotes";
 import { FitExerciseSearch, matchesExerciseName } from "@/components/FitExerciseSearch";
 import {nextPlannedExercise} from "@/lib/fit-next-exercise";
 import {FitNextExercise} from "@/components/FitNextExercise";
@@ -613,6 +614,7 @@ function GuestScreen() {
               onAdd={()=>{setLibraryReturn("exercise");go("library");}} onHome={()=>go("log")}
               onGroup={exerciseOrder.filter(id=>!groupedIds.has(id)).length>=2?()=>{go("log");setGroupOnDay(date);setGroupSelection(groupedIds.has(exerciseId)?[]:[exerciseId]);}:undefined}/>
           <FitRestTimer owner={{kind:"guest"}}/>
+        {mode==="exercise"?<FitTrackNotes scope="guest" exerciseId={selected?.id} exerciseName={selected?.name??""} disabled={dateLocked}/>:null}
           <FitCommand small command={{label:"Exercise stats",icon:"information-circle-outline",disabled:dateLocked,action:()=>{
             setCopyMode(false);setReviewDate(undefined);setReturnTo("exercise");
             setReviewExercise({key:exerciseKey(selected?.name??importedName(exerciseId)??exerciseId),tab:"Stats"});setMode("calendar");

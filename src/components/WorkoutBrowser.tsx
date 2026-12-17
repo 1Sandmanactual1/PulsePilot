@@ -1,5 +1,5 @@
 import {FitDefaultGraphNotes} from "@/components/FitDefaultGraphNotes";
-import {safeDefaultGraphKey,readDefaultGraph,type FitGraphMode} from "@/lib/fit-graph-default";
+import {safeDefaultGraphKey,safeExerciseNoteKey,readDefaultGraph,type FitGraphMode} from "@/lib/fit-graph-default";
 import {exerciseLibrary} from "@/data/exercise-library";
 import {formatWorkoutTime,readWorkoutClock,workoutClockKey,workoutTimeSeconds} from "@/lib/fit-workout-timer";
 import {FitCopyWorkout} from "@/components/FitCopyWorkout";
@@ -166,6 +166,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const identity=identities.length===0?matchingCatalog:identities.length===1&&
     (identities[0]===matchingCatalog||seriesRows.every(r=>r.exerciseIdentity===identities[0]))?identities[0]:undefined;
   const scopedGraph=safeDefaultGraphKey(goalScope,identity);
+  const noteKey=safeExerciseNoteKey(goalScope,identity);
   const graphMemoryKey=route.page==="exercise"?JSON.stringify([goalScope,scopedGraph,route.key]):"";
   const [graphStored,setGraphStored]=useState<{key:string;mode:FitGraphMode|null;error?:true}|null>(null);
   const [exerciseNotes,setExerciseNotes]=useState<string|null>(null);
@@ -354,11 +355,11 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           {series.length>historyLimit?<Button label="Show more history" action={()=>setHistoryLimit(historyLimit+15)}/>:null}
         </>:null}
         {scopedGraph&&!flatExercise?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
-        {scopedGraph&&exerciseNotes===scopedGraph&&graphState?<FitDefaultGraphNotes key={scopedGraph} storageKey={scopedGraph} choices={availableFitGraphs(series)}
-          stored={graphState.mode} unreadable={!!graphState.error} done={()=>setExerciseNotes(null)} onSaved={mode=>{
+        {noteKey&&scopedGraph&&exerciseNotes===scopedGraph&&graphState?<FitDefaultGraphNotes key={scopedGraph} noteKey={noteKey} exerciseName={title} done={()=>setExerciseNotes(null)}
+           graph={{storageKey:scopedGraph,choices:availableFitGraphs(series),stored:graphState.mode,unreadable:!!graphState.error,onSaved:mode=>{
            delete graphMemory.current[graphMemoryKey];
            setGraphStored({key:scopedGraph,mode});
-          }}/>:null}
+          }}}/>:null}
         {route.tab==="Graph"&&(!scopedGraph||graphState)?<FitExerciseGraph key={graphMemoryKey+":"+(graphState?.mode??"automatic")} series={series} view={graphMemory.current[graphMemoryKey]}
           defaultMetric={graphState?.mode??undefined}
           remember={view=>{graphMemory.current[graphMemoryKey]=view;}} onViewDay={date=>push({page:"day",date})}/>:null}

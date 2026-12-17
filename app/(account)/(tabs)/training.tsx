@@ -1,3 +1,4 @@
+import {FitTrackNotes} from "@/components/FitDefaultGraphNotes";
 import { FitExerciseSearch, matchesExerciseName } from "@/components/FitExerciseSearch";
 import { workoutTableColors } from "@/theme/guest-theme";
 import {nextPlannedExercise} from "@/lib/fit-next-exercise";
@@ -326,6 +327,12 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   const selectedExerciseDefinition = selectedExercise ? getExerciseDefinition(allExercises, selectedExercise.exerciseName) : null;
   const currentSessionKey = selectedExercise ? makeSessionKey(selectedDateIso, selectedExercise.exerciseName) : null;
   const currentSets = currentSessionKey ? trackSets[currentSessionKey] ?? [] : [];
+  // Only the generated fallback from this owner's actual manual ledger can use
+  // its exact name as identity. Planned/imported/catalog namesakes never do.
+  const legacyManualLedgerName=selectedExercise&&currentSets.length>0&&!selectedExercise.exerciseId
+    &&selectedExercise.id==="logged:"+selectedExercise.exerciseName
+    &&!(journal[selectedDateIso]??[]).some(item=>item.id===selectedExercise.id||item.exerciseName.trim().toLocaleLowerCase("en-US")===selectedExercise.exerciseName.trim().toLocaleLowerCase("en-US"))
+    ?selectedExercise.exerciseName:undefined;
   const currentTimedMode=(selectedExercise as DatedExercise|null)?.timedMode;
   const currentTimedSets=currentSessionKey?[...((selectedExercise as DatedExercise|null)?.copiedTimed??[]),...(timedHistory[currentSessionKey]??[])]:[];
   const currentPlan=(selectedExercise as DatedExercise|null)?.routineSets??(selectedExercise as DatedExercise|null)?.copiedSets??[];
@@ -1086,6 +1093,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
               onGroup={selectedDay.exercises.length>=2?()=>{setWorkoutSelection([selectedExercise.id]);setMode("log");}:undefined}/>
             :null}
         <FitRestTimer owner={{kind:"account",id:restTimerOwnerId}}/>
+        {mode==="exercise"&&backToMode==="log"?<FitTrackNotes scope={timedScope} exerciseId={selectedExercise.exerciseId} legacyManualLedgerName={legacyManualLedgerName} exerciseName={selectedExercise.exerciseName} disabled={dateBusy||manualSetBusy}/>:null}
         <Pressable accessibilityRole="button" accessibilityLabel="Records" onPress={()=>openBrowser("exercise",{exercise:{
           key:exerciseKey(selectedExercise.exerciseName),tab:"Records"
         }})} style={[styles.iconButton,styles.exerciseHeaderTarget]}><Text style={styles.iconButtonText}>★</Text></Pressable>
