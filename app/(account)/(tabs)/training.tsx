@@ -18,7 +18,7 @@ import { importedStrengthBrowse, loadImportedStrength, withAccountStrengthHistor
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
 import {fitDayPreviewLimit,FitMoreSets,FitProgress,FitCompletion,FitDayBar,FitSwipeDay,FitEmpty,FitListRow,FitNumber,FitTrackTabs,FitRestTimer,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
-import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
+import {WorkoutExerciseNavigation,useTrackDrawerEdge} from "@/components/WorkoutExerciseNavigation";
 import {fitPlanSlots,type FitPlanSet} from "@/lib/fit-plan-slots";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
 import {exerciseKey,nativeBrowseRows,type BrowseSet} from "@/lib/workout-browse";
@@ -326,6 +326,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   const allExercises = useMemo(() => [...exerciseLibrary, ...customExercises], [customExercises]);
   const allExercisesMap = useMemo(() => new Map(allExercises.map((e) => [e.name, e])), [allExercises]);
   const selectedExercise = selectedDay.exercises.find((exercise) => exercise.id === selectedExerciseId) ?? null;
+  const workoutDrawerEdge=useTrackDrawerEdge(mode==="exercise"&&selectedExercise?`${selectedDateIso}:${selectedExercise.id}`:null,dateBusy||manualSetBusy);
   const selectedExerciseDefinition = selectedExercise ? getExerciseDefinition(allExercises, selectedExercise.exerciseName) : null;
   const currentSessionKey = selectedExercise ? makeSessionKey(selectedDateIso, selectedExercise.exerciseName) : null;
   const currentSets = currentSessionKey ? trackSets[currentSessionKey] ?? [] : [];
@@ -1092,7 +1093,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   function renderExerciseHeader(backToMode: ScreenMode) {
     if (!selectedExercise) return null;
     return <FitExerciseHeader title={selectedExercise.exerciseName} style={styles.exerciseHeaderBar}>
-          {backToMode==="log"?<WorkoutExerciseNavigation current={selectedExercise.id} disabled={dateBusy||manualSetBusy}
+          {backToMode==="log"?<WorkoutExerciseNavigation current={selectedExercise.id} disabled={dateBusy||manualSetBusy} edgeOpener={mode==="exercise"?workoutDrawerEdge.opener:undefined}
               items={selectedDay.exercises.map(item=>({id:item.id,name:item.exerciseName,sets:(trackSets[makeSessionKey(selectedDateIso,item.exerciseName)]??[]).length+(timedHistory[makeSessionKey(selectedDateIso,item.exerciseName)]?.length??0)}))}
               onPick={id=>{const next=selectedDay.exercises.find(item=>item.id===id);if(next&&next.id!==selectedExercise.id)openExercise(next);}}
               onAdd={()=>openLibrary("exercise")} onHome={()=>setMode("log")}
@@ -1115,7 +1116,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
     const suggested=nextPrompt?.scope===promptScope?selectedDay.exercises.find(e=>e.id===nextPrompt.id):undefined;
     return (
       <SafeAreaView style={styles.exerciseSafeArea}>
-        <View style={styles.exerciseRoot}>
+        <View style={styles.exerciseRoot} {...workoutDrawerEdge.handlers}>
           {renderExerciseHeader("log")}
         {suggested?<FitNextExercise name={suggested.exerciseName} stay={()=>setNextPrompt(null)} open={()=>{setNextPrompt(null);openExercise(suggested);}}/>:null}
           <ScrollView contentContainerStyle={styles.exerciseScrollContent} keyboardShouldPersistTaps="handled">

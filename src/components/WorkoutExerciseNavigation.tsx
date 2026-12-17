@@ -1,14 +1,57 @@
-import {useState} from "react";
-import {Modal,Pressable,ScrollView,StyleSheet,Text,View} from "react-native";
+import {useEffect,useRef,useState,type MutableRefObject} from "react";
+import {Modal,Pressable,ScrollView,StyleSheet,Text,View,type GestureResponderEvent} from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import {useGuestAppearance} from "@/components/GuestAppearance";
 import {FitListRow} from "@/components/FitTrainingShell";
 
+type DrawerOpener=MutableRefObject<(()=>void)|null>;
+const inwardEdge=32,inwardDistance=60,maxVerticalDrift=20;
+
+/** Observe single-touch movement in the actual Track subtree. This never takes
+ * the responder from a text input, button, or scroll view. */
+export function useTrackDrawerEdge(scope:string|null,disabled:boolean){
+ const opener=useRef<(()=>void)|null>(null);
+ const pending=useRef<{scope:string;id:string;x:number;y:number}|null>(null);
+ function start(event:GestureResponderEvent){
+  pending.current=null;
+  if(!scope||disabled)return;
+  const touches=event.nativeEvent.touches;
+  if(touches.length!==1)return;
+  const hit=touches[0];
+  if(hit.pageX<0||hit.pageX>inwardEdge)return;
+  pending.current={scope,id:hit.identifier,x:hit.pageX,y:hit.pageY};
+ }
+ function move(event:GestureResponderEvent){
+  const first=pending.current;
+  if(!first)return;
+  const touches=event.nativeEvent.touches;
+  const hit=touches[0];
+  if(disabled||first.scope!==scope||touches.length!==1||hit.identifier!==first.id||
+    Math.abs(hit.pageY-first.y)>maxVerticalDrift||hit.pageX<first.x-8)pending.current=null;
+ }
+ function end(event:GestureResponderEvent){
+  const first=pending.current;
+  pending.current=null;
+  if(!first||disabled||first.scope!==scope||event.nativeEvent.touches.length!==0)return;
+  const end=event.nativeEvent.changedTouches[0];
+  if(!end||end.identifier!==first.id||end.pageX-first.x<inwardDistance||
+    Math.abs(end.pageY-first.y)>maxVerticalDrift)return;
+  opener.current?.();
+ }
+ return {opener,handlers:{onTouchStart:start,onTouchMove:move,onTouchEnd:end,onTouchCancel:()=>{pending.current=null;}}};
+}
+
 type Item={id:string;name:string;sets:number};
-export function WorkoutExerciseNavigation({items,current,onPick,onAdd,onHome,onGroup,disabled=false}:{
- items:readonly Item[];current:string;onPick:(id:string)=>void;onAdd:()=>void;onHome?:()=>void;onGroup?:()=>void;disabled?:boolean;
+export function WorkoutExerciseNavigation({items,current,onPick,onAdd,onHome,onGroup,disabled=false,edgeOpener}:{
+ items:readonly Item[];current:string;onPick:(id:string)=>void;onAdd:()=>void;onHome?:()=>void;onGroup?:()=>void;disabled?:boolean;edgeOpener?:DrawerOpener;
 }){
  const [open,setOpen]=useState(false);
+ useEffect(()=>{
+  if(!edgeOpener)return;
+  const show=()=>setOpen(true);
+  edgeOpener.current=show;
+  return()=>{if(edgeOpener.current===show)edgeOpener.current=null;};
+ },[edgeOpener]);
  const {colors}=useGuestAppearance();
  const run=(action:()=>void)=>{setOpen(false);action();};
  return <View>

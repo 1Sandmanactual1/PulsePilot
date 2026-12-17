@@ -17,7 +17,7 @@ import {applyTimedChange,decodeTimedHistory,formatTimedDuration,previousTimedSet
 import {TrainingRoutineEditor} from "@/components/TrainingRoutineEditor";
 import {readRoutineBook,routineStorageKey,type RoutineDay} from "@/lib/training-routines";
 import {fitDayPreviewLimit,FitMoreSets,FitProgress,FitCompletion,FitDayBar,FitSwipeDay,FitEmpty,FitListRow,FitTrackTabs,FitRestTimer,FitCommand,FitSetNote,FitPickerHeader,FitExerciseHeader} from "@/components/FitTrainingShell";
-import {WorkoutExerciseNavigation} from "@/components/WorkoutExerciseNavigation";
+import {WorkoutExerciseNavigation,useTrackDrawerEdge} from "@/components/WorkoutExerciseNavigation";
 import {fitPlanSlots,type FitPlanSet} from "@/lib/fit-plan-slots";
 import {WorkoutBrowser} from "@/components/WorkoutBrowser";
 import {civilDate,exerciseKey,nativeBrowseRows,type BrowseSet} from "@/lib/workout-browse";
@@ -147,6 +147,7 @@ function GuestScreen() {
   const editingRow = editing ? rows.find((row) => row.id === editing) : undefined;
   const date = editingRow?.date ?? draftDay ?? chosenDay ?? today;
   const dateLocked = saving || Boolean(draftDay || editing);
+  const workoutDrawerEdge=useTrackDrawerEdge(mode==="exercise"&&exerciseId?`${date}:${exerciseId}`:null,dateLocked);
   useFocusEffect(useCallback(() => {
     if (dateLocked || savingRef.current) return;
     if (visit ? handledVisit.current === visit : (handledInitialLink.current || (!day && start !== "exercise"))) return;
@@ -612,7 +613,7 @@ function GuestScreen() {
   function exerciseHeader(){
     if(!exerciseId)return null;
     return <FitExerciseHeader title={selected?.name??importedName(exerciseId)??"Previously logged exercise"}>
-            <WorkoutExerciseNavigation current={exerciseId} disabled={dateLocked}
+            <WorkoutExerciseNavigation current={exerciseId} disabled={dateLocked} edgeOpener={mode==="exercise"?workoutDrawerEdge.opener:undefined}
               items={exerciseOrder.map(id=>({id,name:byId.get(id)?.name??importedName(id)??"Previously logged exercise",sets:dayRows.filter(row=>row.exerciseId===id).length+(byId.has(id)?(timedHistory[timedSetKey(date,byId.get(id)!.name)]?.length??0):0)}))}
               onPick={id=>{if(id!==exerciseId)openExercise(id);}}
               onAdd={()=>{setLibraryReturn("exercise");go("library");}} onHome={()=>go("log")}
@@ -747,7 +748,7 @@ function GuestScreen() {
           </View>:null}/>
       </Card>:null}
 
-      {mode === "exercise" && exerciseId ? <View style={styles.trackContent}>
+      {mode === "exercise" && exerciseId ? <View style={styles.trackContent} {...workoutDrawerEdge.handlers}>
         {exerciseHeader()}
         {nextPrompt?.scope===promptScope&&byId.has(nextPrompt.id)?<FitNextExercise name={byId.get(nextPrompt.id)!.name}
           stay={()=>setNextPrompt(null)} open={()=>{setNextPrompt(null);openExercise(nextPrompt.id);}}/>:null}
