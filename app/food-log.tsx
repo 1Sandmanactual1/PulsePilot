@@ -1,3 +1,5 @@
+import { FitSwipeDay } from "@/components/FitTrainingShell";
+import { validWorkoutDate } from "@/lib/account-training-days";
 import { workoutTableColors } from "@/theme/guest-theme";
 import { GuestDefinedPanel as Card } from "@/components/DefinedPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -50,6 +52,7 @@ function GuestFoodLog() {
   const savingRef = useRef(false);
   const date = draftDay ?? selectedDay ?? today;
   const locked = saving || draftDay !== null || editingTargets;
+  const future = date > today;
   useFocusEffect(useCallback(() => {
     if (!visit || handledVisit.current === visit || locked || savingRef.current) return;
     const current = localDay();
@@ -89,7 +92,7 @@ function GuestFoodLog() {
     if (locked) return;
     const current = localDay();
     const next = offset === 0 ? current : stepGuestDay(selectedDay ?? current, offset);
-    if (next > current) return;
+    if (!validWorkoutDate(next)) return;
     setToday(current);
     setSelectedDay(next === current ? null : next);
     setRemoveId(null);
@@ -205,19 +208,21 @@ function GuestFoodLog() {
     });
   }
 
-  return <GuestFrame tab="diary" title="Diary" subtitle="Food log · only the amounts you enter are counted" locked={locked} entryDate={date}>
+  return <GuestFrame tab="diary" title="Diary" subtitle="Food log · only the amounts you enter are counted" locked={locked} entryDate={future ? today : date}>
+    <FitSwipeDay testID="guest-diary-day-swipe" gap={14} enabled={!locked} previous={() => navigate(-1)} next={() => navigate(1)}>
 
     <Card>
       <Text accessibilityRole="header" style={styles.heading}>Diary date</Text>
       <Text accessibilityLiveRegion="polite" style={styles.date}>{date === today ? "Today · " : ""}{labelGuestDay(date)}</Text>
       <View style={styles.row}>
-        <Action label="Previous day" disabled={locked} onPress={() => navigate(-1)} />
+        <Action label="Previous day" disabled={locked || date <= "1900-01-01"} onPress={() => navigate(-1)} />
         <Action label="Today" disabled={locked || date === today} onPress={() => navigate(0)} />
-        <Action label="Next day" disabled={locked || date >= today} onPress={() => navigate(1)} />
+        <Action label="Next day" disabled={locked || date >= "2099-12-31"} onPress={() => navigate(1)} />
       </View>
       {locked && !saving ? <Text style={styles.muted}>Save or cancel your changes before leaving this date.</Text> : null}
     </Card>
 
+    {future ? <Card><Text style={styles.muted}>Future date. Food can be logged on today or a past date.</Text></Card> : <>
     {failedRead ? <Text accessibilityRole="alert">Food log could not be read. Nothing was changed. Reload to try again.</Text> : null}
     {!diary && !failedRead ? <Text>Loading the food log…</Text> : null}
     {diary && day ? <>
@@ -291,6 +296,8 @@ function GuestFoodLog() {
         <Action label="View nutrition report" disabled={locked} onPress={() => router.push({ pathname: "/progress", params: { day: date } })} />
       </Card>
     </> : null}
+    </>}
+    </FitSwipeDay>
   </GuestFrame>;
 }
 

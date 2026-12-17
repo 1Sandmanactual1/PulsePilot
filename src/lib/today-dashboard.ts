@@ -173,7 +173,11 @@ export async function loadTodayDashboard(owner: string, day: string) {
     }
     return results;
   };
-  const result = await Promise.allSettled([localWorkout(), localRest(), localMeals(), goal(), water(), waterTarget(), vitals()]);
+  const current = localDay();
+  const result = await Promise.allSettled([localWorkout(), localRest(), localMeals(), goal(),
+    day <= current ? water() : Promise.resolve(undefined),
+    day === current ? waterTarget() : Promise.resolve(undefined),
+    day <= current ? vitals() : Promise.resolve([])]);
   const workout = readResult(result[0]), rest = readResult(result[1]), meals = readResult(result[2]);
   const profileGoal = readResult(result[3]), loggedWater = readResult(result[4]),
     target = readResult(result[5]), device = readResult(result[6]);

@@ -1,3 +1,5 @@
+import { FitSwipeDay } from "@/components/FitTrainingShell";
+import { validWorkoutDate } from "@/lib/account-training-days";
 import { workoutTableColors } from "@/theme/guest-theme";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -103,6 +105,7 @@ export default function NutritionScreen() {
   const pendingWrite = useRef(false);
   const date = draftDay || selectedDay || today;
   const dateLocked = Boolean(draftDay) || saving;
+  const future = date > today;
   useFocusEffect(useCallback(() => {
     if (!visit || handledVisit.current === visit || dateLocked) return;
     const current = localDay();
@@ -134,7 +137,7 @@ export default function NutritionScreen() {
 
   function selectDate(next: string) {
     const current = localDay();
-    if (dateLocked || !isDiaryDay(next, current)) return;
+    if (dateLocked || pendingWrite.current || !validWorkoutDate(next)) return;
     setToday(current);
     setSelectedDay(next === current ? "" : next);
     setFoodNotice("");
@@ -309,6 +312,8 @@ export default function NutritionScreen() {
 
   return (
     <ScreenContainer>
+      <FitSwipeDay testID="account-diary-day-swipe" gap={spacing.md} enabled={!dateLocked}
+        previous={() => selectDate(stepGuestDay(date, -1))} next={() => selectDate(stepGuestDay(date, 1))}>
       <SectionHeader
         eyebrow="Nutrition"
         title="Food diary"
@@ -322,7 +327,7 @@ export default function NutritionScreen() {
           {([
             ["Previous day", () => selectDate(stepGuestDay(date, -1)), date <= firstDiaryDay],
             ["Today", () => selectDate(localDay()), date === today],
-            ["Next day", () => selectDate(stepGuestDay(date, 1)), date >= today]
+            ["Next day", () => selectDate(stepGuestDay(date, 1)), date >= "2099-12-31"]
           ] as const).map(([label, action, unavailable]) => (
             <Pressable key={label} accessibilityRole="button" disabled={dateLocked || unavailable} onPress={action}
               style={[styles.smallAction, (dateLocked || unavailable) && styles.disabled]}>
@@ -331,18 +336,19 @@ export default function NutritionScreen() {
           ))}
         </View>
         {Platform.OS === "web" ? createElement("input", {
-          type: "date", "aria-label": "Choose diary date", value: date, min: firstDiaryDay, max: today, disabled: dateLocked,
+          type: "date", "aria-label": "Choose diary date", value: date, min: firstDiaryDay, max: "2099-12-31", disabled: dateLocked,
           onChange: (event: { currentTarget: { value: string } }) => selectDate(event.currentTarget.value),
           style: { minHeight: 44, width: "100%", boxSizing: "border-box", padding: 8, color: colors.text,
             background: colors.surface, border: "1px solid " + colors.border, borderRadius: 8, colorScheme: "dark" }
         }) : null}
         {draftDay ? <Text style={styles.body}>Save or cancel your food entry to change dates.</Text> : null}
-        <Pressable accessibilityRole="button" accessibilityLabel="View nutrition report" disabled={dateLocked}
+        <Pressable accessibilityRole="button" accessibilityLabel="View nutrition report" disabled={dateLocked || future}
           onPress={() => router.push({ pathname: "/insights", params: { day: date } })}
           style={[styles.reportLink, dateLocked && styles.disabled]}>
           <Text style={styles.reportLinkText}>View nutrition report</Text>
         </Pressable>
       </DefinedPanel>
+      {future ? <DefinedPanel><Text style={styles.body}>Future date. Food can be logged on today or a past date.</Text></DefinedPanel> : <>
 
       <DefinedPanel>
         <Text style={styles.cardTitle}>Logged intake vs current targets</Text>
@@ -894,6 +900,8 @@ export default function NutritionScreen() {
         ))}
       </DefinedPanel>
       </> : null}
+      </>}
+      </FitSwipeDay>
     </ScreenContainer>
   );
 }

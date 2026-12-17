@@ -36,20 +36,25 @@ export function FitExerciseHeader({title,children,style}:{title:string;children:
  </View>;
 }
 /** Own horizontal date navigation only; never claim taps or vertical scroll. */
-export function FitSwipeDay({previous,next,children}:{
- previous:()=>void;next:()=>void;children:ReactNode;
+export function FitSwipeDay({previous,next,children,enabled=true,testID="fit-workout-day",gap}:{
+ previous:()=>void;next:()=>void;children:ReactNode;enabled?:boolean;testID?:string;gap?:number;
 }){
- const latest=useRef({previous,next});
- latest.current={previous,next};
+ const latest=useRef({previous,next,enabled});
+ latest.current={previous,next,enabled};
  const swipe=useMemo(()=>PanResponder.create({
-  onMoveShouldSetPanResponderCapture:(_,g)=>g.numberActiveTouches===1&&Math.abs(g.dx)>=24&&Math.abs(g.dx)>1.8*Math.abs(g.dy),
+  onMoveShouldSetPanResponderCapture:(e,g)=>{
+   if(!latest.current.enabled||g.numberActiveTouches!==1||Math.abs(g.dx)<24||Math.abs(g.dx)<=1.8*Math.abs(g.dy))return false;
+   const target=e.target as unknown;
+   if(typeof Element!=="undefined"&&target instanceof Element&&target.closest("input, textarea, select, [contenteditable=true], [role=slider], [data-no-day-swipe]"))return false;
+   return true;
+  },
   onPanResponderTerminationRequest:()=>true,
   onPanResponderRelease:(_,g)=>{
-   if(Math.abs(g.dx)<55||Math.abs(g.dx)<=1.8*Math.abs(g.dy))return;
+   if(!latest.current.enabled||Math.abs(g.dx)<55||Math.abs(g.dx)<=1.8*Math.abs(g.dy))return;
    if(g.dx>0)latest.current.previous();else latest.current.next();
   }
  }),[]);
- return <View testID="fit-workout-day" {...swipe.panHandlers} style={[s.dayContent,Platform.OS==="web"&&({touchAction:"pan-y pinch-zoom"} as ViewStyle)]}>
+ return <View testID={testID} {...swipe.panHandlers} style={[s.dayContent,gap!==undefined&&{gap},enabled&&Platform.OS==="web"&&({touchAction:"pan-y pinch-zoom"} as ViewStyle)]}>
   {children}
  </View>;
 }
