@@ -367,6 +367,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
     &&!(journal[selectedDateIso]??[]).some(item=>item.id===selectedExercise.id||item.exerciseName.trim().toLocaleLowerCase("en-US")===selectedExercise.exerciseName.trim().toLocaleLowerCase("en-US"))
     ?selectedExercise.exerciseName:undefined;
   const currentTimedMode=(selectedExercise as DatedExercise|null)?.timedMode;
+  const showOneRepEstimate=!currentTimedMode&&!timedExerciseMode(selectedExerciseDefinition?.id,selectedExerciseDefinition?.movementPattern);
   const weightUnit=selectedExercise&&selectedExercise.category!=="Cardio"&&selectedExerciseDefinition?.category!=="Cardio"
     &&!currentTimedMode&&!timedExerciseMode(selectedExerciseDefinition?.id,selectedExerciseDefinition?.movementPattern)?"lb":undefined;
   const weightIncrement=useExerciseWeightIncrement(timedScope,mode==="exercise"&&weightUnit
@@ -1178,7 +1179,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
         {suggested?<FitNextExercise name={suggested.exerciseName} stay={()=>setNextPrompt(null)} open={()=>{setNextPrompt(null);openExercise(suggested);}}/>:null}
           <ScrollView contentContainerStyle={styles.exerciseScrollContent} keyboardShouldPersistTaps="handled">
             <FitTrackTabs tab="Track" onPick={tab=>{if(tab!=="Track")openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab}});}} disabled={manualSetBusy}/>
-            {!currentTimedMode?<FitOneRepEstimate key={"1rm:"+currentSessionKey}/>:null}
+            {showOneRepEstimate?<FitOneRepEstimate key={"1rm:"+currentSessionKey}/>:null}
             {!currentTimedMode&&supportsPlateLoad(selectedExercise.exerciseId)?<FitPlateLoad key={currentSessionKey}/>:null}
             {currentTimedMode?timedReady?<FitTimedTrack key={currentSessionKey} current={currentTimedSets}
               previous={previousTimedSet(timedHistory,selectedDateIso,selectedExercise.exerciseName,currentTimedMode)}
@@ -1263,7 +1264,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
           <View style={styles.modeBodySpacing}>
             <View style={styles.toolsBlock}>
               <Text style={styles.cardTitle}>Workout Tools</Text>
-              {!currentTimedMode?<FitOneRepEstimate key={"1rm:"+currentSessionKey}/>:null}
+              {showOneRepEstimate?<FitOneRepEstimate key={"1rm:"+currentSessionKey}/>:null}
               <Text style={styles.toolText}>Set Calculator (75%): {setCalculator.toFixed(1)} lbs</Text>
               {!currentTimedMode&&supportsPlateLoad(selectedExercise.exerciseId)?<FitPlateLoad key={currentSessionKey}/>:null}
             </View>
