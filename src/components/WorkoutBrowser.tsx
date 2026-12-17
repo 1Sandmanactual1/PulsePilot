@@ -9,6 +9,7 @@ import {formatWorkoutTime,readWorkoutClock,workoutClockKey,workoutTimeSeconds} f
 import {FitCopyWorkout} from "@/components/FitCopyWorkout";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import {metersPerDistanceUnit,type DistanceUnit} from "@/lib/fit-timed-sets";
+import {historyPersonalRecords} from "@/lib/fit-history-pr";
 import {splitManualHistory,unmatchedHistorySource,type ManualHistoryIdentity} from "@/lib/fit-manual-history-view";
 import {FitHistoryActions,type FitHistoryActionsProps} from "@/components/FitHistoryActions";
 import {appStorage} from "@/lib/storage";
@@ -279,6 +280,8 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const preferenceSeries=proof&&recordsOrStats?exerciseDays(days,exerciseKey(proof.name)):series;
   const matchingCatalog=stableExercise.length===1&&preferenceSeries.every(d=>d.exercise.category===stableExercise[0].category)?stableExercise[0].id:undefined;
   const seriesRows=preferenceSeries.flatMap(day=>day.exercise.items);
+  const historyMarks=useMemo(()=>separated&&!showingOther&&route.page==="exercise"&&route.tab==="History"?
+    historyPersonalRecords(separated.verified.flatMap(day=>day.exercises.flatMap(exercise=>exercise.items))):null,[separated,showingOther,route.page,route.page==="exercise"?route.tab:null]);
   const identities=[...new Set(seriesRows.flatMap(r=>r.exerciseIdentity?[r.exerciseIdentity]:[]))];
   // Historical name-only rows may use a single catalog match. An explicit
   // different ID must never inherit that catalog preference onto a namesake.
@@ -509,15 +512,20 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
             </Pressable>
             {d.exercise.items.map((i,n)=>{
               const sourceLabel=showingOther?unmatchedHistorySource(i):null;
+              const mark=historyMarks?.get(i);
+              const markLabel=mark?`${mark==="PR"?"Personal record":"Tied personal record"} for ${i.reps} ${i.reps===1?"rep":"reps"} in ${i.unit==="lb"?"pounds":"kilograms"}`:null;
               const display=i.summaryOnly?<Text style={s.muted}>{i.detail??"Individual sets unavailable"}</Text>:<>
-                {i.detail?<Text numberOfLines={2} style={[s.muted,{flex:1}]}>{i.detail}</Text>:<View style={{flex:1}}/>}
+                {mark?<View style={{flex:1,gap:2}}>
+                  {i.detail?<Text numberOfLines={2} style={s.muted}>{i.detail}</Text>:null}
+                  <Text accessibilityElementsHidden importantForAccessibility="no" style={[s.historyPr,{color:colors.action,borderColor:colors.action}]}>{mark} ({i.unit})</Text>
+                </View>:i.detail?<Text numberOfLines={2} style={[s.muted,{flex:1}]}>{i.detail}</Text>:<View style={{flex:1}}/>}
                 {i.weight!==undefined&&i.unit?<Text accessibilityElementsHidden importantForAccessibility="no" style={[s.body,{minWidth:72,textAlign:"right",fontWeight:"800"}]}>{numeric(i.weight)} {i.unit}</Text>:null}
                 {i.reps!==undefined?<Text accessibilityElementsHidden importantForAccessibility="no" style={[s.body,{minWidth:65,textAlign:"right"}]}>{numeric(i.reps)} reps</Text>:null}
                 {i.seconds!==undefined?<Text accessibilityElementsHidden importantForAccessibility="no" style={s.body}>{numeric(i.seconds/60)} min</Text>:null}
                 {i.meters!==undefined?<Text accessibilityElementsHidden importantForAccessibility="no" style={s.body}>{numeric(i.meters/metersPerDistanceUnit(manualDistanceUnit??"km"))} {manualDistanceUnit??"km"}</Text>:null}
               </>;
               return i.summaryOnly?<View key={n} style={s.historySet}>{sourceLabel?<View style={{flex:1}}><Text style={s.muted}>{sourceLabel}</Text>{display}</View>:display}</View>:
-               <Pressable key={historyKey(i,n)} accessibilityRole="button" accessibilityLabel={[itemLabel(i,manualDistanceUnit),sourceLabel].filter(Boolean).join(" · ")}
+               <Pressable key={historyKey(i,n)} accessibilityRole="button" accessibilityLabel={[itemLabel(i,manualDistanceUnit),sourceLabel,markLabel].filter(Boolean).join(" · ")}
                 onPress={()=>setDetail({day:d.date,set:historyKey(i,n)})} style={[s.historySet,{minHeight:44}]}>{sourceLabel?<View style={{flex:1}}><Text style={s.muted}>{sourceLabel}</Text><View style={{flexDirection:"row",alignItems:"center",gap:8}}>{display}</View></View>:display}</Pressable>;
             })}
           </View>)}
@@ -590,7 +598,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
 }
 
 function useBrowserStyles(){const {colors}=useGuestAppearance();return useMemo(()=>makeBrowserStyles(colors),[colors]);}
-const makeBrowserStyles=(colors:GuestColors)=>StyleSheet.create({historySet:{flexDirection:"row",alignItems:"center",minHeight:36,gap:10},
+const makeBrowserStyles=(colors:GuestColors)=>StyleSheet.create({historyPr:{alignSelf:"flex-start",borderWidth:1,borderRadius:4,paddingHorizontal:4,paddingVertical:1,fontSize:11,fontWeight:"800"},historySet:{flexDirection:"row",alignItems:"center",minHeight:36,gap:10},
   stack:{gap:12},row:{flexDirection:"row",alignItems:"center",flexWrap:"wrap",gap:8},
   heading:{fontWeight:"800",fontSize:24,color:colors.text},body:{color:colors.text,fontSize:14,lineHeight:20},
   muted:{color:colors.muted,fontSize:13,lineHeight:19},label:{color:colors.text,fontSize:15,fontWeight:"700"},
