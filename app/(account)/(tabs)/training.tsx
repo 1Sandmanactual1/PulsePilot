@@ -1,4 +1,5 @@
-import {FitOneRepEstimate,estimateWorkoutOneRepMax} from "@/components/FitOneRepEstimate";
+import {FitSetCalculator} from "@/components/FitSetCalculator";
+import {FitOneRepEstimate} from "@/components/FitOneRepEstimate";
 import {FitPlateLoad,supportsPlateLoad} from "@/components/FitPlateLoad";
 import {matchesTimedCopy,plausibleHistoryCopy,validHistoryCopyBatch,withHistoryCopyLayoutFence} from "@/lib/fit-history-copy-identity";
 import {FitFavoriteExerciseRow,useExerciseFavorites,isFavoriteEligible} from "@/components/FitExerciseFavorites";
@@ -1180,6 +1181,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
           <ScrollView contentContainerStyle={styles.exerciseScrollContent} keyboardShouldPersistTaps="handled">
             <FitTrackTabs tab="Track" onPick={tab=>{if(tab!=="Track")openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab}});}} disabled={manualSetBusy}/>
             {showOneRepEstimate?<FitOneRepEstimate key={"1rm:"+currentSessionKey}/>:null}
+            {showOneRepEstimate?<FitSetCalculator key={"setcalc:"+currentSessionKey}/>:null}
             {!currentTimedMode&&supportsPlateLoad(selectedExercise.exerciseId)?<FitPlateLoad key={currentSessionKey}/>:null}
             {currentTimedMode?timedReady?<FitTimedTrack key={currentSessionKey} current={currentTimedSets}
               previous={previousTimedSet(timedHistory,selectedDateIso,selectedExercise.exerciseName,currentTimedMode)}
@@ -1254,9 +1256,6 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
   function renderExerciseToolsMode() {
     if (!selectedExercise) return null;
 
-    const estimated1Rm = estimateWorkoutOneRepMax(currentDraftWeight, currentDraftReps);
-    const setCalculator = Number((estimated1Rm * 0.75).toFixed(1));
-
     return (
       <ScreenContainer>
         <Card>
@@ -1265,7 +1264,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
             <View style={styles.toolsBlock}>
               <Text style={styles.cardTitle}>Workout Tools</Text>
               {showOneRepEstimate?<FitOneRepEstimate key={"1rm:"+currentSessionKey}/>:null}
-              <Text style={styles.toolText}>Set Calculator (75%): {setCalculator.toFixed(1)} lbs</Text>
+              {showOneRepEstimate?<FitSetCalculator key={"setcalc:"+currentSessionKey}/>:null}
               {!currentTimedMode&&supportsPlateLoad(selectedExercise.exerciseId)?<FitPlateLoad key={currentSessionKey}/>:null}
             </View>
           </View>
