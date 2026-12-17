@@ -1,3 +1,4 @@
+import {matchesTimedCopy,plausibleHistoryCopy,validHistoryCopyBatch,withHistoryCopyLayoutFence} from "@/lib/fit-history-copy-identity";
 import {FitFavoriteExerciseRow,useExerciseFavorites,isFavoriteEligible} from "@/components/FitExerciseFavorites";
 import {FAVORITES_CATEGORY} from "@/lib/fit-exercise-favorites";
 import {datedSetKeys,nearestOccupiedDate,occupiedTrainingDates,skipDayNotice,useSkipEmptyExtraDates} from "@/lib/fit-skip-empty-days";
@@ -14,7 +15,6 @@ import {FitNextExercise} from "@/components/FitNextExercise";
 import {autoStartWorkoutClock,readWorkoutClock,workoutClockKey} from "@/lib/fit-workout-timer";
 import {formatFitWeight} from "@/lib/fit-weight-display";
 import type {HistoryMeasurements} from "@/components/FitHistoryActions";
-import {historyMeasurementKind} from "@/lib/fit-history-details";
 import {FitWorkoutAnalysis} from "@/components/FitWorkoutAnalysis";
 import {FitBodyTracker} from "@/components/FitBodyTracker";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
@@ -652,14 +652,14 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
     setMode("log");
   }
 
-  async function persistManualSet(key: string, change: SetChange, durable?:Parameters<typeof saveManualSetChange>[5]) {
+  async function persistManualSet(key: string, change: SetChange, durable?:Parameters<typeof saveManualSetChange>[5],beforeWrite?:Parameters<typeof saveManualSetChange>[6]) {
     if (!manualSetsReady || busy.current || dateWrites.current) return false;
     busy.current = true;
     setManualSetBusy(true);
     try {
       const [day]=splitSessionKey(key);
       let first=false;
-      const next = await saveManualSetChange(appStorage, ownerId, key, change,change.type==="toggle"&&!trackSets[key]?.some(x=>x.id===change.id&&!x.completed)?undefined:()=>{first=true;},durable);
+      const next = await saveManualSetChange(appStorage, ownerId, key, change,change.type==="toggle"&&!trackSets[key]?.some(x=>x.id===change.id&&!x.completed)?undefined:()=>{first=true;},durable,beforeWrite);
       if(first&&alive.current&&day===localDay()&&Platform.OS==="web"){
         const scope="account:"+ownerId, committedNow=Date.now();
         void (async()=>{
@@ -1427,28 +1427,56 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
     );
   }
 
-  function canCopyHistory(row:BrowseSet){
-    if(!selectedExercise||!currentSessionKey||reviewReturn!=="exercise"||row.date===selectedDateIso||
-      exerciseKey(row.name)!==exerciseKey(selectedExercise.exerciseName))return false;
-    const type=historyMeasurementKind(row);
-    return type===(currentTimedMode??"strength");
+  const historyCopyScope=mode==="calendar"&&reviewReturn==="exercise"&&selectedExercise&&currentSessionKey
+    ?JSON.stringify([ownerId,selectedDateIso,selectedExercise.id,currentSessionKey,currentTimedMode]):null;
+  const historyCopyRef=useRef(historyCopyScope);historyCopyRef.current=historyCopyScope;
+
+  function canCopyHistoryFrom(row:BrowseSet,manual:LoggedSetHistory,plan:Journal,timed:TimedHistory){
+    if(!historyCopyScope||!selectedExercise||!currentSessionKey||selectedDateIso>localDay()||row.date>localDay()||
+      !plausibleHistoryCopy(row,selectedDateIso,currentTimedMode??"strength"))return false;
+    const target=plan[selectedDateIso]?.find(e=>e.id===selectedExercise.id&&e.exerciseName===selectedExercise.exerciseName);
+    const source=plan[row.date]?.find(e=>e.exerciseName===row.name);
+    if(selectedExercise.exerciseId){
+      if(target?.exerciseId!==selectedExercise.exerciseId||source?.exerciseId!==selectedExercise.exerciseId||
+        target.timedMode!==currentTimedMode||source.timedMode!==currentTimedMode)return false;
+    }else{
+      // Legacy permits only the same literal manual session, with neither
+      // date assigned to a structured exercise or a conflicting name.
+      if(currentTimedMode||row.name!==selectedExercise.exerciseName||selectedExercise.id!=="logged:"+row.name||
+        !manual[currentSessionKey]?.length||
+        [row.date,selectedDateIso].some(day=>plan[day]?.some(e=>exerciseKey(e.exerciseName)===exerciseKey(row.name))))return false;
+    }
+    const key=makeSessionKey(row.date,row.name);
+    if(currentTimedMode){
+      const matches=[...(source?.copiedTimed??[]),...(timed[key]??[])].filter(set=>set.id===row.historySetId);
+      return matches.length===1&&matchesTimedCopy(matches[0],row);
+    }
+    return row.unit==="lb"&&!!manual[key]?.some(set=>set.id===row.historySetId&&set.completed&&
+      set.weightLb===row.weight&&set.reps===row.reps&&set.comment===row.detail);
   }
+  function canCopyHistory(row:BrowseSet){return canCopyHistoryFrom(row,trackSets,journal,timedHistory);}
 
   async function copyHistory(items:readonly BrowseSet[]){
-    if(!currentSessionKey||!items.length||!items.every(canCopyHistory))throw Error("Return to the current exercise before copying.");
+    const failure="The exercise or source sets changed. Reopen History to try again.";
+    if(!historyCopyScope||!currentSessionKey||!alive.current||!validHistoryCopyBatch(items,canCopyHistory))throw Error(failure);
     const makeId=()=>globalThis.crypto?.randomUUID?.()??Date.now().toString(36)+Math.random().toString(36).slice(2);
+    const validate=async(manual:LoggedSetHistory,timed:TimedHistory)=>{
+      const plan=readDatedJournal(await appStorage.getItem(dateWorkoutKey(ownerId)));
+      if(!alive.current||historyCopyRef.current!==historyCopyScope||
+        !validHistoryCopyBatch(items,row=>canCopyHistoryFrom(row,manual,plan,timed)))throw Error(failure);
+    };
     if(currentTimedMode){
       if(!timedReady||!alive.current||busy.current||dateWrites.current)throw Error("The current workout is not ready.");
       busy.current=true;setManualSetBusy(true);
       try{
-        const next=await saveTimedChange(appStorage,timedScope,currentSessionKey,{type:"add-many",sets:items.map(r=>({
+        const next=await withHistoryCopyLayoutFence(dateWorkoutKey(ownerId),()=>saveTimedChange(appStorage,timedScope,currentSessionKey,{type:"add-many",sets:items.map(r=>({
           id:makeId(),seconds:r.seconds!,meters:r.meters,complete:false,note:r.detail
-        }))});
+        }))},freshTimed=>validate({},freshTimed)));
         if(alive.current)setTimedHistory(next);
       }finally{busy.current=false;if(alive.current)setManualSetBusy(false);}
-    }else if(!await persistManualSet(currentSessionKey,{type:"add-many",sets:items.map(r=>({
-      id:makeId(),weightLb:r.unit==="kg"?r.weight!/.45359237:r.weight!,reps:r.reps!,completed:false,comment:r.detail
-    }))}))throw Error("Couldn’t copy the sets. The original workout was left unchanged.");
+    }else if(!await withHistoryCopyLayoutFence(dateWorkoutKey(ownerId),()=>persistManualSet(currentSessionKey,{type:"add-many",sets:items.map(r=>({
+      id:makeId(),weightLb:r.weight!,reps:r.reps!,completed:false,comment:r.detail
+    }))},undefined,freshManual=>validate(freshManual,{}))))throw Error(failure);
   }
 
   async function editHistory(row:BrowseSet,value:HistoryMeasurements){

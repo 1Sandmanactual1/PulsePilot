@@ -1,3 +1,4 @@
+import {matchesTimedCopy,plausibleHistoryCopy,validHistoryCopyBatch,withHistoryCopyLayoutFence} from "@/lib/fit-history-copy-identity";
 import {FitFavoriteExerciseRow,useExerciseFavorites,isFavoriteEligible} from "@/components/FitExerciseFavorites";
 import {FAVORITES_CATEGORY} from "@/lib/fit-exercise-favorites";
 import {datedSetKeys,nearestOccupiedDate,occupiedTrainingDates,skipDayNotice,useSkipEmptyExtraDates} from "@/lib/fit-skip-empty-days";
@@ -13,7 +14,6 @@ import {FitNextExercise} from "@/components/FitNextExercise";
 import {autoStartWorkoutClock,readWorkoutClock,workoutClockKey} from "@/lib/fit-workout-timer";
 import {formatFitWeight} from "@/lib/fit-weight-display";
 import type {HistoryMeasurements} from "@/components/FitHistoryActions";
-import {historyMeasurementKind} from "@/lib/fit-history-details";
 import {FitWorkoutAnalysis} from "@/components/FitWorkoutAnalysis";
 import {FitBodyTracker} from "@/components/FitBodyTracker";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
@@ -596,25 +596,58 @@ function GuestScreen() {
   const saveDisabled = readStatus !== "ready" || saving;
   const layoutDisabled = saveDisabled || layoutUnavailable;
 
-  function canCopyHistory(row:BrowseSet){
-    if(!exerciseId||!selected||returnTo!=="exercise"||row.date===date||exerciseKey(row.name)!==exerciseKey(selected.name))return false;
-    return historyMeasurementKind(row)===(currentTimedMode??"strength");
+  const copyScope=mode==="calendar"&&returnTo==="exercise"&&selected?JSON.stringify([date,selected.id,selected.name,currentTimedMode]):null;
+  const copyScopeRef=useRef(copyScope);copyScopeRef.current=copyScope;
+
+  function canCopyHistoryFrom(row:BrowseSet,ledger:readonly GuestSet[],layout:GuestTraining,timed:TimedHistory){
+    if(!copyScope||!selected||!exerciseId||date>localDay()||row.date>localDay()||row.name!==selected.name||
+      !plausibleHistoryCopy(row,date,currentTimedMode??"strength")||
+      !guestExerciseOrder(layout,date,[...ledger]).includes(exerciseId))return false;
+    if(!currentTimedMode){
+      return ledger.some(set=>set.id===row.historySetId&&set.date===row.date&&set.exerciseId===exerciseId&&
+        set.completed===true&&set.weight===row.weight&&set.reps===row.reps&&set.unit===row.unit&&set.notes===row.detail);
+    }
+    // The timed ledger is keyed by literal name. The dated layout must prove
+    // that name belongs to this exact ID, not another exercise with that name.
+    const exactIdOn=(day:string)=>{
+      const ids=guestExerciseOrder(layout,day,[...ledger]).filter(id=>(layout.copied?.[day]?.[id]?.name??catalogById.get(id)?.name)===selected.name);
+      if(ids.length!==1||ids[0]!==exerciseId)return false;
+      const explicit=layout.copied?.[day]?.[exerciseId];
+      const builtIn=catalogById.get(exerciseId);
+      const type=explicit?.mode??(!ledger.some(set=>set.date===day&&set.exerciseId===exerciseId)&&
+        !layout.routinePlans?.[day]?.[exerciseId]?.length?timedExerciseMode(builtIn?.id,builtIn?.movementPattern):undefined);
+      return type===currentTimedMode;
+    };
+    if(!exactIdOn(date)||!exactIdOn(row.date))return false;
+    const copied=layout.copied?.[row.date]?.[exerciseId];
+    const matches=[...(copied?.mode===currentTimedMode?copied.timed??[]:[]),...(timed[timedSetKey(row.date,selected.name)]??[])]
+      .filter(set=>set.id===row.historySetId);
+    return matches.length===1&&matchesTimedCopy(matches[0],row);
   }
+  function canCopyHistory(row:BrowseSet){return canCopyHistoryFrom(row,rows,training,timedHistory);}
 
   async function copyHistory(items:readonly BrowseSet[]){
-    if(!selected||!exerciseId||date>localDay()||!items.length||!items.every(canCopyHistory))throw Error("Return to the current exercise before copying.");
+    const failure="The exercise or source sets changed. Reopen History to try again.";
+    if(!copyScope||!selected||!exerciseId||!validHistoryCopyBatch(items,canCopyHistory))throw Error(failure);
     if(currentTimedMode&&currentTimedKey){
       if(savingRef.current||!timedReady||readStatus!=="ready")throw Error("The current workout is not ready.");
       savingRef.current=true;setSaving(true);
-      try{setTimedHistory(await saveTimedChange(appStorage,"guest",currentTimedKey,{type:"add-many",sets:items.map(r=>({
+      try{setTimedHistory(await withHistoryCopyLayoutFence("pulsepilot.guest-training-write.v2",()=>saveTimedChange(appStorage,"guest",currentTimedKey,{type:"add-many",sets:items.map(r=>({
         id:newId(),seconds:r.seconds!,meters:r.meters,complete:false,note:r.detail
-      }))}));}
+      }))},async freshTimed=>{
+        const [rawSets,rawDay]=await Promise.all([appStorage.getItem(GUEST_WORKOUT_KEY),appStorage.getItem(GUEST_TRAINING_KEY)]);
+        const freshRows=readGuestLedger(rawSets).rows,freshLayout=readGuestTraining(rawDay);
+        if(copyScopeRef.current!==copyScope||!validHistoryCopyBatch(items,r=>canCopyHistoryFrom(r,freshRows,freshLayout,freshTimed)))throw Error(failure);
+      })));}
       finally{savingRef.current=false;setSaving(false);}
     }else{
       const next:GuestSet[]=[...rows,...items.map(r=>({id:newId(),exerciseId,date,weight:r.weight!,reps:r.reps!,
         unit:r.unit!,completed:false,notes:r.detail}))];
       readGuestLedger(JSON.stringify(next));
-      if(!await persist(GUEST_WORKOUT_KEY,next,()=>setRows(next)))throw Error("Couldn’t copy these sets. Reopen the workout before retrying.");
+      if(!await persist(GUEST_WORKOUT_KEY,next,()=>setRows(next),false,async()=>{
+        const rawDay=await appStorage.getItem(GUEST_TRAINING_KEY);
+        return copyScopeRef.current===copyScope&&rawDay===rawLayout.current&&validHistoryCopyBatch(items,canCopyHistory);
+      }))throw Error(failure);
     }
   }
 

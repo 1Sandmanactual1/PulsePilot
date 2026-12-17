@@ -90,7 +90,7 @@ type ManualSetStorage = {
 };
 const writes = new Map<string, Promise<unknown>>();
 
-export async function saveManualSetChange(storage: ManualSetStorage, ownerId: string, key: string, change: SetChange, firstCompleted?:()=>void, durable?: (prior:LoggedSetHistory,next:LoggedSetHistory)=>void) {
+export async function saveManualSetChange(storage: ManualSetStorage, ownerId: string, key: string, change: SetChange, firstCompleted?:()=>void, durable?: (prior:LoggedSetHistory,next:LoggedSetHistory)=>void, beforeWrite?:(prior:LoggedSetHistory)=>Promise<void>) {
   const storageKey = manualSetsKey(ownerId);
   const previous = writes.get(storageKey) ?? Promise.resolve();
   const mutate = async () => {
@@ -100,6 +100,7 @@ export async function saveManualSetChange(storage: ManualSetStorage, ownerId: st
     const candidate=firstCompleted&&(change.type==="add"||change.type==="toggle")&&
       !Object.entries(prior).some(([k,sets])=>splitSessionKey(k)[0]===day&&sets.some(x=>x.completed))&&
       next[key]?.some(x=>x.completed);
+    if(beforeWrite)await beforeWrite(prior);
     await storage.setItem(storageKey, JSON.stringify(next));
     if(candidate)firstCompleted();
     try{durable?.(prior,next);}catch{} // An optional after-save action cannot undo the durable set.

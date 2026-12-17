@@ -29,6 +29,7 @@ export function FitHistoryActions({date,name,targetDay,distanceUnit,entries,entr
  const [busy,setBusy]=useState(false),[notice,setNotice]=useState("");
  const chosen=entry?[entry]:entries;
  const copyable=(x:Entry)=>!!copy&&!!canCopy?.(x.row);
+ const hasCopyRestriction=!!canCopy&&chosen.some(x=>x.row.date!==targetDay&&!copyable(x));
  const canEdit=(x:Entry)=>!!edit&&editable(x.row);
  const unit=distanceUnit??"km";
  const display=distanceUnit?{unit,metersPerUnit:metersPerDistanceUnit(unit)}:undefined;
@@ -90,6 +91,7 @@ export function FitHistoryActions({date,name,targetDay,distanceUnit,entries,entr
       </View>)}
       {!entry?<FitListRow name="View Workout" onPress={view}/>:null}
       {chosen.some(canEdit)?<FitListRow name={entry?"Edit Set":"Edit Sets"} onPress={()=>{setNotice("");if(entry)startEdit(entry);else setStage("pickEdit");}}/>:null}
+      {hasCopyRestriction?<Text style={{color:colors.muted}}>Only sets verified as the same exercise can be copied to this workout.</Text>:null}
       {chosen.some(copyable)?<FitListRow name={entry?"Copy Set":"Copy Sets"} onPress={()=>{setNotice("");setStage("copy");setPicked(entry?[entry.identity]:[]);}}/>:null}
       <FitListRow name="Close" onPress={close}/>
      </>:null}

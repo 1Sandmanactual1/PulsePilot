@@ -116,10 +116,12 @@ export function applyTimedChange(history:TimedHistory,key:string,change:TimedCha
  next[key]=rows.map(s=>s.id===old.id?saved:s);
  return next;
 }
-export async function saveTimedChange(storage:Storage,scope:string,key:string,change:TimedChange):Promise<TimedHistory>{
+export async function saveTimedChange(storage:Storage,scope:string,key:string,change:TimedChange,beforeWrite?:(prior:TimedHistory)=>Promise<void>):Promise<TimedHistory>{
  const scopeKey=timedScopeKey(scope);
  const mutate=async()=>{
-  const result=applyTimedChange(decodeTimedHistory(await storage.getItem(scopeKey)),key,change);
+  const prior=decodeTimedHistory(await storage.getItem(scopeKey));
+  const result=applyTimedChange(prior,key,change);
+  if(beforeWrite)await beforeWrite(prior);
   await storage.setItem(scopeKey,JSON.stringify(result));
   return result;
  };
