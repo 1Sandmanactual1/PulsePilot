@@ -3,14 +3,16 @@ import {Pressable,StyleSheet,Text,View} from "react-native";
 import {useGuestAppearance} from "@/components/GuestAppearance";
 import {FitCompletion,FitListRow,FitNumber} from "@/components/FitTrainingShell";
 import {labelGuestDay} from "@/lib/guest-workout";
+import {workoutTableColors} from "@/theme/guest-theme";
 import type {BrowseSet} from "@/lib/workout-browse";
 import type {NativeStrengthChange} from "@/lib/fitnotes-native-browser";
 
 type Saver=(change:NativeStrengthChange)=>Promise<void>;
 const amount=/^(?:\d+(?:\.\d+)?|\.\d+)$/;
-const n=new Intl.NumberFormat(undefined,{maximumFractionDigits:3});
+const n=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
 export function FitImportedTrack({date,rows,save}:{date:string;rows:BrowseSet[];save?:Saver}){
  const {colors}=useGuestAppearance();
+ const table=workoutTableColors(colors);
  const writing=useRef(false);
  const [busy,setBusy]=useState(false);
  const [notice,setNotice]=useState("");
@@ -49,15 +51,16 @@ export function FitImportedTrack({date,rows,save}:{date:string;rows:BrowseSet[];
    <FitListRow name="Update set" onPress={saveForm} disabled={busy}/>
    <FitListRow name="Cancel edit" onPress={()=>{setEditing(null);setNotice("");}} disabled={busy}/>
   </View>:null}
-  <Text accessibilityRole="header" style={{color:colors.text,fontWeight:"800",textTransform:"uppercase"}}>{labelGuestDay(date)}</Text>
   {notice?<Text accessibilityLiveRegion="polite" style={{color:colors.text}}>{notice}</Text>:null}
-  {!rows.length?<Text style={{color:colors.muted}}>No sets on this date.</Text>:null}
-  {rows.length>0&&!rows.some(editable)?<Text style={{color:colors.muted}}>Saved history is read-only for this activity.</Text>:null}
+  <View testID="imported-track-sets" style={[s.table,{backgroundColor:table.surface,borderColor:table.edge}]}>
+  <Text accessibilityRole="header" style={[s.banner,{color:colors.text,backgroundColor:table.header,borderBottomColor:table.rule}]}>{labelGuestDay(date)}</Text>
+  {!rows.length?<Text style={[s.note,{color:colors.muted}]}>No sets on this date.</Text>:null}
+  {rows.length>0&&!rows.some(editable)?<Text style={[s.note,{color:colors.muted}]}>Saved history is read-only for this activity.</Text>:null}
   {rows.map((row,i)=>{
    const edit=editable(row);
    const label=[row.weight===undefined?null:`${n.format(row.weight)} ${row.unit??""}`,row.reps===undefined?null:`${row.reps} reps`,
     row.seconds===undefined?null:`${n.format(row.seconds/60)} min`,row.meters===undefined?null:`${n.format(row.meters/1000)} km`,row.detail].filter(Boolean).join(" · ")||"Set details unavailable";
-   return <View key={row.nativeStrengthId??i} style={[s.row,{borderColor:colors.border}]}>
+   return <View key={row.nativeStrengthId??i} style={[s.row,{borderTopWidth:i>0?1:0,borderColor:table.rule}]}>
     {edit?<Pressable accessibilityRole="button" accessibilityLabel={`Edit set ${i+1}`} disabled={busy}
        onPress={()=>begin(row)} style={s.reading}><Text style={{color:colors.muted}}>{i+1}</Text><Text style={[s.value,{color:colors.text}]}>{label}</Text></Pressable>:
        <View style={s.reading}><Text style={{color:colors.muted}}>{i+1}</Text><Text style={[s.value,{color:colors.text}]}>{label}</Text></View>}
@@ -65,7 +68,12 @@ export function FitImportedTrack({date,rows,save}:{date:string;rows:BrowseSet[];
       onPress={()=>void update(row,{complete:row.completed===false})}/>
    </View>;
   })}
+  </View>
  </View>;
 }
-const s=StyleSheet.create({block:{gap:7},form:{borderWidth:1,padding:8,gap:5},row:{flexDirection:"row",alignItems:"center",minHeight:46,borderBottomWidth:1},
+const s=StyleSheet.create({block:{gap:7},form:{borderWidth:1,padding:8,gap:5},
+ table:{borderWidth:1.5,borderRadius:5,overflow:"hidden"},
+ banner:{fontWeight:"800",textTransform:"uppercase",paddingHorizontal:10,paddingVertical:7,borderBottomWidth:1},
+ note:{paddingHorizontal:10,paddingVertical:8},
+ row:{flexDirection:"row",alignItems:"center",minHeight:44,paddingHorizontal:10},
  reading:{flex:1,minHeight:44,flexDirection:"row",alignItems:"center",gap:8,paddingVertical:4},value:{flex:1,textAlign:"right",fontWeight:"700"}});

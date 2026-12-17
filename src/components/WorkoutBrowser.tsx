@@ -8,7 +8,7 @@ import {FitHistoryActions,type FitHistoryActionsProps} from "@/components/FitHis
 import {appStorage} from "@/lib/storage";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {Modal,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from "react-native";
-import {FitTrackTabs} from "@/components/FitTrainingShell";
+import {FitExerciseHeader,FitTrackTabs} from "@/components/FitTrainingShell";
 import {FitImportedTrack} from "@/components/FitImportedTrack";
 import type {NativeStrengthChange} from "@/lib/fitnotes-native-browser";
 import {availableFitGraphs,FitExerciseGraph,type FitGraphView} from "@/components/FitExerciseGraph";
@@ -191,10 +191,17 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   }
   const estimate=relevant.flatMap(d=>{const v=metricValue(d.exercise.items,"estimated",unit);return v===null?[]:[{date:d.date,value:v}];})
     .reduce<{date:string;value:number}|null>((best,p)=>!best||p.value>best.value?p:best,null);
-  return <Card style={{backgroundColor:colors.card,borderColor:colors.border}}>
+  const standaloneExercise=route.page==="exercise"&&stack.length===1&&!exerciseShell;
+  const customExercise=route.page==="exercise"&&stack.length===1&&exerciseShell;
+  const backLabel=stack.length===1?(initialBackLabel??(initialExercise?(onTrack?"Back to Track":"Back to workout log"):"Back to Training")):"Back";
+  const Surface=standaloneExercise?View:Card;
+  return <Surface style={standaloneExercise?undefined:{backgroundColor:colors.card,borderColor:colors.border}}>
     <View style={s.stack}>
-      {!dayOverCalendar&&!(route.page==="exercise"&&stack.length===1&&exerciseShell)?<View style={s.row}><Button label={stack.length===1?(initialBackLabel??(initialExercise?"Back to Track":"Back to Training")):"Back"} action={back}/></View>:null}
-      {route.page==="exercise"&&stack.length===1&&exerciseShell?exerciseShell:<Text accessibilityRole="header" style={s.heading}>{dayOverCalendar?(onCopySource?"Choose a workout to copy":"Workout calendar"):title}</Text>}
+      {!dayOverCalendar&&!customExercise&&!standaloneExercise?<View style={s.row}><Button label={backLabel} action={back}/></View>:null}
+      {customExercise?exerciseShell:standaloneExercise?<FitExerciseHeader title={title}>
+        <Button label={backLabel} action={back}/>
+        {scopedGraph?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
+      </FitExerciseHeader>:<Text accessibilityRole="header" style={s.heading}>{dayOverCalendar?(onCopySource?"Choose a workout to copy":"Workout calendar"):title}</Text>}
       {incomplete?<Text accessibilityRole="alert" style={s.muted}>Some history could not be loaded. Results may be incomplete.</Text>:null}
       {route.page==="calendar"||dayOverCalendar?<>
         <View style={s.row}>
@@ -256,6 +263,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
       </>:null}
       {route.page==="day"?(()=>{const detail=onCopySource?<FitCopyWorkout key={route.date} rows={rows} source={route.date} target={initialDate}
           cancel={back} copy={onCopySource} unavailable={incomplete}/>:<>
+        <Button label="Open this day in Training" action={()=>onEditDay(route.date)}/>
         {duration?.date===route.date?<Text style={s.body}>Workout duration: {formatWorkoutTime(duration.seconds)}</Text>:null}
         {!day?<Text style={s.muted}>No completed workout recorded on this date.</Text>:null}
         {day?.exercises.map(e=><View key={e.key} style={s.section}>
@@ -263,7 +271,6 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           <Text style={s.muted}>{e.category}</Text>
           {e.items.map((item,i)=><Text key={i} style={s.body}>{itemLabel(item)}</Text>)}
         </View>)}
-        <Button label="Open this day in Training" action={()=>onEditDay(route.date)}/>
       </>;return dayOverCalendar?<Modal visible transparent animationType="none" onRequestClose={back}>
         <View style={{flex:1,justifyContent:"center",alignItems:"center",padding:12,backgroundColor:"rgba(0,0,0,0.55)"}}>
           <View accessibilityViewIsModal style={{width:"100%",maxWidth:620,maxHeight:"85%",borderRadius:12,backgroundColor:colors.card}}>
@@ -320,7 +327,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           })():null}
           {series.length>historyLimit?<Button label="Show more history" action={()=>setHistoryLimit(historyLimit+15)}/>:null}
         </>:null}
-        {scopedGraph?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
+        {scopedGraph&&!standaloneExercise?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
         {scopedGraph&&exerciseNotes===scopedGraph&&graphState?<FitDefaultGraphNotes key={scopedGraph} storageKey={scopedGraph} choices={availableFitGraphs(series)}
           stored={graphState.mode} unreadable={!!graphState.error} done={()=>setExerciseNotes(null)} onSaved={mode=>{
            delete graphMemory.current[graphMemoryKey];
@@ -371,7 +378,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
         </>:null}
       </>:null}
     </View>
-  </Card>;
+  </Surface>;
 }
 
 function useBrowserStyles(){const {colors}=useGuestAppearance();return useMemo(()=>makeBrowserStyles(colors),[colors]);}
