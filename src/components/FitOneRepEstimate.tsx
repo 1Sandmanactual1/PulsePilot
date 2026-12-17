@@ -2,11 +2,9 @@ import { useState } from "react";
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useGuestAppearance } from "@/components/GuestAppearance";
 
-// Preserve the existing Workout Tools equation and rounding for valid inputs.
-export function estimateWorkoutOneRepMax(weight: number, reps: number) {
-  if (!weight || !reps) return 0;
-  return Number((weight * (1 + reps / 30)).toFixed(1));
-}
+// Calculator only: Brzycki's 1RM estimate; retain precision until display.
+const estimateOneRepMax=(weight:number,reps:number)=>reps===1?weight:weight*36/(37-reps);
+const REP_MAX_COUNTS=Array.from({length:14},(_,i)=>i+2);
 
 export function FitOneRepEstimate() {
   const {colors} = useGuestAppearance();
@@ -19,6 +17,7 @@ export function FitOneRepEstimate() {
   const w = /^(?:\d+(?:\.\d+)?|\.\d+)$/.test(weight.trim()) ? Number(weight) : NaN;
   const r = /^\d+$/.test(reps.trim()) ? Number(reps) : NaN;
   const valid = w >= 0.1 && w <= 100000 && Number.isInteger(r) && r >= 1 && r <= 15;
+  const oneRep = valid?estimateOneRepMax(w,r):null;
   const button = (label: string, action: () => void, selected?: boolean) =>
     <Pressable accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={selected===undefined?undefined:{selected}} onPress={action}
@@ -36,7 +35,7 @@ export function FitOneRepEstimate() {
         <View accessibilityViewIsModal style={{width:"100%",maxWidth:420,maxHeight:"90%",backgroundColor:colors.card,borderRadius:12}}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:14,gap:10}}>
             <Text accessibilityRole="header" style={{color:colors.text,fontSize:20}}>1RM Calculator</Text>
-            <Text style={{color:colors.text}}>Estimate your one-rep maximum from one set. This is an estimate, not a weight recommendation. Nothing is saved.</Text>
+            <Text style={{color:colors.text}}>Rough Brzycki estimates from one set. They become less reliable above 10 reps. These are not weight recommendations and nothing is saved.</Text>
             <View style={{flexDirection:"row",gap:8}}>
               {(["lb","kg"] as const).map(u=><View key={u}>{button(u,()=>{if(u!==unit){reset();setUnit(u);}},u===unit)}</View>)}
             </View>
@@ -44,9 +43,15 @@ export function FitOneRepEstimate() {
               {field("Set weight ("+unit+")",weight,setWeight,true)}
               {field("Reps in set",reps,setReps)}
               <Text accessibilityLiveRegion="polite" style={{color:colors.text}}>
-                {valid ? "Estimated 1RM: "+estimateWorkoutOneRepMax(w,r).toFixed(1)+" "+unit
+                {oneRep!==null ? "Estimated 1RM: "+oneRep.toFixed(1)+" "+unit
                   : "Enter a weight from 0.1 to 100,000 "+unit+" and 1–15 whole reps."}
               </Text>
+              {oneRep!==null?<View style={{gap:6}}>
+                <Text accessibilityRole="header" style={{color:colors.text}}>Estimated rep maxes</Text>
+                {REP_MAX_COUNTS.map(count=><Text key={count} style={{color:colors.text}}>
+                  {count+"RM: "+(oneRep*(37-count)/36).toFixed(1)+" "+unit}
+                </Text>)}
+              </View>:null}
             </>}
             {button("Close 1RM calculator",close)}
           </ScrollView>
