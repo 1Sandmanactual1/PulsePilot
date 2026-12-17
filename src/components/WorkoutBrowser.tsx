@@ -9,6 +9,7 @@ import {formatWorkoutTime,readWorkoutClock,workoutClockKey,workoutTimeSeconds} f
 import {FitCopyWorkout} from "@/components/FitCopyWorkout";
 import type {FitCopyExercise} from "@/lib/fit-copy-plan";
 import {metersPerDistanceUnit,type DistanceUnit} from "@/lib/fit-timed-sets";
+import {splitManualHistory,unmatchedHistorySource,type ManualHistoryIdentity} from "@/lib/fit-manual-history-view";
 import {FitHistoryActions,type FitHistoryActionsProps} from "@/components/FitHistoryActions";
 import {appStorage} from "@/lib/storage";
 import {useEffect,useMemo,useRef,useState,type ReactNode} from "react";
@@ -21,7 +22,7 @@ import {Card} from "@/components/Card";
 import {useGuestAppearance} from "@/components/GuestAppearance";
 import {radius,type GuestColors} from "@/theme/guest-theme";
 import {labelGuestDay,localDay} from "@/lib/guest-workout";
-import {exerciseDays,filterWorkouts,firstDateForMonths,indexWorkouts,metricLabel,metricUnit,metricValue,monthCells,monthStep,type BrowseMetric,type BrowseSet} from "@/lib/workout-browse";
+import {exerciseDays,exerciseKey,filterWorkouts,firstDateForMonths,indexWorkouts,metricLabel,metricUnit,metricValue,monthCells,monthStep,type BrowseMetric,type BrowseSet} from "@/lib/workout-browse";
 
 type Tab="Track"|"History"|"Graph"|"Records"|"Stats"|"Goals";
 type Route={page:"calendar"}|{page:"day";date:string}|{page:"exercise";key:string;tab:Tab;trackDate?:string};
@@ -81,7 +82,8 @@ function CalendarPanelSwipe({previous,next,children}:{previous:()=>void;next:()=
  return <View onTouchStart={begin} onTouchMove={move} onTouchEnd={end} onTouchCancel={cancel}
    style={Platform.OS==="web"?({touchAction:"pan-y pinch-zoom"} as ViewStyle):undefined}>{children}</View>;
 }
-export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,incomplete=false,initialMode="month",initialBackLabel,initialExercise,initialReviewDate,goalScope,exerciseShell,onTrack,onNativeStrengthEdit,onHistoryEdit,onHistoryCopy,canHistoryCopy,manualTimedDistance}:{
+export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,incomplete=false,initialMode="month",initialBackLabel,initialExercise,initialReviewDate,goalScope,exerciseShell,onTrack,onNativeStrengthEdit,onHistoryEdit,onHistoryCopy,canHistoryCopy,manualTimedDistance,manualHistoryIdentity}:{
+  manualHistoryIdentity?:ManualHistoryIdentity;
   manualTimedDistance?:{name:string;unit:DistanceUnit};
   rows:readonly BrowseSet[];initialDate:string;goalScope:string;onClose:()=>void;onEditDay:(date:string)=>void;
   exerciseShell?:React.ReactNode;onTrack?:()=>void;onNativeStrengthEdit?:(change:NativeStrengthChange)=>Promise<void>;onCopySource?:(date:string,exercises:readonly FitCopyExercise[])=>Promise<void>;incomplete?:boolean;initialMode?:"month"|"list";
@@ -116,6 +118,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const [dots,setDots]=useState(true);
   const [limit,setLimit]=useState(20);
   const [historyLimit,setHistoryLimit]=useState(15);
+  const [reviewSameName,setReviewSameName]=useState(false);
   const [detail,setDetail]=useState<{day:string;set?:string}|null>(null);
   const [range,setRange]=useState(0);
   const [savedUnit,setSavedUnit]=useState<"lb"|"kg">("lb");
@@ -228,7 +231,7 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   }
   const setTab=(tab:Tab)=>{
     if(route.page!=="exercise")return;
-    setDetail(null);
+    setDetail(null);setReviewSameName(false);
     if(tab==="Track"&&onTrack&&stack.length===1){onTrack();return;}
     setStack(prev=>[...prev.slice(0,-1),{...route,tab}]);
   };
@@ -254,7 +257,12 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
     }).catch(()=>{if(current)setDuration(null);});
     return()=>{current=false;};
   },[timeDay,goalScope]);
-  const series=route.page==="exercise"?exerciseDays(days,route.key):[];
+  const proof=route.page==="exercise"&&stack.length===1&&exerciseShell&&manualHistoryIdentity&&
+    route.key===exerciseKey(manualHistoryIdentity.name)&&(route.tab==="History"||route.tab==="Graph")?manualHistoryIdentity:undefined;
+  const separated=useMemo(()=>proof?splitManualHistory(rows,proof):undefined,[rows,proof]);
+  const series=route.page==="exercise"?exerciseDays(separated?.verified??days,route.key):[];
+  const showingOther=!!separated&&route.page==="exercise"&&route.tab==="History"&&reviewSameName;
+  const historySeries=showingOther&&proof?exerciseDays(separated!.other,exerciseKey(proof.name)):series;
   // This presentation context belongs to the editable manual Track entry, not the
   // Calendar browser or same-name imports. If anything shares the history
   // bucket without the exact manual name/source, keep the existing metric view.
@@ -269,8 +277,8 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
   const identities=[...new Set(seriesRows.flatMap(r=>r.exerciseIdentity?[r.exerciseIdentity]:[]))];
   // Historical name-only rows may use a single catalog match. An explicit
   // different ID must never inherit that catalog preference onto a namesake.
-  const identity=identities.length===0?matchingCatalog:identities.length===1&&
-    (identities[0]===matchingCatalog||seriesRows.every(r=>r.exerciseIdentity===identities[0]))?identities[0]:undefined;
+  const identity=proof?.id??(identities.length===0?matchingCatalog:identities.length===1&&
+    (identities[0]===matchingCatalog||seriesRows.every(r=>r.exerciseIdentity===identities[0]))?identities[0]:undefined);
   const scopedGraph=safeDefaultGraphKey(goalScope,identity);
   const noteKey=safeExerciseNoteKey(goalScope,identity);
   const trackRows=route.page==="exercise"&&route.tab==="Track"?rows.filter(row=>row.date===(route.trackDate??initialDate)
@@ -479,14 +487,23 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
           <View style={s.row}>{[1,3,6,12,0].map(n=><Button key={n} label={n===0?"All dates":n===12?"1 year":`${n} month${n===1?"":"s"}`} active={range===n} action={()=>setRange(n)}/>)}</View>
           {units.length>1?<View style={s.row}>{units.map(u=><Button key={u} label={u} active={u===unit} action={()=>setSavedUnit(u)}/>)}</View>:null}
         </>:null}
+        {separated&&separated.otherCount>0?<View style={s.section}>
+          <Text style={s.muted}>{showingOther?"These records share a name but aren't verified as this exercise. They aren't included in its totals or graphs.":"Totals and graphs use verified sets for this exercise only."}</Text>
+          <Button label={showingOther?"Back to verified history":`Review same-name records (${separated.otherCount})`} action={()=>{
+            setDetail(null);setHistoryLimit(15);
+            if(!showingOther&&route.tab!=="History")setTab("History");
+            setReviewSameName(!showingOther);
+          }}/>
+        </View>:null}
         {route.tab==="History"?<>
-          {!series.length?<Text style={s.muted}>No completed exercise history.</Text>:null}
-          {series.slice(0,historyLimit).map(d=><View key={d.date} style={s.section}>
+          {!historySeries.length?<Text style={s.muted}>{separated?"No verified completed sets for this exercise.":"No completed exercise history."}</Text>:null}
+          {historySeries.slice(0,historyLimit).map(d=><View key={d.date} style={s.section}>
             <Pressable accessibilityRole="button" accessibilityLabel={`Workout details on ${labelGuestDay(d.date)}`} onPress={()=>setDetail({day:d.date})}
               style={{paddingVertical:9,borderBottomWidth:2,borderColor:colors.action}}>
               <Text style={[s.label,{textTransform:"uppercase"}]}>{labelGuestDay(d.date)}</Text>
             </Pressable>
             {d.exercise.items.map((i,n)=>{
+              const sourceLabel=showingOther?unmatchedHistorySource(i):null;
               const display=i.summaryOnly?<Text style={s.muted}>{i.detail??"Individual sets unavailable"}</Text>:<>
                 {i.detail?<Text numberOfLines={2} style={[s.muted,{flex:1}]}>{i.detail}</Text>:<View style={{flex:1}}/>}
                 {i.weight!==undefined&&i.unit?<Text accessibilityElementsHidden importantForAccessibility="no" style={[s.body,{minWidth:72,textAlign:"right",fontWeight:"800"}]}>{numeric(i.weight)} {i.unit}</Text>:null}
@@ -494,23 +511,23 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
                 {i.seconds!==undefined?<Text accessibilityElementsHidden importantForAccessibility="no" style={s.body}>{numeric(i.seconds/60)} min</Text>:null}
                 {i.meters!==undefined?<Text accessibilityElementsHidden importantForAccessibility="no" style={s.body}>{numeric(i.meters/metersPerDistanceUnit(manualDistanceUnit??"km"))} {manualDistanceUnit??"km"}</Text>:null}
               </>;
-              return i.summaryOnly?<View key={n} style={s.historySet}>{display}</View>:
-               <Pressable key={historyKey(i,n)} accessibilityRole="button" accessibilityLabel={itemLabel(i,manualDistanceUnit)}
-                onPress={()=>setDetail({day:d.date,set:historyKey(i,n)})} style={[s.historySet,{minHeight:44}]}>{display}</Pressable>;
+              return i.summaryOnly?<View key={n} style={s.historySet}>{sourceLabel?<View style={{flex:1}}><Text style={s.muted}>{sourceLabel}</Text>{display}</View>:display}</View>:
+               <Pressable key={historyKey(i,n)} accessibilityRole="button" accessibilityLabel={[itemLabel(i,manualDistanceUnit),sourceLabel].filter(Boolean).join(" · ")}
+                onPress={()=>setDetail({day:d.date,set:historyKey(i,n)})} style={[s.historySet,{minHeight:44}]}>{sourceLabel?<View style={{flex:1}}><Text style={s.muted}>{sourceLabel}</Text><View style={{flexDirection:"row",alignItems:"center",gap:8}}>{display}</View></View>:display}</Pressable>;
             })}
           </View>)}
           {detail?(()=>{
-            const selected=series.find(d=>d.date===detail.day);
+            const selected=historySeries.find(d=>d.date===detail.day);
             if(!selected)return null;
-            const entries=selected.exercise.items.map((row,index)=>({row,label:itemLabel(row,manualDistanceUnit),index,identity:historyKey(row,index)}));
+            const entries=selected.exercise.items.map((row,index)=>({row,label:[itemLabel(row,manualDistanceUnit),showingOther?unmatchedHistorySource(row):null].filter(Boolean).join(" · "),index,identity:historyKey(row,index)}));
             const entry=detail.set===undefined?undefined:entries.find(e=>historyKey(e.row,e.index)===detail.set);
             if(detail.set!==undefined&&!entry)return null;
             return <FitHistoryActions key={`${detail.day}:${detail.set??"day"}`} date={detail.day} name={selected.exercise.name}
-              targetDay={initialDate} distanceUnit={manualDistanceUnit} entries={entries} entry={entry} close={()=>setDetail(null)}
+              targetDay={initialDate} distanceUnit={manualDistanceUnit} hideWorkoutTotals={showingOther} entries={entries} entry={entry} close={()=>setDetail(null)}
               view={()=>{const date=detail.day;setDetail(null);push({page:"day",date});}}
-              edit={onHistoryEdit} copy={onHistoryCopy} canCopy={canHistoryCopy}/>;
+              edit={onHistoryEdit} copy={showingOther?undefined:onHistoryCopy} canCopy={showingOther?undefined:canHistoryCopy}/>;
           })():null}
-          {series.length>historyLimit?<Button label="Show more history" action={()=>setHistoryLimit(historyLimit+15)}/>:null}
+          {historySeries.length>historyLimit?<Button label="Show more history" action={()=>setHistoryLimit(historyLimit+15)}/>:null}
         </>:null}
         {scopedGraph&&!flatExercise?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
         {noteKey&&scopedGraph&&exerciseNotes===scopedGraph&&graphState?<FitDefaultGraphNotes key={scopedGraph} noteKey={noteKey} scope={goalScope} exerciseName={title} weightIncrement={weightIncrement} done={()=>setExerciseNotes(null)}

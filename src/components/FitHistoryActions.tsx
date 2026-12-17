@@ -11,7 +11,7 @@ type Entry={row:BrowseSet;label:string;index:number;identity:string};
 
 export type HistoryMeasurements={weight?:number;reps?:number;seconds?:number;meters?:number};
 export type FitHistoryActionsProps={
- date:string;name:string;targetDay:string;distanceUnit?:DistanceUnit;entries:Entry[];entry?:Entry;close:()=>void;view:()=>void;
+ date:string;name:string;targetDay:string;distanceUnit?:DistanceUnit;hideWorkoutTotals?:boolean;entries:Entry[];entry?:Entry;close:()=>void;view:()=>void;
  edit?:(source:BrowseSet,value:HistoryMeasurements)=>Promise<void>;
  copy?:(source:readonly BrowseSet[])=>Promise<void>;
  canCopy?:(source:BrowseSet)=>boolean;
@@ -20,7 +20,7 @@ const num=new Intl.NumberFormat(undefined,{maximumFractionDigits:2});
 const decimal=/^(?:\d+(?:\.\d+)?|\.\d+)$/;
 const editable=(row:BrowseSet)=>!row.summaryOnly&&(row.historySetId!==undefined||row.nativeStrengthId!==undefined);
 
-export function FitHistoryActions({date,name,targetDay,distanceUnit,entries,entry,close,view,edit,copy,canCopy}:FitHistoryActionsProps){
+export function FitHistoryActions({date,name,targetDay,distanceUnit,hideWorkoutTotals,entries,entry,close,view,edit,copy,canCopy}:FitHistoryActionsProps){
  const {colors}=useGuestAppearance();
  const [stage,setStage]=useState<"details"|"copy"|"pickEdit"|"edit">("details");
  const [picked,setPicked]=useState<string[]>([]);
@@ -33,7 +33,7 @@ export function FitHistoryActions({date,name,targetDay,distanceUnit,entries,entr
  const canEdit=(x:Entry)=>!!edit&&editable(x.row);
  const unit=distanceUnit??"km";
  const display=distanceUnit?{unit,metersPerUnit:metersPerDistanceUnit(unit)}:undefined;
- const stats=entry?singleSetDetails(entry.row,display):workoutSetDetails(chosen.map(x=>x.row),display);
+ const stats=entry?singleSetDetails(entry.row,display):hideWorkoutTotals?[]:workoutSetDetails(chosen.map(x=>x.row),display);
  function startEdit(x:Entry){
   const row=x.row;
   if(!canEdit(x))return;
@@ -90,7 +90,7 @@ export function FitHistoryActions({date,name,targetDay,distanceUnit,entries,entr
        <Text style={{color:colors.text,fontWeight:"800"}}>{stat.unit==="s"?formatTimedDuration(Math.round(stat.value)):stat.unit.startsWith("s/")?formatTimedDuration(Math.round(stat.value))+" "+stat.unit.slice(1):num.format(stat.value)+" "+stat.unit}</Text>
       </View>)}
       {!entry?<FitListRow name="View Workout" onPress={view}/>:null}
-      {chosen.some(canEdit)?<FitListRow name={entry?"Edit Set":"Edit Sets"} onPress={()=>{setNotice("");if(entry)startEdit(entry);else setStage("pickEdit");}}/>:null}
+      {(!hideWorkoutTotals||entry)&&chosen.some(canEdit)?<FitListRow name={entry?"Edit Set":"Edit Sets"} onPress={()=>{setNotice("");if(entry)startEdit(entry);else setStage("pickEdit");}}/>:null}
       {hasCopyRestriction?<Text style={{color:colors.muted}}>Only sets verified as the same exercise can be copied to this workout.</Text>:null}
       {chosen.some(copyable)?<FitListRow name={entry?"Copy Set":"Copy Sets"} onPress={()=>{setNotice("");setStage("copy");setPicked(entry?[entry.identity]:[]);}}/>:null}
       <FitListRow name="Close" onPress={close}/>

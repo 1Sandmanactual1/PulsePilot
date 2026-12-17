@@ -1511,6 +1511,12 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
       <WorkoutBrowser goalScope={"account:"+ownerId} rows={browseRows} initialDate={selectedDateIso} initialReviewDate={reviewDate} initialExercise={reviewExercise}
         incomplete={!diaryReady||activities.incomplete}
         manualTimedDistance={reviewReturn==="exercise"&&currentTimedMode==="distance-time"&&selectedExercise?{name:selectedExercise.exerciseName,unit:MANUAL_TIMED_DISTANCE_UNIT}:undefined}
+        manualHistoryIdentity={reviewReturn==="exercise"&&selectedExercise?.exerciseId&&!currentTimedMode&&
+          journal[selectedDateIso]?.some(e=>e.id===selectedExercise.id&&e.exerciseId===selectedExercise.exerciseId&&e.exerciseName===selectedExercise.exerciseName)
+          ?{id:selectedExercise.exerciseId,name:selectedExercise.exerciseName,matches:row=>
+            journal[row.date]?.some(e=>e.exerciseId===selectedExercise.exerciseId&&e.exerciseName===row.name&&!e.timedMode)===true
+              &&trackSets[makeSessionKey(row.date,row.name)]?.some(set=>set.id===row.historySetId&&set.completed)===true}
+          :undefined}
         exerciseShell={reviewReturn==="exercise"&&reviewExercise?renderExerciseHeader("log"):undefined}
         onTrack={reviewReturn==="exercise"?()=>setMode("exercise"):undefined}
         onNativeStrengthEdit={async change=>{

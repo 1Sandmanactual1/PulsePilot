@@ -810,6 +810,8 @@ function GuestScreen() {
       {mode === "calendar" ? <WorkoutBrowser goalScope="guest" rows={browseRows} initialDate={date} initialReviewDate={reviewDate} initialExercise={reviewExercise}
         incomplete={readStatus!=="ready"||browseIncomplete}
         manualTimedDistance={returnTo==="exercise"&&currentTimedMode==="distance-time"&&selected?{name:selected.name,unit:MANUAL_TIMED_DISTANCE_UNIT}:undefined}
+        manualHistoryIdentity={returnTo==="exercise"&&selected&&!currentTimedMode?{id:selected.id,name:selected.name,
+          matches:row=>row.exerciseIdentity===selected.id&&row.name===selected.name}:undefined}
         exerciseShell={returnTo==="exercise"&&reviewExercise?exerciseHeader():undefined}
         onTrack={returnTo==="exercise"?()=>go("exercise"):undefined}
         onNativeStrengthEdit={async change=>{
