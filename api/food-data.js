@@ -33,6 +33,10 @@ function parseInput(raw) {
 const product = row => ({
   fdcId: row.id, description: row.description, brand: row.brand, barcode: row.barcode,
   market: "United States", published: row.published,
+  ...(typeof row.amount === "number" && Number.isFinite(row.amount) && row.amount > 0 &&
+    typeof row.unit === "string" && row.unit.trim() && typeof row.calories === "number" &&
+    Number.isFinite(row.calories) && row.calories >= 0 && row.calories <= 100000
+    ? { summary: { serving: `${row.amount} ${row.unit}`, calories: row.calories } } : {}),
 });
 
 function createHandler({ dbPath = join(__dirname, "..", "server-data", "usda-branded.sqlite") } = {}) {
@@ -43,8 +47,8 @@ function createHandler({ dbPath = join(__dirname, "..", "server-data", "usda-bra
       try {
         queries = {
           label: db.prepare("SELECT id,description,brand,barcode,published,amount,unit,calories,protein,carbohydrates,fat FROM products WHERE id=?"),
-          barcode: db.prepare("SELECT id,description,brand,barcode,published FROM products WHERE barcode=?"),
-          search: db.prepare("SELECT p.id,p.description,p.brand,p.barcode,p.published FROM search JOIN products AS p ON p.id=search.rowid WHERE search MATCH ? ORDER BY search.rank LIMIT ?"),
+          barcode: db.prepare("SELECT id,description,brand,barcode,published,amount,unit,calories FROM products WHERE barcode=? LIMIT ?"),
+          search: db.prepare("SELECT p.id,p.description,p.brand,p.barcode,p.published,p.amount,p.unit,p.calories FROM search JOIN products AS p ON p.id=search.rowid WHERE search MATCH ? ORDER BY search.rank LIMIT ?"),
         };
       } catch (error) { db.close(); throw error; }
     }
@@ -62,7 +66,7 @@ function createHandler({ dbPath = join(__dirname, "..", "server-data", "usda-bra
     try {
       const q = prepared();
       if (input.action !== "label") {
-        const rows = input.action === "barcode" ? q.barcode.all(input.barcode) : q.search.all(input.match, MAX_RESULTS);
+        const rows = input.action === "barcode" ? q.barcode.all(input.barcode, MAX_RESULTS) : q.search.all(input.match, MAX_RESULTS);
         return res.status(200).json({ products: rows.map(product), snapshotDate: SNAPSHOT_DATE });
       }
       const row = q.label.get(input.fdcId);

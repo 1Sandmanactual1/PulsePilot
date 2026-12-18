@@ -5,13 +5,14 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
+import { FoodPicker } from "@/components/FoodPicker";
 import { BrandedFoodLookup } from "@/components/BrandedFoodLookup";
 import { DefinedPanel } from "@/components/DefinedPanel";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
 import { accountFoodsForDay, diaryMeals, firstDiaryDay, isDiaryDay, mealLabel } from "@/lib/diary-meals";
 import { labelGuestDay, localDay, stepGuestDay } from "@/lib/guest-workout";
-import { parseFoodFields } from "@/lib/guest-food";
+import { parseFoodFields, type FoodStrings } from "@/lib/guest-food";
 import { getFatLossGoalDetails, getGoalLabel, getNutritionTargetsForGoal } from "@/lib/coaching";
 import { useAppState } from "@/providers/AppStateProvider";
 import { colors, radius, spacing } from "@/theme/theme";
@@ -43,6 +44,10 @@ type FoodForm = {
   carbsGrams: string;
   fatGrams: string;
 };
+
+function toPickerFood(row: Pick<NutritionFoodEntry,"id"|"name"|"calories"|"proteinGrams"|"carbsGrams"|"fatGrams">) {
+  return {id:row.id,name:row.name,amounts:{calories:row.calories,protein:row.proteinGrams,carbohydrates:row.carbsGrams,fat:row.fatGrams}};
+}
 
 const emptyForm: FoodForm = {
   name: "",
@@ -282,9 +287,9 @@ export default function NutritionScreen() {
     setWeightDraft(String(profile.currentWeightLb));
   }, [profile.currentWeightLb]);
 
-  async function handleAddFood() {
-    const name = form.name.trim();
-    const amounts = parseFoodFields({
+  async function handleAddFood(picked?: {name: string; fields: FoodStrings}) {
+    const name = (picked?.name ?? form.name).trim();
+    const amounts = parseFoodFields(picked?.fields ?? {
       calories: form.calories, protein: form.proteinGrams, carbohydrates: form.carbsGrams, fat: form.fatGrams
     });
     if (!name || !amounts) {
@@ -369,9 +374,11 @@ export default function NutritionScreen() {
             </View>
           </View>
   );
-  const renderFoodForm = () => <>
-        <Text style={styles.cardTitle}>Log food in PulsePilot</Text>
-        <Text style={styles.body}>Logging to {mealLabel(form.meal)} on {labelGuestDay(date)}</Text>
+  const renderFoodForm = (inPicker = false) => <>
+        {!inPicker ? <>
+          <Text style={styles.cardTitle}>Log food in PulsePilot</Text>
+          <Text style={styles.body}>Logging to {mealLabel(form.meal)} on {labelGuestDay(date)}</Text>
+        </> : null}
         {!logAnchor ? <View style={styles.segmentRow}>
           {diaryMeals.map(({value, label}) => (
             <Pressable key={value} accessibilityRole="button" accessibilityLabel={label}
@@ -382,7 +389,7 @@ export default function NutritionScreen() {
             </Pressable>
           ))}
         </View> : null}
-        {Platform.OS === "web" ? <BrandedFoodLookup key={date + lookupKey} disabled={saving || loading} initiallyOpen={Boolean(logAnchor)}
+        {!inPicker && Platform.OS === "web" ? <BrandedFoodLookup key={date + lookupKey} disabled={saving || loading} initiallyOpen={Boolean(logAnchor)}
           onOpen={lockDraft} onApply={(name, amounts) => reviseFood({
             name,calories:amounts.calories,proteinGrams:amounts.protein,carbsGrams:amounts.carbohydrates,fatGrams:amounts.fat
           })}/> : null}
@@ -441,13 +448,13 @@ export default function NutritionScreen() {
             value={form.fatGrams}
           />
         </View>
-        <Pressable accessibilityRole="button" disabled={saving || loading} onPress={handleAddFood} style={styles.addButton}>
+        <Pressable accessibilityRole="button" disabled={saving || loading} onPress={() => void handleAddFood()} style={styles.addButton}>
           <Text style={styles.addButtonText}>{saving ? "Saving…" : "Add food entry"}</Text>
         </Pressable>
-        <Pressable accessibilityRole="button" disabled={saving}
+        {!inPicker ? <Pressable accessibilityRole="button" disabled={saving}
           onPress={() => { clearFood(); setFoodNotice(""); }} style={styles.smallAction}>
           <Text style={styles.smallActionText}>Cancel food entry</Text>
-        </Pressable>
+        </Pressable> : null}
         {foodNotice ? <Text accessibilityLiveRegion="polite" style={styles.body}>{foodNotice}</Text> : null}
   </>;
 
@@ -517,7 +524,6 @@ export default function NutritionScreen() {
               <Text style={styles.smallActionText}>Log food</Text>
             </Pressable>}
           </View>
-          {composing ? renderFoodForm() : null}
           {rows.map(renderFoodRow)}
         </DefinedPanel>;
       })}
@@ -964,6 +970,15 @@ export default function NutritionScreen() {
       </> : null}
       </>}
       </FitSwipeDay>
+      {showFoodForm && logAnchor && draftDay ? <FoodPicker key={draftDay + ":" + logAnchor + ":" + lookupKey}
+        busy={saving} disabled={loading} destination={`Logging to ${mealLabel(logAnchor)} on ${labelGuestDay(draftDay)}`}
+        recent={foodLog.filter(row => !row.id.startsWith("meal-total:") && isDiaryDay(row.recordedOn, today))
+          .slice().sort((a,b)=>(b.recordedOn ?? "").localeCompare(a.recordedOn ?? "")).slice(0,120)
+          .map(toPickerFood)}
+        saved={savedFoods.map(toPickerFood)} error={foodNotice}
+        manual={renderFoodForm(true)} onManual={lockDraft}
+        onClose={() => { clearFood(); setFoodNotice(""); }}
+        onSave={(name,fields) => void handleAddFood({name,fields})}/> : null}
     </ScreenContainer>
   );
 }

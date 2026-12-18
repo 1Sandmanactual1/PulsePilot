@@ -7,6 +7,7 @@ export type LabelProduct = {
   barcode: string;
   market: string;
   published: string;
+  summary?: {serving: string; calories: number};
 };
 export type BrandedFoodLabel = LabelProduct & { serving: string; nutrients: FoodNumbers | null };
 
@@ -16,6 +17,13 @@ export function isProduct(value: unknown): value is LabelProduct {
   return typeof row.fdcId === "number" && Number.isSafeInteger(row.fdcId) && row.fdcId > 0 &&
     typeof row.description === "string" && row.description.trim().length > 0 &&
     [row.brand, row.barcode, row.market, row.published].every((item) => typeof item === "string");
+}
+
+export function searchSummary(value: unknown): LabelProduct["summary"] {
+  if (!value || typeof value !== "object") return undefined;
+  const {serving, calories} = value as NonNullable<LabelProduct["summary"]>;
+  return typeof serving === "string" && Boolean(serving.trim()) && typeof calories === "number" &&
+    Number.isFinite(calories) && calories >= 0 && calories <= 100000 ? {serving, calories} : undefined;
 }
 
 export function isFoodLabel(value: unknown): value is BrandedFoodLabel {

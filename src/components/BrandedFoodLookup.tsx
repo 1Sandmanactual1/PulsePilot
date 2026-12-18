@@ -11,13 +11,13 @@ class LookupFailure extends Error {
   constructor(readonly status: number) { super("Food lookup did not return a label"); }
 }
 
-async function lookup(input: { action: "search"; query: string } | { action: "label"; fdcId: number }, signal: AbortSignal) {
+export async function lookup(input: { action: "search"; query: string } | { action: "label"; fdcId: number }, signal: AbortSignal) {
   const response = await fetch("/api/food-data", { method: "POST", credentials: "same-origin", signal,
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
   if (!response.ok) throw new LookupFailure(response.status);
   return await response.json() as unknown;
 }
-const errorMessage = (error: unknown) => error instanceof LookupFailure && error.status === 429
+export const errorMessage = (error: unknown) => error instanceof LookupFailure && error.status === 429
   ? "Packaged-food lookup is busy. You can still enter the label manually."
   : error instanceof LookupFailure && error.status === 400 ? "Try a brand, a product name, or a full barcode. You can also enter the label manually."
   : "Packaged-food lookup is unavailable. You can still enter the label manually.";

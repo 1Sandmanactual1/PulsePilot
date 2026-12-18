@@ -1,0 +1,166 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { errorMessage, lookup } from "./BrandedFoodLookup";
+import { useGuestAppearance } from "./GuestAppearance";
+import { GuestText as Text } from "./GuestFrame";
+import { isFoodLabel, isProduct, portionTotals, searchSummary, type BrandedFoodLabel, type LabelProduct } from "../lib/branded-food-label";
+import { type FoodNumbers, type FoodStrings } from "../lib/guest-food";
+
+export type PickerFood = { id: string; name: string; amounts: FoodNumbers };
+type Serving = { label: string; name: string; detail: string; nutrients: FoodNumbers | null };
+type Tab = "Search" | "Recent" | "Saved foods";
+type Props = {
+  busy: boolean;
+  disabled?: boolean;
+  destination: string;
+  recent: PickerFood[];
+  saved?: PickerFood[];
+  error: string;
+  manual: ReactNode;
+  onManual: () => void;
+  onClose: () => void;
+  onSave: (name: string, amounts: FoodStrings) => void;
+};
+
+const fmt = new Intl.NumberFormat(undefined, {maximumFractionDigits: 3});
+function uniqueRecent(rows: PickerFood[]) {
+  const seen = new Set<string>();
+  return rows.filter(row => {
+    if (!row.name.trim() || !portionTotals(row.amounts, "1")) return false;
+    const key = [row.name.trim().toLowerCase(), ...Object.values(row.amounts)].join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 16);
+}
+function fromLabel(row: BrandedFoodLabel): Serving {
+  return { name: [row.brand,row.description].filter(Boolean).join(" · ").slice(0,120),
+    label: row.serving, detail: "USDA FoodData Central · packaged-food label", nutrients: row.nutrients };
+}
+
+export function FoodPicker({busy,disabled=false,destination,recent,saved,error,manual,onManual,onClose,onSave}:Props) {
+  const {colors} = useGuestAppearance();
+  const [tab,setTab]=useState<Tab>(Platform.OS==="web" ? "Search" : "Recent");
+  const [query,setQuery]=useState("");
+  const [results,setResults]=useState<LabelProduct[]>([]);
+  const [detail,setDetail]=useState<Serving>();
+  const [amount,setAmount]=useState("1");
+  const [pending,setPending]=useState(false);
+  const [notice,setNotice]=useState("");
+  const [isManual,setIsManual]=useState(false);
+  const request = useRef<AbortController | null>(null);
+  const scroll = useRef<ScrollView>(null);
+  const blocked=busy||disabled;
+  useEffect(()=>()=>request.current?.abort(),[]);
+  function abort() {request.current?.abort();request.current=null;setPending(false);}
+  function backOrClose() {
+    if(busy)return;
+    if(detail){setDetail(undefined);setNotice("");return;}
+    onClose();
+  }
+  function chooseTab(next:Tab) {
+    abort();setTab(next);setNotice("");setDetail(undefined);
+  }
+  async function run(work: (signal: AbortSignal) => Promise<unknown>, apply:(value:unknown)=>void) {
+    abort();setPending(true);setNotice("");
+    const active = new AbortController(); request.current=active;
+    try { const value=await work(active.signal); if(request.current===active)apply(value); }
+    catch(e) { if(request.current===active)setNotice(errorMessage(e)); }
+    finally { if(request.current===active){request.current=null;setPending(false);} }
+  }
+  function search() {
+    if(blocked||pending)return;
+    const term=query.trim();
+    if(term.length<3){setNotice("Enter at least three characters or a full barcode.");return;}
+    setResults([]);
+    void run(signal=>lookup({action:"search",query:term},signal), payload=>{
+      if(!payload||typeof payload!=="object"||!("products" in payload)||!Array.isArray(payload.products))throw Error();
+      const rows=payload.products.filter(isProduct).slice(0,8);
+      setResults(rows);
+      if(!rows.length)setNotice("No matching packaged foods. Try a different name, or enter your food manually.");
+    });
+  }
+  function select(value:Serving) {
+    setAmount("1");setDetail(value);setNotice("");scroll.current?.scrollTo({y:0,animated:false});
+  }
+  function selectLabel(row:LabelProduct) {
+    if(blocked||pending)return;
+    void run(signal=>lookup({action:"label",fdcId:row.fdcId},signal), p=>{
+      if(!p||typeof p!=="object"||!("label" in p)||!isFoodLabel(p.label)||p.label.fdcId!==row.fdcId)throw Error();
+      select(fromLabel(p.label));
+    });
+  }
+  function enterManually() {
+    abort(); setDetail(undefined); setNotice(""); onManual(); setIsManual(true);
+  }
+  const key=(label:string,action:()=>void, selected=false, inactive=false)=>
+    <Pressable accessibilityRole="button" accessibilityState={{disabled:inactive,selected}}
+      disabled={inactive} onPress={action} style={[css.button,{backgroundColor:selected?colors.text:colors.surfaceMuted,borderColor:colors.border,opacity:inactive ? 0.5 : 1}]}>
+      <Text style={{color:selected?colors.surface:colors.text,fontWeight:"700"}}>{label}</Text>
+    </Pressable>;
+  const item=(id:string,name:string,meta:string,action:()=>void)=>
+    <Pressable key={id} accessibilityRole="button" disabled={blocked||pending}
+      onPress={action} style={[css.result,{borderColor:colors.border,backgroundColor:colors.surfaceMuted}]}>
+      <Text style={css.title}>{name}</Text>{meta?<Text style={{color:colors.muted}}>{meta}</Text>:null}
+    </Pressable>;
+  const tabs:Tab[] = [...(Platform.OS==="web"?["Search" as const]:[]),"Recent",...(saved?["Saved foods" as const]:[])];
+  const totals=detail?portionTotals(detail.nutrients,amount):null;
+  const rows=tab==="Recent"?uniqueRecent(recent):uniqueRecent(saved??[]);
+  const input=[css.input,{borderColor:colors.border,color:colors.text,backgroundColor:colors.surface}];
+
+  return <Modal visible animationType="none" onRequestClose={backOrClose}>
+    <SafeAreaView style={{flex:1,backgroundColor:colors.surface}}>
+      <ScrollView ref={scroll} contentContainerStyle={css.wrap} keyboardShouldPersistTaps="handled">
+        <View style={css.row}>
+          {detail?key("Back to food results",backOrClose,false,busy):key("Cancel food entry",onClose,false,busy)}
+        </View>
+        <Text accessibilityRole="header" style={css.heading}>{isManual?"Enter food manually":detail?"Serving details":"Find a food"}</Text>
+        <Text style={{color:colors.muted}}>{destination}</Text>
+        {isManual ? manual : detail ? <>
+          <Text accessibilityRole="header" style={css.title}>{detail.name}</Text>
+          <Text style={{color:colors.muted}}>{detail.detail}</Text>
+          {detail.nutrients ? <>
+            <Text>One portion: {detail.label}</Text>
+            <Text>Number of portions</Text>
+            <TextInput accessibilityLabel="Number of portions" value={amount} onChangeText={setAmount}
+              style={input} editable={!blocked} keyboardType="decimal-pad" maxLength={7}/>
+            <Text accessibilityLiveRegion="polite">{totals ?
+              `${totals.calories} kcal · ${totals.protein} g protein · ${totals.carbohydrates} g carbs · ${totals.fat} g fat` :
+              "Enter a positive amount up to 100 portions, with up to three decimal places."}</Text>
+            {key(busy?"Adding…":"Add food to diary",()=>{if(totals&&!blocked)onSave(detail.name,totals);},true,!totals||blocked)}
+          </>:<Text>This label does not provide all four usable serving values. Check the package and enter it manually.</Text>}
+          {key("Enter manually",enterManually,false,busy)}
+          {key("Cancel food entry",onClose,false,busy)}
+        </>:<>
+          <View style={css.row}>{tabs.map(v=><View key={v}>{key(v,()=>chooseTab(v),v===tab,blocked)}</View>)}</View>
+          {tab==="Search"?<>
+            <TextInput accessibilityLabel="Search food name, brand, or barcode" placeholder="Food, brand, or barcode"
+              placeholderTextColor={colors.muted} value={query} onChangeText={value=>{abort();setResults([]);setNotice("");setQuery(value);}}
+              style={input} maxLength={80} editable={!blocked} returnKeyType="search" onSubmitEditing={search}/>
+            {key(pending?"Searching…":"Search foods",search,true,blocked||pending)}
+            <Text style={{color:colors.muted}}>USDA packaged foods. If you can’t find a match, use manual entry.</Text>
+            {results.map(row=>{const summary=searchSummary(row.summary); return item(String(row.fdcId),row.description,
+              [row.brand||"Brand not listed",summary?`${summary.serving} · ${fmt.format(summary.calories)} kcal` : "Serving details on selection"].join(" · "),()=>selectLabel(row));})}
+          </>:<>
+            {!rows.length?<Text style={{color:colors.muted}}>{tab==="Recent"?"No individual foods have been logged yet.":"No saved foods yet."}</Text>:null}
+            {rows.map(row=>item(row.id,row.name,`${fmt.format(row.amounts.calories)} kcal per ${tab==="Recent"?"previously logged portion":"saved portion"}`,
+              ()=>select({name:row.name,label:tab==="Recent"?"previously logged portion":"saved portion",
+                detail:tab==="Recent"?"From your own food diary":"From your saved foods",nutrients:row.amounts})))}
+          </>}
+          {key("Enter manually",enterManually,false,busy)}
+        </>}
+        {notice?<Text accessibilityLiveRegion="polite">{notice}</Text>:null}
+        {!isManual&&error?<Text accessibilityLiveRegion="polite" accessibilityRole="alert">{error}</Text>:null}
+      </ScrollView>
+    </SafeAreaView>
+  </Modal>;
+}
+
+const css=StyleSheet.create({
+  wrap:{gap:13,padding:16,paddingBottom:40,width:"100%",maxWidth:640,alignSelf:"center"},
+  row:{flexDirection:"row",flexWrap:"wrap",gap:8},
+  button:{borderWidth:1,minHeight:44,paddingVertical:10,paddingHorizontal:12,borderRadius:8,justifyContent:"center"},
+  input:{minHeight:46,borderWidth:1,borderRadius:8,padding:11,fontSize:16,width:"100%"},
+  result:{gap:4,minHeight:52,borderWidth:1,borderRadius:8,padding:12},
+  heading:{fontSize:25,fontWeight:"800"},title:{fontSize:16,fontWeight:"700"}
+});
