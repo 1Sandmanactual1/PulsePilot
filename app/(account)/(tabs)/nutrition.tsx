@@ -59,12 +59,17 @@ export default function NutritionScreen() {
   const handledVisit = useRef<string | undefined>(undefined);
   const quickHandled = useRef<string | undefined>(undefined);
   const nameInput = useRef<TextInput>(null);
+  const [showFoodForm, setShowFoodForm] = useState(Boolean(quick));
+  const [logAnchor, setLogAnchor] = useState<FoodForm["meal"]>();
   useEffect(() => {
     if (typeof quick === "string" && quickHandled.current !== quick) {
       quickHandled.current = quick;
-      nameInput.current?.focus();
+      setShowFoodForm(true);
     }
   }, [quick]);
+  useEffect(() => {
+    if (showFoodForm && quick && !logAnchor) nameInput.current?.focus();
+  }, [showFoodForm, quick, logAnchor]);
   const {
     loading,
     profile,
@@ -111,7 +116,7 @@ export default function NutritionScreen() {
   mealOnlyRef.current=!!draftDay&&!manualFoodDraft;
   useFocusEffect(useCallback(()=>()=> {
     if(!mealOnlyRef.current||pendingWrite.current)return;
-    setForm(emptyForm);setDraftDay("");
+    setForm(emptyForm);setDraftDay("");setShowFoodForm(false);setLogAnchor(undefined);
   },[]));
   useFocusEffect(useCallback(() => {
     if (!visit || handledVisit.current === visit || dateLocked) return;
@@ -169,7 +174,18 @@ export default function NutritionScreen() {
     setForm((current) => ({ ...current, ...patch }));
   }
 
+  function openMealLog(meal: FoodForm["meal"]) {
+    if (dateLocked || loading || pendingWrite.current) return;
+    setLogAnchor(meal);
+    chooseDraftMeal(meal);
+    setFoodNotice("");
+    setBarcodeMessage(null);
+    setShowFoodForm(true);
+  }
+
   function clearFood() {
+    setShowFoodForm(false);
+    setLogAnchor(undefined);
     setForm(emptyForm);
     setDraftDay("");
     setManualFoodDraft(false);
@@ -334,81 +350,29 @@ export default function NutritionScreen() {
     setRecipeName("");
   }
 
-  return (
-    <ScreenContainer>
-      <FitSwipeDay testID="account-diary-day-swipe" gap={spacing.md} enabled={!dateLocked}
-        previous={() => selectDate(stepGuestDay(date, -1))} next={() => selectDate(stepGuestDay(date, 1))}>
-      <SectionHeader
-        eyebrow="Nutrition"
-        title="Food diary"
-        description="Choose a day and meal, then log what you ate."
-      />
-
-      <DefinedPanel>
-        <Text accessibilityRole="header" style={styles.cardTitle}>Diary date</Text>
-        <Text accessibilityLiveRegion="polite" style={styles.body}>{date === today ? "Today · " : ""}{labelGuestDay(date)}</Text>
-        <View style={styles.segmentRow}>
-          {([
-            ["Previous day", () => selectDate(stepGuestDay(date, -1)), date <= firstDiaryDay],
-            ["Today", () => selectDate(localDay()), date === today],
-            ["Next day", () => selectDate(stepGuestDay(date, 1)), date >= "2099-12-31"]
-          ] as const).map(([label, action, unavailable]) => (
-            <Pressable key={label} accessibilityRole="button" disabled={dateLocked || unavailable} onPress={action}
-              style={[styles.smallAction, (dateLocked || unavailable) && styles.disabled]}>
-              <Text style={styles.smallActionText}>{label}</Text>
-            </Pressable>
-          ))}
-        </View>
-        {Platform.OS === "web" ? createElement("input", {
-          type: "date", "aria-label": "Choose diary date", value: date, min: firstDiaryDay, max: "2099-12-31", disabled: dateLocked,
-          onChange: (event: { currentTarget: { value: string } }) => selectDate(event.currentTarget.value),
-          style: { minHeight: 44, width: "100%", boxSizing: "border-box", padding: 8, color: colors.text,
-            background: colors.surface, border: "1px solid " + colors.border, borderRadius: 8, colorScheme: "dark" }
-        }) : null}
-        {draftDay ? <Text style={styles.body}>Save or cancel your food entry to change dates.</Text> : null}
-        <Pressable accessibilityRole="button" accessibilityLabel="View nutrition report" disabled={dateLocked || future}
-          onPress={() => router.push({ pathname: "/insights", params: { day: date } })}
-          style={[styles.reportLink, dateLocked && styles.disabled]}>
-          <Text style={styles.reportLinkText}>View nutrition report</Text>
-        </Pressable>
-      </DefinedPanel>
-      {future ? <DefinedPanel><Text style={styles.body}>Future date. Food can be logged on today or a past date.</Text></DefinedPanel> : <>
-
-      <DefinedPanel>
-        <Text style={styles.cardTitle}>Logged intake vs current targets</Text>
-        {!dayFoods.length ? <Text style={styles.helper}>{loading ? "Loading the diary…" : "No entries for this date. Unlogged intake is unknown."}</Text> : <>
-        <MacroBar label="Calories" current={dayTotals.calories} target={nutritionTargets.calories} suffix="" />
-        <MacroBar label="Protein" current={dayTotals.protein} target={nutritionTargets.proteinGrams} suffix=" g" />
-        <MacroBar label="Carbs" current={dayTotals.carbs} target={nutritionTargets.carbsGrams} suffix=" g" />
-        <MacroBar label="Fat" current={dayTotals.fat} target={nutritionTargets.fatGrams} suffix=" g" />
-        </>}
-      </DefinedPanel>
-
-      {Platform.OS !== "web" ? (
-      <DefinedPanel>
-        <Text style={styles.cardTitle}>Barcode quick add</Text>
-        <Text style={styles.body}>
-          This is the first built-in barcode flow. For now, PulsePilot matches against its own barcode library and can
-          learn new foods through manual logging plus saved favorites.
-        </Text>
-        <TextInput
-          onChangeText={setBarcodeDraft}
-          placeholder="Enter barcode number"
-          placeholderTextColor={colors.muted}
-          style={styles.fullInput}
-          value={barcodeDraft}
-        />
-        <Pressable onPress={handleBarcodeLookup} disabled={manualFoodDraft || saving || loading} style={styles.addButton}>
-          <Text style={styles.addButtonText}>Lookup barcode</Text>
-        </Pressable>
-        {barcodeMessage ? <Text style={styles.helper}>{barcodeMessage}</Text> : null}
-      </DefinedPanel>
-      ) : null}
-
-      <DefinedPanel>
+  const unassignedRows = dayFoods.filter((entry) => !diaryMeals.some(({value}) => value === entry.meal));
+  const renderFoodRow = (entry: typeof dayFoods[number]) => (
+          <View key={entry.id} style={styles.foodRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.foodName}>{entry.name}</Text>
+              <Text style={styles.foodMeta}>
+                {entry.meal} · {entry.calories} cal · P {entry.proteinGrams} / C {entry.carbsGrams} / F {entry.fatGrams}
+              </Text>
+            </View>
+            <View style={styles.actionGroup}>
+              {!entry.id.startsWith("meal-total:") ? <Pressable onPress={() => saveCurrentFoodAsFavorite(entry.id)} style={styles.smallAction}>
+                <Text style={styles.smallActionText}>Save food</Text>
+              </Pressable> : null}
+              <Pressable disabled={saving || loading} onPress={() => void writeDiary(() => removeFoodLogEntry(entry.id), "Food removed from this date.")} style={styles.removeButton}>
+                <Text style={styles.removeButtonText}>Remove</Text>
+              </Pressable>
+            </View>
+          </View>
+  );
+  const renderFoodForm = () => <>
         <Text style={styles.cardTitle}>Log food in PulsePilot</Text>
         <Text style={styles.body}>Logging to {mealLabel(form.meal)} on {labelGuestDay(date)}</Text>
-        <View style={styles.segmentRow}>
+        {!logAnchor ? <View style={styles.segmentRow}>
           {diaryMeals.map(({value, label}) => (
             <Pressable key={value} accessibilityRole="button" accessibilityLabel={label}
               accessibilityState={{ selected: form.meal === value, disabled: saving }} aria-pressed={form.meal === value}
@@ -417,8 +381,8 @@ export default function NutritionScreen() {
               <Text style={[styles.segmentText, form.meal === value && styles.segmentTextActive]}>{label}</Text>
             </Pressable>
           ))}
-        </View>
-        {Platform.OS === "web" ? <BrandedFoodLookup key={date + lookupKey} disabled={saving || loading}
+        </View> : null}
+        {Platform.OS === "web" ? <BrandedFoodLookup key={date + lookupKey} disabled={saving || loading} initiallyOpen={Boolean(logAnchor)}
           onOpen={lockDraft} onApply={(name, amounts) => reviseFood({
             name,calories:amounts.calories,proteinGrams:amounts.protein,carbsGrams:amounts.carbohydrates,fatGrams:amounts.fat
           })}/> : null}
@@ -480,34 +444,108 @@ export default function NutritionScreen() {
         <Pressable accessibilityRole="button" disabled={saving || loading} onPress={handleAddFood} style={styles.addButton}>
           <Text style={styles.addButtonText}>{saving ? "Saving…" : "Add food entry"}</Text>
         </Pressable>
-        {draftDay ? <Pressable accessibilityRole="button" disabled={saving}
+        <Pressable accessibilityRole="button" disabled={saving}
           onPress={() => { clearFood(); setFoodNotice(""); }} style={styles.smallAction}>
           <Text style={styles.smallActionText}>Cancel food entry</Text>
-        </Pressable> : null}
+        </Pressable>
         {foodNotice ? <Text accessibilityLiveRegion="polite" style={styles.body}>{foodNotice}</Text> : null}
-      </DefinedPanel>
+  </>;
+
+  return (
+    <ScreenContainer>
+      <FitSwipeDay testID="account-diary-day-swipe" gap={spacing.md} enabled={!dateLocked}
+        previous={() => selectDate(stepGuestDay(date, -1))} next={() => selectDate(stepGuestDay(date, 1))}>
+      <SectionHeader
+        eyebrow="Nutrition"
+        title="Food diary"
+        description="Choose a day and meal, then log what you ate."
+      />
 
       <DefinedPanel>
-        <Text accessibilityRole="header" style={styles.cardTitle}>Foods logged for {labelGuestDay(date)}</Text>
-        {dayFoods.map((entry) => (
-          <View key={entry.id} style={styles.foodRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.foodName}>{entry.name}</Text>
-              <Text style={styles.foodMeta}>
-                {entry.meal} · {entry.calories} cal · P {entry.proteinGrams} / C {entry.carbsGrams} / F {entry.fatGrams}
-              </Text>
-            </View>
-            <View style={styles.actionGroup}>
-              {!entry.id.startsWith("meal-total:") ? <Pressable onPress={() => saveCurrentFoodAsFavorite(entry.id)} style={styles.smallAction}>
-                <Text style={styles.smallActionText}>Save food</Text>
-              </Pressable> : null}
-              <Pressable disabled={saving || loading} onPress={() => void writeDiary(() => removeFoodLogEntry(entry.id), "Food removed from this date.")} style={styles.removeButton}>
-                <Text style={styles.removeButtonText}>Remove</Text>
-              </Pressable>
-            </View>
-          </View>
-        ))}
+        <Text accessibilityRole="header" style={styles.cardTitle}>Diary date</Text>
+        <Text accessibilityLiveRegion="polite" style={styles.body}>{date === today ? "Today · " : ""}{labelGuestDay(date)}</Text>
+        <View style={styles.segmentRow}>
+          {([
+            ["Previous day", () => selectDate(stepGuestDay(date, -1)), date <= firstDiaryDay],
+            ["Today", () => selectDate(localDay()), date === today],
+            ["Next day", () => selectDate(stepGuestDay(date, 1)), date >= "2099-12-31"]
+          ] as const).map(([label, action, unavailable]) => (
+            <Pressable key={label} accessibilityRole="button" disabled={dateLocked || unavailable} onPress={action}
+              style={[styles.smallAction, (dateLocked || unavailable) && styles.disabled]}>
+              <Text style={styles.smallActionText}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {Platform.OS === "web" ? createElement("input", {
+          type: "date", "aria-label": "Choose diary date", value: date, min: firstDiaryDay, max: "2099-12-31", disabled: dateLocked,
+          onChange: (event: { currentTarget: { value: string } }) => selectDate(event.currentTarget.value),
+          style: { minHeight: 44, width: "100%", boxSizing: "border-box", padding: 8, color: colors.text,
+            background: colors.surface, border: "1px solid " + colors.border, borderRadius: 8, colorScheme: "dark" }
+        }) : null}
+        {draftDay ? <Text style={styles.body}>Save or cancel your food entry to change dates.</Text> : null}
+        <Pressable accessibilityRole="button" accessibilityLabel="View nutrition report" disabled={dateLocked || future}
+          onPress={() => router.push({ pathname: "/insights", params: { day: date } })}
+          style={[styles.reportLink, dateLocked && styles.disabled]}>
+          <Text style={styles.reportLinkText}>View nutrition report</Text>
+        </Pressable>
       </DefinedPanel>
+      {future ? <DefinedPanel><Text style={styles.body}>Future date. Food can be logged on today or a past date.</Text></DefinedPanel> : <>
+
+      <DefinedPanel>
+        <Text style={styles.cardTitle}>Logged intake vs current targets</Text>
+        {!dayFoods.length ? <Text style={styles.helper}>{loading ? "Loading the diary…" : "No entries for this date. Unlogged intake is unknown."}</Text> : <>
+        <MacroBar label="Calories" current={dayTotals.calories} target={nutritionTargets.calories} suffix="" />
+        <MacroBar label="Protein" current={dayTotals.protein} target={nutritionTargets.proteinGrams} suffix=" g" />
+        <MacroBar label="Carbs" current={dayTotals.carbs} target={nutritionTargets.carbsGrams} suffix=" g" />
+        <MacroBar label="Fat" current={dayTotals.fat} target={nutritionTargets.fatGrams} suffix=" g" />
+        </>}
+      </DefinedPanel>
+
+      {!showFoodForm && foodNotice ? <Text accessibilityLiveRegion="polite" style={styles.body}>{foodNotice}</Text> : null}
+      {showFoodForm && !logAnchor ? <DefinedPanel>{renderFoodForm()}</DefinedPanel> : null}
+
+      {diaryMeals.map(({value, label}) => {
+        const mealName = value === "snack" ? "Snacks" : label;
+        const rows = dayFoods.filter((entry) => entry.meal === value);
+        const composing = showFoodForm && logAnchor === value;
+        return <DefinedPanel key={value}>
+          <View style={[styles.segmentRow, { justifyContent: "space-between" }]}>
+            <Text accessibilityRole="header" style={styles.cardTitle}>{mealName}</Text>
+            {composing ? null : <Pressable accessibilityRole="button" accessibilityLabel={`Log food for ${mealName}`}
+              disabled={dateLocked || loading} onPress={() => openMealLog(value)}
+              style={[styles.smallAction, (dateLocked || loading) && styles.disabled]}>
+              <Text style={styles.smallActionText}>Log food</Text>
+            </Pressable>}
+          </View>
+          {composing ? renderFoodForm() : null}
+          {rows.map(renderFoodRow)}
+        </DefinedPanel>;
+      })}
+      {unassignedRows.length ? <DefinedPanel>
+        <Text accessibilityRole="header" style={styles.cardTitle}>Unassigned foods</Text>
+        {unassignedRows.map(renderFoodRow)}
+      </DefinedPanel> : null}
+
+      {Platform.OS !== "web" ? (
+      <DefinedPanel>
+        <Text style={styles.cardTitle}>Barcode quick add</Text>
+        <Text style={styles.body}>
+          This is the first built-in barcode flow. For now, PulsePilot matches against its own barcode library and can
+          learn new foods through manual logging plus saved favorites.
+        </Text>
+        <TextInput
+          onChangeText={setBarcodeDraft}
+          placeholder="Enter barcode number"
+          placeholderTextColor={colors.muted}
+          style={styles.fullInput}
+          value={barcodeDraft}
+        />
+        <Pressable onPress={handleBarcodeLookup} disabled={manualFoodDraft || saving || loading} style={styles.addButton}>
+          <Text style={styles.addButtonText}>Lookup barcode</Text>
+        </Pressable>
+        {barcodeMessage ? <Text style={styles.helper}>{barcodeMessage}</Text> : null}
+      </DefinedPanel>
+      ) : null}
 
       {undatedFoods.length && !loading ? <DefinedPanel>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: showUndated }} aria-expanded={showUndated}

@@ -50,7 +50,7 @@ function wallDay(loggedAt: string) {
   const d = new Date(loggedAt);
   return Number.isFinite(+d) ? localDiaryDay(d) : "";
 }
-async function readManualWeights(owner?: string): Promise<WeightLogEntry[]> {
+export async function readManualWeights(owner?: string): Promise<WeightLogEntry[]> {
   if (!owner) return [];
   const raw = await appStorage.getItem(ownerAppStateKey(owner,"pulsepilot.weight-history"));
   const rows: unknown = raw === null ? [] : JSON.parse(raw);

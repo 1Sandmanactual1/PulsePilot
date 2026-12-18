@@ -1,5 +1,6 @@
 import { FitSwipeDay } from "@/components/FitTrainingShell";
 import { validWorkoutDate } from "@/lib/account-training-days";
+import { useTodayWeight } from "@/lib/today-weight";
 import { useDayWater, waterQuickAddOz } from "@/lib/day-water";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
@@ -39,6 +40,7 @@ function TodayDashboard({ owner, router }: { owner?: string; router: ReturnType<
   const day = chosenDay ?? today;
   const future = day > today;
   const currentDay = day === today;
+  const bodyWeight = useTodayWeight(owner ? { kind: "account", owner } : undefined, day, today);
   const localWater = useDayWater(owner ? {kind:"account",owner} : undefined, day, !!owner && currentDay);
   const [snapshot, setSnapshot] = useState<TodaySnapshot>();
   const [error, setError] = useState(false);
@@ -181,6 +183,13 @@ function TodayDashboard({ owner, router }: { owner?: string; router: ReturnType<
         <Pressable accessibilityRole="button" accessibilityLabel="Next dashboard day" onPress={() => selectDay(stepGuestDay(day, 1))}
           disabled={day >= "2099-12-31" || !dayChangeEnabled} style={styles.dateButton}><Text style={styles.secondaryText}>›</Text></Pressable>
       </View>
+      <DefinedPanel>
+        <View style={styles.headingRow}>
+          <Text accessibilityRole="header" style={styles.cardTitle}>Body weight</Text>
+          {bodyWeight.value ? <Text style={styles.cardTitle}>{bodyWeight.value}</Text> : null}
+        </View>
+        <Text accessibilityLiveRegion="polite" style={styles.body}>{bodyWeight.detail}</Text>
+      </DefinedPanel>
       <DefinedPanel>
         <View style={styles.headingRow}>
           <Text accessibilityRole="header" style={styles.cardTitle}>Device data</Text>

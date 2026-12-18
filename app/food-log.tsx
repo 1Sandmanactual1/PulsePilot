@@ -35,6 +35,7 @@ function GuestFoodLog() {
   const { entry, day: requestedDay, visit } = useLocalSearchParams<{ entry?: string; day?: string; visit?: string }>();
   const handledVisit = useRef<string | undefined>(undefined);
   const [showFoodForm, setShowFoodForm] = useState(() => entry === "food");
+  const [logAnchor, setLogAnchor] = useState<DiaryMeal>();
   const [today, setToday] = useState(() => localDay());
   const [selectedDay, setSelectedDay] = useState<string | null>(() => guestDayParameter(requestedDay));
   const [draftDay, setDraftDay] = useState<string | null>(null);
@@ -109,7 +110,18 @@ function GuestFoodLog() {
     }
   }
 
+  function openMealLog(nextMeal: DiaryMeal) {
+    if (locked || savingRef.current) return;
+    setRemoveId(null);
+    setNotice("");
+    setMeal(nextMeal);
+    setLogAnchor(nextMeal);
+    setDraftDay(date);
+    setShowFoodForm(true);
+  }
+
   function clearFood() {
+    setLogAnchor(undefined);
     setEditId(null);
     setDraftDay(null);
     setName("");
@@ -172,6 +184,7 @@ function GuestFoodLog() {
   }
 
   function editFood(entry: FoodEntry) {
+    setLogAnchor(entry.meal);
     setRemoveId(null);
     setEditId(entry.id);
     setDraftDay(entry.date);
@@ -208,6 +221,49 @@ function GuestFoodLog() {
     });
   }
 
+  const renderFoodRow = (entry: FoodEntry) => <View style={styles.entry} key={entry.id}>
+          <Text style={styles.label}>{entry.name}</Text>
+          <Text style={styles.muted}>{mealLabel(entry.meal)}</Text>
+          <Text>{numberText(entry.calories)} kcal · {numberText(entry.protein)} g protein · {numberText(entry.carbohydrates)} g carbohydrates · {numberText(entry.fat)} g fat</Text>
+          <View style={styles.row}>
+            {!entry.id.startsWith("meal-total:") ? <Action label={`Edit ${entry.name}`} disabled={locked} onPress={() => editFood(entry)} /> : null}
+            <Action label={`Remove ${entry.name}`} disabled={locked} onPress={() => setRemoveId(entry.id)} />
+          </View>
+          {removeId === entry.id ? <View style={styles.row}>
+            <Action label="Cancel removal" disabled={locked} onPress={() => setRemoveId(null)} />
+            <Action label="Confirm removal" disabled={locked} onPress={() => { void save((current) =>
+              current.entries.some((item) => item.id === entry.id && JSON.stringify(item) === JSON.stringify(entry))
+                ? { ...current, entries: current.entries.filter((item) => item.id !== entry.id) } : null,
+              () => { setRemoveId(null); setNotice("Food entry removed."); }); }} />
+          </View> : null}
+        </View>;
+  const renderFoodForm = () => <>
+        <Text accessibilityRole="header" style={styles.heading}>{editId ? "Edit food entry" : "Log a food"}</Text>
+        <Text style={styles.muted}>Enter the totals for the portion eaten, not per serving unless you ate one serving. Enter 0 only if the listed amount is zero.</Text>
+        <Text style={styles.label}>Logging to {mealLabel(meal)} · {labelGuestDay(date)}</Text>
+        {!logAnchor || editId ? <View style={styles.row}>
+          {diaryMeals.map(({value, label}) => <Pressable key={value} accessibilityRole="button" accessibilityLabel={label}
+            accessibilityState={{ selected: meal === value, disabled: saving }} aria-pressed={meal === value}
+            disabled={saving} onPress={() => { setMeal(meal === value ? undefined : value); setDraftDay(date); }}
+            style={[styles.button, meal === value && styles.primary, saving && styles.disabled]}>
+            <Text style={[styles.label, meal === value && styles.inverse]}>{label}</Text>
+          </Pressable>)}
+        </View> : null}
+        {!editId && Platform.OS === "web" ? <BrandedFoodLookup key={date} disabled={saving} initiallyOpen={Boolean(logAnchor)}
+          onOpen={() => setDraftDay(date)} onApply={(label, amounts) => {
+          changeFood(label, amounts);
+          setNotice("Label amounts filled in. Review your portion, then save the food entry.");
+        }} /> : null}
+        <Text style={styles.label}>Food name</Text>
+        <TextInput accessibilityLabel="Food name" value={name} onChangeText={(value) => changeFood(value, fields)}
+          editable={!saving} maxLength={120} placeholderTextColor={colors.muted} placeholder="Name on label or your own description" style={styles.input} />
+        <Nutrients values={fields} onChange={(key, value) => changeFood(name, { ...fields, [key]: value })} saving={saving} />
+        <Action label={editId ? "Update food entry" : "Save food entry"} primary disabled={saving} onPress={saveFood} />
+        <Action label={editId ? "Cancel food edit" : draftDay ? "Clear food inputs" : "Cancel food entry"} disabled={saving}
+          onPress={() => { clearFood(); setShowFoodForm(false); setNotice(""); }} />
+        {notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
+  </>;
+
   return <GuestFrame tab="diary" title="Diary" subtitle="Food log · only the amounts you enter are counted" locked={locked} entryDate={future ? today : date}>
     <FitSwipeDay testID="guest-diary-day-swipe" gap={14} enabled={!locked} previous={() => navigate(-1)} next={() => navigate(1)}>
 
@@ -226,33 +282,8 @@ function GuestFoodLog() {
     {failedRead ? <Text accessibilityRole="alert">Food log could not be read. Nothing was changed. Reload to try again.</Text> : null}
     {!diary && !failedRead ? <Text>Loading the food log…</Text> : null}
     {diary && day ? <>
-      {notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
-      {!editingTargets && !showFoodForm ? <Action label="Log a food" primary onPress={() => { setShowFoodForm(true); setNotice(""); }} /> : null}
-      {!editingTargets && showFoodForm ? <Card>
-        <Text accessibilityRole="header" style={styles.heading}>{editId ? "Edit food entry" : "Log a food"}</Text>
-        <Text style={styles.muted}>Enter the totals for the portion eaten, not per serving unless you ate one serving. Enter 0 only if the listed amount is zero.</Text>
-        <Text style={styles.label}>Logging to {mealLabel(meal)} · {labelGuestDay(date)}</Text>
-        <View style={styles.row}>
-          {diaryMeals.map(({value, label}) => <Pressable key={value} accessibilityRole="button" accessibilityLabel={label}
-            accessibilityState={{ selected: meal === value, disabled: saving }} aria-pressed={meal === value}
-            disabled={saving} onPress={() => { setMeal(meal === value ? undefined : value); setDraftDay(date); }}
-            style={[styles.button, meal === value && styles.primary, saving && styles.disabled]}>
-            <Text style={[styles.label, meal === value && styles.inverse]}>{label}</Text>
-          </Pressable>)}
-        </View>
-        {!editId && Platform.OS === "web" ? <BrandedFoodLookup key={date} disabled={saving}
-          onOpen={() => setDraftDay(date)} onApply={(label, amounts) => {
-          changeFood(label, amounts);
-          setNotice("Label amounts filled in. Review your portion, then save the food entry.");
-        }} /> : null}
-        <Text style={styles.label}>Food name</Text>
-        <TextInput accessibilityLabel="Food name" value={name} onChangeText={(value) => changeFood(value, fields)}
-          editable={!saving} maxLength={120} placeholderTextColor={colors.muted} placeholder="Name on label or your own description" style={styles.input} />
-        <Nutrients values={fields} onChange={(key, value) => changeFood(name, { ...fields, [key]: value })} saving={saving} />
-        <Action label={editId ? "Update food entry" : "Save food entry"} primary disabled={saving} onPress={saveFood} />
-        <Action label={editId ? "Cancel food edit" : draftDay ? "Clear food inputs" : "Cancel food entry"} disabled={saving}
-          onPress={() => { clearFood(); setShowFoodForm(false); setNotice(""); }} />
-      </Card> : null}
+      {!showFoodForm && notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
+      {!editingTargets && showFoodForm && !logAnchor ? <Card>{renderFoodForm()}</Card> : null}
       <Card>
         <View style={styles.sectionBar}>
           <Ionicons name="restaurant-outline" size={22} color={colors.accentDark} />
@@ -266,24 +297,23 @@ function GuestFoodLog() {
         </View>)}
 
       </Card>
-      {day.rows.length ? <Card>
-        <Text accessibilityRole="header" style={styles.heading}>Foods logged for this date</Text>
-        {day.rows.map((entry) => <View style={styles.entry} key={entry.id}>
-          <Text style={styles.label}>{entry.name}</Text>
-          <Text style={styles.muted}>{mealLabel(entry.meal)}</Text>
-          <Text>{numberText(entry.calories)} kcal · {numberText(entry.protein)} g protein · {numberText(entry.carbohydrates)} g carbohydrates · {numberText(entry.fat)} g fat</Text>
-          <View style={styles.row}>
-            {!entry.id.startsWith("meal-total:") ? <Action label={`Edit ${entry.name}`} disabled={locked} onPress={() => editFood(entry)} /> : null}
-            <Action label={`Remove ${entry.name}`} disabled={locked} onPress={() => setRemoveId(entry.id)} />
+      {diaryMeals.map(({value, label}) => {
+        const mealName = value === "snack" ? "Snacks" : label;
+        const rows = day.rows.filter((entry) => entry.meal === value);
+        const composing = showFoodForm && logAnchor === value;
+        return <Card key={value}>
+          <View style={[styles.row, { justifyContent: "space-between" }]}>
+            <Text accessibilityRole="header" style={styles.heading}>{mealName}</Text>
+            {composing ? null : <Action label="Log food" accessibilityLabel={`Log food for ${mealName}`}
+              disabled={locked} onPress={() => openMealLog(value)} />}
           </View>
-          {removeId === entry.id ? <View style={styles.row}>
-            <Action label="Cancel removal" disabled={locked} onPress={() => setRemoveId(null)} />
-            <Action label="Confirm removal" disabled={locked} onPress={() => { void save((current) =>
-              current.entries.some((item) => item.id === entry.id && JSON.stringify(item) === JSON.stringify(entry))
-                ? { ...current, entries: current.entries.filter((item) => item.id !== entry.id) } : null,
-              () => { setRemoveId(null); setNotice("Food entry removed."); }); }} />
-          </View> : null}
-        </View>)}
+          {composing ? renderFoodForm() : null}
+          {rows.map(renderFoodRow)}
+        </Card>;
+      })}
+      {day.rows.some((entry) => !diaryMeals.some(({value}) => value === entry.meal)) ? <Card>
+        <Text accessibilityRole="header" style={styles.heading}>Unassigned foods</Text>
+        {day.rows.filter((entry) => !diaryMeals.some(({value}) => value === entry.meal)).map(renderFoodRow)}
       </Card> : null}
       <Card>
         <Text accessibilityRole="header" style={styles.heading}>More diary tools</Text>
@@ -316,12 +346,12 @@ function Nutrients({ prefix, values, onChange, saving }: {
   })}</>;
 }
 
-function Action({ label, onPress, disabled = false, primary = false }: {
-  label: string; onPress: () => void; disabled?: boolean; primary?: boolean;
+function Action({ label, accessibilityLabel, onPress, disabled = false, primary = false }: {
+  label: string; accessibilityLabel?: string; onPress: () => void; disabled?: boolean; primary?: boolean;
 }) {
   const { colors } = useGuestAppearance();
   const styles = makeStyles(colors);
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} onPress={onPress} disabled={disabled}
+  return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled }} onPress={onPress} disabled={disabled}
     style={[styles.button, primary && styles.primary, disabled && styles.disabled]}>
     <Text style={[styles.label, primary && styles.inverse]}>{label}</Text>
   </Pressable>;

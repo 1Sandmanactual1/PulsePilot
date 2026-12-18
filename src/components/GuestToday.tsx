@@ -1,5 +1,6 @@
 import { FitSwipeDay } from "@/components/FitTrainingShell";
 import { validWorkoutDate } from "@/lib/account-training-days";
+import { useTodayWeight } from "@/lib/today-weight";
 import { useDayWater, waterQuickAddOz } from "@/lib/day-water";
 import { GuestDefinedPanel } from "@/components/DefinedPanel";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -35,6 +36,7 @@ export function GuestToday() {
   const [week, setWeek] = useState<string | null>(null);
   const date = chosenDay ?? today;
   const future = date > today;
+  const bodyWeight = useTodayWeight({ kind: "guest" }, date, today);
   const waterLog = useDayWater({kind:"guest"}, date, !future && date === today);
   function selectDay(day: string) {
     if (!validWorkoutDate(day) || waterLog.saving) return;
@@ -79,6 +81,13 @@ export function GuestToday() {
           <Text style={[styles.weekNumeric, day === date && styles.weekSelectedText]}>{Number(day.slice(8))}</Text>
         </Pressable>)}
       </View>
+    </GuestDefinedPanel>
+    <GuestDefinedPanel>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 6 }}>
+        <Text accessibilityRole="header" style={styles.sectionLabel}>Body weight</Text>
+        {bodyWeight.value ? <Text style={styles.macroValue}>{bodyWeight.value}</Text> : null}
+      </View>
+      <Text accessibilityLiveRegion="polite" style={styles.support}>{bodyWeight.detail}</Text>
     </GuestDefinedPanel>
     {future ? <GuestDefinedPanel><Text style={styles.support}>Future date. Food, water and completed workouts aren’t shown for future dates.</Text></GuestDefinedPanel> : <>
     <View style={styles.hero}>
