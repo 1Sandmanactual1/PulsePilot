@@ -5,6 +5,8 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
+import { DiaryPortionEditor } from "@/components/DiaryPortionEditor";
+import { readFoodPortion, type FoodPortion } from "@/lib/branded-food-label";
 import { FoodPicker } from "@/components/FoodPicker";
 import { BrandedFoodLookup } from "@/components/BrandedFoodLookup";
 import { DefinedPanel } from "@/components/DefinedPanel";
@@ -89,6 +91,7 @@ export default function NutritionScreen() {
     setGoal,
     updateGoalSettings,
     addFoodLogEntry,
+    editFoodLogPortion,
     removeFoodLogEntry,
     saveCurrentFoodAsFavorite,
     quickAddSavedFood,
@@ -107,6 +110,7 @@ export default function NutritionScreen() {
   const [today, setToday] = useState(localDay);
   const [selectedDay, setSelectedDay] = useState(() => isDiaryDay(day, localDay()) ? day : "");
   const [draftDay, setDraftDay] = useState("");
+  const [editingPortion, setEditingPortion] = useState<NutritionFoodEntry>();
   const [manualFoodDraft,setManualFoodDraft]=useState(false);
   const [saving, setSaving] = useState(false);
   const [foodNotice, setFoodNotice] = useState("");
@@ -115,12 +119,14 @@ export default function NutritionScreen() {
   const [lookupKey, setLookupKey] = useState(0);
   const pendingWrite = useRef(false);
   const date = draftDay || selectedDay || today;
-  const dateLocked = Boolean(draftDay) || saving;
+  const dateLocked = Boolean(draftDay || editingPortion) || saving;
   const future = date > today;
   const mealOnlyRef=useRef(false);
   mealOnlyRef.current=!!draftDay&&!manualFoodDraft;
   useFocusEffect(useCallback(()=>()=> {
-    if(!mealOnlyRef.current||pendingWrite.current)return;
+    if(pendingWrite.current)return;
+    setEditingPortion(undefined);
+    if(!mealOnlyRef.current)return;
     setForm(emptyForm);setDraftDay("");setShowFoodForm(false);setLogAnchor(undefined);
   },[]));
   useFocusEffect(useCallback(() => {
@@ -207,7 +213,8 @@ export default function NutritionScreen() {
       if (success) setFoodNotice(success);
       return true;
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith("That meal already has an imported total.")) {
+      if (error instanceof Error && (error.message.startsWith("That meal already has an imported total.") ||
+          error.message === "That entry changed elsewhere. Reopen it before editing.")) {
         setFoodNotice(error.message);
         return false;
       }
@@ -287,7 +294,7 @@ export default function NutritionScreen() {
     setWeightDraft(String(profile.currentWeightLb));
   }, [profile.currentWeightLb]);
 
-  async function handleAddFood(picked?: {name: string; fields: FoodStrings}) {
+  async function handleAddFood(picked?: {name: string; fields: FoodStrings; portion?: FoodPortion}) {
     const name = (picked?.name ?? form.name).trim();
     const amounts = parseFoodFields(picked?.fields ?? {
       calories: form.calories, protein: form.proteinGrams, carbohydrates: form.carbsGrams, fat: form.fatGrams
@@ -299,7 +306,8 @@ export default function NutritionScreen() {
     const recordedOn = draftDay || selectedDay || localDay();
     const saved = await writeDiary(() => addFoodLogEntry({
       name, meal: form.meal, recordedOn, calories: amounts.calories, proteinGrams: amounts.protein,
-      carbsGrams: amounts.carbohydrates, fatGrams: amounts.fat
+      carbsGrams: amounts.carbohydrates, fatGrams: amounts.fat,
+      ...(picked?.portion ? {portion: picked.portion} : {})
     }), `Saved to ${mealLabel(form.meal)} on ${labelGuestDay(recordedOn)}.`);
     if (saved) {
       const current = localDay();
@@ -355,25 +363,45 @@ export default function NutritionScreen() {
     setRecipeName("");
   }
 
+  useEffect(() => {
+    if (editingPortion && !dayFoods.some(entry => JSON.stringify(entry) === JSON.stringify(editingPortion))) {
+      setEditingPortion(undefined);
+    }
+  }, [editingPortion, dayFoods]);
+
   const unassignedRows = dayFoods.filter((entry) => !diaryMeals.some(({value}) => value === entry.meal));
-  const renderFoodRow = (entry: typeof dayFoods[number]) => (
-          <View key={entry.id} style={styles.foodRow}>
+  const renderFoodRow = (entry: typeof dayFoods[number]) => {
+    const portion = entry.id.startsWith("meal-total:") ? undefined : readFoodPortion(entry.portion, toPickerFood(entry).amounts);
+    return <View key={entry.id}>
+          <View style={styles.foodRow}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.foodName}>{entry.name}</Text>
+              {portion ? <Pressable accessibilityRole="button" accessibilityLabel={`Edit portion: ${entry.name}`}
+                disabled={dateLocked || loading} onPress={() => {setFoodNotice("");setEditingPortion(entry);}}
+                style={{minHeight:44,justifyContent:"center"}}>
+                <Text style={styles.foodName}>{entry.name}</Text>
+                <Text style={styles.foodMeta}>{portion.amount} × {portion.label}</Text>
+              </Pressable> : <Text style={styles.foodName}>{entry.name}</Text>}
               <Text style={styles.foodMeta}>
                 {entry.meal} · {entry.calories} cal · P {entry.proteinGrams} / C {entry.carbsGrams} / F {entry.fatGrams}
               </Text>
             </View>
             <View style={styles.actionGroup}>
-              {!entry.id.startsWith("meal-total:") ? <Pressable onPress={() => saveCurrentFoodAsFavorite(entry.id)} style={styles.smallAction}>
+              {!entry.id.startsWith("meal-total:") ? <Pressable disabled={dateLocked || loading} onPress={() => saveCurrentFoodAsFavorite(entry.id)} style={styles.smallAction}>
                 <Text style={styles.smallActionText}>Save food</Text>
               </Pressable> : null}
-              <Pressable disabled={saving || loading} onPress={() => void writeDiary(() => removeFoodLogEntry(entry.id), "Food removed from this date.")} style={styles.removeButton}>
+              <Pressable disabled={dateLocked || loading} onPress={() => void writeDiary(() => removeFoodLogEntry(entry.id), "Food removed from this date.")} style={styles.removeButton}>
                 <Text style={styles.removeButtonText}>Remove</Text>
               </Pressable>
             </View>
           </View>
-  );
+          {portion && editingPortion?.id === entry.id
+            ? <DiaryPortionEditor name={entry.name} portion={portion} busy={saving || loading}
+                onCancel={() => {setEditingPortion(undefined);setFoodNotice("");}}
+                onSave={async amount => {
+                  if (await writeDiary(() => editFoodLogPortion(editingPortion, amount), "Food portion updated.")) setEditingPortion(undefined);
+                }}/> : null}
+        </View>;
+  };
   const renderFoodForm = (inPicker = false) => <>
         {!inPicker ? <>
           <Text style={styles.cardTitle}>Log food in PulsePilot</Text>
@@ -978,7 +1006,7 @@ export default function NutritionScreen() {
         saved={savedFoods.map(toPickerFood)} error={foodNotice}
         manual={renderFoodForm(true)} onManual={lockDraft}
         onClose={() => { clearFood(); setFoodNotice(""); }}
-        onSave={(name,fields) => void handleAddFood({name,fields})}/> : null}
+        onSave={(name,fields,portion) => void handleAddFood({name,fields,portion})}/> : null}
     </ScreenContainer>
   );
 }

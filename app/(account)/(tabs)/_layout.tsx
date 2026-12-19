@@ -19,7 +19,7 @@ function AccountTabBar({ selected }: { selected: string }) {
   const render = (item: typeof items[number]) => {
     const active = selected === item.id;
     return <Pressable key={item.id} accessibilityRole="tab" accessibilityLabel={item.title}
-      accessibilityState={{ selected: active }} onPress={() => { if (!active) router.replace(item.path); }}
+      accessibilityState={{ selected: active }} aria-selected={active} onPress={() => { if (!active) router.replace(item.path); }}
       style={[styles.tab, active && styles.selected]}>
       <Ionicons name={active ? item.active : item.icon} size={21} color={active ? ui.accent : ui.muted} />
       <Text style={[styles.label, active && styles.labelSelected]}>{item.title}</Text>

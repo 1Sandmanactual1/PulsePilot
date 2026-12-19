@@ -3,7 +3,7 @@ import { Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, TextI
 import { errorMessage, lookup } from "./BrandedFoodLookup";
 import { useGuestAppearance } from "./GuestAppearance";
 import { GuestText as Text } from "./GuestFrame";
-import { isFoodLabel, isProduct, portionTotals, searchSummary, type BrandedFoodLabel, type LabelProduct } from "../lib/branded-food-label";
+import { isFoodLabel, isProduct, portionTotals, searchSummary, type BrandedFoodLabel, type FoodPortion, type LabelProduct } from "../lib/branded-food-label";
 import { type FoodNumbers, type FoodStrings } from "../lib/guest-food";
 
 export type PickerFood = { id: string; name: string; amounts: FoodNumbers };
@@ -19,7 +19,7 @@ type Props = {
   manual: ReactNode;
   onManual: () => void;
   onClose: () => void;
-  onSave: (name: string, amounts: FoodStrings) => void;
+  onSave: (name: string, amounts: FoodStrings, portion: FoodPortion) => void;
 };
 
 const fmt = new Intl.NumberFormat(undefined, {maximumFractionDigits: 3});
@@ -127,7 +127,7 @@ export function FoodPicker({busy,disabled=false,destination,recent,saved,error,m
             <Text accessibilityLiveRegion="polite">{totals ?
               `${totals.calories} kcal · ${totals.protein} g protein · ${totals.carbohydrates} g carbs · ${totals.fat} g fat` :
               "Enter a positive amount up to 100 portions, with up to three decimal places."}</Text>
-            {key(busy?"Adding…":"Add food to diary",()=>{if(totals&&!blocked)onSave(detail.name,totals);},true,!totals||blocked)}
+            {key(busy?"Adding…":"Add food to diary",()=>{if(totals&&detail.nutrients&&!blocked)onSave(detail.name,totals,{ label:detail.label.trim().slice(0,160), amount:Number(amount), perPortion:detail.nutrients });},true,!totals||blocked)}
           </>:<Text>This label does not provide all four usable serving values. Check the package and enter it manually.</Text>}
           {key("Enter manually",enterManually,false,busy)}
           {key("Cancel food entry",onClose,false,busy)}

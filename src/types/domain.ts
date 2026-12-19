@@ -1,3 +1,5 @@
+import type { FoodPortion } from "../lib/branded-food-label";
+
 export type FitnessGoal =
   | "strength"
   | "hypertrophy"
@@ -167,6 +169,7 @@ export type NutritionSnapshot = {
 };
 
 export type NutritionFoodEntry = {
+  portion?: FoodPortion;
   id: string;
   recordedOn?: string;
   name: string;

@@ -9,6 +9,17 @@ export type LabelProduct = {
   published: string;
   summary?: {serving: string; calories: number};
 };
+export type FoodPortion = { label: string; amount: number; perPortion: FoodNumbers };
+export function readFoodPortion(value: unknown, totals: FoodNumbers): FoodPortion | undefined {
+  if (!value || typeof value !== "object") return;
+  const { label, amount, perPortion } = value as FoodPortion;
+  if (typeof label !== "string" || !label.trim() || label.length > 160 ||
+      typeof amount !== "number" || !perPortion || typeof perPortion !== "object") return;
+  const scaled = portionTotals(perPortion, String(amount));
+  if (!scaled || (Object.keys(scaled) as (keyof FoodNumbers)[]).some(key => Number(scaled[key]) !== totals[key])) return;
+  return { label, amount, perPortion };
+}
+
 export type BrandedFoodLabel = LabelProduct & { serving: string; nutrients: FoodNumbers | null };
 
 export function isProduct(value: unknown): value is LabelProduct {

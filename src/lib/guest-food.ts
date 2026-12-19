@@ -1,5 +1,7 @@
 import { isDiaryMeal, type DiaryMeal } from "./diary-meals";
 
+import type { FoodPortion } from "./branded-food-label";
+
 export const GUEST_FOOD_KEY = "pulsepilot.guest-food-diary.v1";
 
 export const nutrientFields = [
@@ -12,7 +14,7 @@ export type Nutrient = typeof nutrientFields[number]["key"];
 export type FoodNumbers = Record<Nutrient, number>;
 export type FoodTargets = Record<Nutrient, number | null>;
 export type FoodStrings = Record<Nutrient, string>;
-export type FoodEntry = FoodNumbers & { id: string; name: string; date: string; meal?: DiaryMeal };
+export type FoodEntry = FoodNumbers & { id: string; name: string; date: string; meal?: DiaryMeal; portion?: FoodPortion };
 export type GuestFood = { entries: FoodEntry[]; targets: FoodTargets };
 
 export const EMPTY_FOOD_FIELDS: FoodStrings = { calories: "", protein: "", carbohydrates: "", fat: "" };

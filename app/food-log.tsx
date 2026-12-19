@@ -7,6 +7,8 @@ import { AppState, Platform, Pressable, StyleSheet, TextInput, View } from "reac
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 
+import { DiaryPortionEditor } from "@/components/DiaryPortionEditor";
+import { portionTotals, readFoodPortion, type FoodPortion } from "@/lib/branded-food-label";
 import { FoodPicker } from "@/components/FoodPicker";
 import { BrandedFoodLookup } from "@/components/BrandedFoodLookup";
 import { GuestFrame, GuestText as Text } from "@/components/GuestFrame";
@@ -41,6 +43,7 @@ function GuestFoodLog() {
   const [selectedDay, setSelectedDay] = useState<string | null>(() => guestDayParameter(requestedDay));
   const [draftDay, setDraftDay] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
+  const [editingPortion, setEditingPortion] = useState<FoodEntry>();
   const [removeId, setRemoveId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [meal, setMeal] = useState<DiaryMeal>();
@@ -53,7 +56,7 @@ function GuestFoodLog() {
   const [notice, setNotice] = useState("");
   const savingRef = useRef(false);
   const date = draftDay ?? selectedDay ?? today;
-  const locked = saving || draftDay !== null || editingTargets;
+  const locked = saving || draftDay !== null || editingTargets || Boolean(editingPortion);
   const future = date > today;
   useFocusEffect(useCallback(() => {
     if (!visit || handledVisit.current === visit || locked || savingRef.current) return;
@@ -87,8 +90,14 @@ function GuestFoodLog() {
     void appStorage.getItem(GUEST_FOOD_KEY).then(readGuestFood).then((value) => {
       if (active && !savingRef.current) { setDiary(value); setFailedRead(false); }
     }).catch(() => { if (active) { setDiary(null); setFailedRead(true); } });
-    return () => { active = false; };
+    return () => { active = false; if (!savingRef.current) setEditingPortion(undefined); };
   }, []));
+
+  useEffect(() => {
+    if (editingPortion && !diary?.entries.some(entry => JSON.stringify(entry) === JSON.stringify(editingPortion))) {
+      setEditingPortion(undefined);
+    }
+  }, [editingPortion, diary]);
 
   function navigate(offset: -1 | 0 | 1) {
     if (locked) return;
@@ -138,7 +147,7 @@ function GuestFoodLog() {
       async function apply() {
         const current = readGuestFood(await appStorage.getItem(GUEST_FOOD_KEY));
         const next = update(current);
-        if (!next) { setNotice("That entry changed elsewhere. Reload before editing it again."); return; }
+        if (!next) { setDiary(current); setNotice("That entry changed elsewhere. Reopen it before editing."); return; }
         await appStorage.setItem(GUEST_FOOD_KEY, JSON.stringify(next));
         done();
         setDiary(next);
@@ -154,7 +163,7 @@ function GuestFoodLog() {
     }
   }
 
-  function saveFood(picked?: {name: string; fields: FoodStrings}) {
+  function saveFood(picked?: {name: string; fields: FoodStrings; portion?: FoodPortion}) {
     const values = parseFoodFields(picked?.fields ?? fields);
     const label = (picked?.name ?? name).trim();
     if (!label || !values) {
@@ -167,7 +176,7 @@ function GuestFoodLog() {
     if (!old && entryDate > actual) { setNotice("Choose today or a past date to log a food."); return; }
     const entry: FoodEntry = {
       id: old?.id ?? (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`),
-      name: label, date: entryDate, ...(meal ? { meal } : {}), ...values
+      name: label, date: entryDate, ...(meal ? { meal } : {}), ...values, ...(picked?.portion ? { portion: picked.portion } : {})
     };
     void save((current) => {
       if (old && !current.entries.some((item) => item.id === old.id && JSON.stringify(item) === JSON.stringify(old))) return null;
@@ -222,14 +231,32 @@ function GuestFoodLog() {
     });
   }
 
-  const renderFoodRow = (entry: FoodEntry) => <View style={styles.entry} key={entry.id}>
-          <Text style={styles.label}>{entry.name}</Text>
+  const renderFoodRow = (entry: FoodEntry) => {
+    const portion = entry.id.startsWith("meal-total:") ? undefined : readFoodPortion(entry.portion, entry);
+    return <View style={styles.entry} key={entry.id}>
+          {portion ? <Pressable accessibilityRole="button" accessibilityLabel={`Edit portion: ${entry.name}`} disabled={locked}
+            onPress={() => {setEditingPortion(entry);setRemoveId(null);setNotice("");}} style={{minHeight:44,justifyContent:"center"}}>
+            <Text style={styles.label}>{entry.name}</Text>
+            <Text style={styles.muted}>{portion.amount} × {portion.label}</Text>
+          </Pressable> : <Text style={styles.label}>{entry.name}</Text>}
           <Text style={styles.muted}>{mealLabel(entry.meal)}</Text>
           <Text>{numberText(entry.calories)} kcal · {numberText(entry.protein)} g protein · {numberText(entry.carbohydrates)} g carbohydrates · {numberText(entry.fat)} g fat</Text>
           <View style={styles.row}>
-            {!entry.id.startsWith("meal-total:") ? <Action label={`Edit ${entry.name}`} disabled={locked} onPress={() => editFood(entry)} /> : null}
+            {!portion && !entry.id.startsWith("meal-total:") ? <Action label={`Edit ${entry.name}`} disabled={locked} onPress={() => editFood(entry)} /> : null}
             <Action label={`Remove ${entry.name}`} disabled={locked} onPress={() => setRemoveId(entry.id)} />
           </View>
+          {portion && editingPortion?.id === entry.id
+            ? <DiaryPortionEditor name={entry.name} portion={portion} busy={saving}
+                onCancel={() => {setEditingPortion(undefined);setNotice("");}}
+                onSave={amount => {
+                  const scaled = portionTotals(portion.perPortion, amount);
+                  const totals = scaled && parseFoodFields(scaled);
+                  if (!totals) return;
+                  void save(current => current.entries.some(row => row.id === entry.id && JSON.stringify(row) === JSON.stringify(editingPortion))
+                    ? { ...current, entries: current.entries.map(row => row.id === entry.id
+                      ? { ...row, ...totals, portion: { ...portion, amount:Number(amount) } } : row) } : null,
+                    () => {setEditingPortion(undefined);setNotice("Food portion updated.");});
+                }}/> : null}
           {removeId === entry.id ? <View style={styles.row}>
             <Action label="Cancel removal" disabled={locked} onPress={() => setRemoveId(null)} />
             <Action label="Confirm removal" disabled={locked} onPress={() => { void save((current) =>
@@ -238,6 +265,7 @@ function GuestFoodLog() {
               () => { setRemoveId(null); setNotice("Food entry removed."); }); }} />
           </View> : null}
         </View>;
+  };
   const renderFoodForm = (inPicker = false) => <>
         {!inPicker ? <Text accessibilityRole="header" style={styles.heading}>{editId ? "Edit food entry" : "Log a food"}</Text> : null}
         <Text style={styles.muted}>Enter the totals for the portion eaten, not per serving unless you ate one serving. Enter 0 only if the listed amount is zero.</Text>
@@ -335,7 +363,7 @@ function GuestFoodLog() {
         .slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,120).map(row=>({id:row.id,name:row.name,amounts:{calories:row.calories,protein:row.protein,carbohydrates:row.carbohydrates,fat:row.fat}}))}
       error={notice} manual={renderFoodForm(true)} onManual={() => setNotice("")}
       onClose={() => { clearFood(); setShowFoodForm(false); setNotice(""); }}
-      onSave={(name,fields) => saveFood({name,fields})}/> : null}
+      onSave={(name,fields,portion) => saveFood({name,fields,portion})}/> : null}
   </GuestFrame>;
 }
 

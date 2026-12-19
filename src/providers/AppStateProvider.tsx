@@ -1,3 +1,4 @@
+import { portionTotals, readFoodPortion } from "../lib/branded-food-label";
 import { movePlannedWorkout } from "@/lib/coach";
 import { PropsWithChildren, createContext, useContext, useEffect, useRef, useState } from "react";
 
@@ -104,6 +105,7 @@ type AppStateContextValue = {
   reorderWorkoutExercise: (dayId: string, exerciseId: string, direction: "up" | "down") => Promise<void>;
   refreshFoodLog: () => Promise<void>;
   addFoodLogEntry: (entry: Omit<NutritionFoodEntry, "id">) => Promise<void>;
+  editFoodLogPortion: (expected: NutritionFoodEntry, amount: string) => Promise<void>;
   removeFoodLogEntry: (entryId: string) => Promise<void>;
   saveCurrentFoodAsFavorite: (entryId: string) => Promise<void>;
   quickAddSavedFood: (foodId: string, destination?: DiaryDestination) => Promise<void>;
@@ -692,6 +694,29 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     await addFoodLogEntries([entry]);
   }
 
+  async function editFoodLogPortion(expected: NutritionFoodEntry, amount: string) {
+    try { await writeFoodLog(latest => {
+      const row = latest.find(entry => entry.id === expected.id);
+      if (!row || JSON.stringify(row) !== JSON.stringify(expected) || row.id.startsWith("meal-total:") || !isDiaryDay(row.recordedOn, localDiaryDay(new Date())))
+        throw new Error("That entry changed elsewhere. Reopen it before editing.");
+      if (hasImportedMealTotal(accountFoodsForDay(latest, row.recordedOn), row.meal))
+        throw new Error("That meal already has an imported total. Remove the total before replacing it with individual foods.");
+      const portion = readFoodPortion(row.portion, {
+        calories: row.calories, protein: row.proteinGrams, carbohydrates: row.carbsGrams, fat: row.fatGrams
+      });
+      const totals = portion && portionTotals(portion.perPortion, amount);
+      if (!portion || !totals) throw new Error("Invalid food portion");
+      return latest.map(entry => entry.id === row.id ? { ...row, portion: { ...portion, amount:Number(amount) },
+        calories:Number(totals.calories), proteinGrams:Number(totals.protein),
+        carbsGrams:Number(totals.carbohydrates), fatGrams:Number(totals.fat) } : entry);
+    }); } catch (error) {
+      if (error instanceof Error && error.message === "That entry changed elsewhere. Reopen it before editing.") {
+        await refreshFoodLog().catch(() => {});
+      }
+      throw error;
+    }
+  }
+
   async function removeFoodLogEntry(entryId: string) {
     await writeFoodLog((latest) => latest.filter((entry) => entry.id !== entryId));
   }
@@ -918,6 +943,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       reorderWorkoutExercise,
         refreshFoodLog,
         addFoodLogEntry,
+        editFoodLogPortion,
         removeFoodLogEntry,
         saveCurrentFoodAsFavorite,
         quickAddSavedFood,
