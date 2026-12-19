@@ -140,6 +140,13 @@ export function FoodPicker({busy,disabled=false,destination,recent,saved,error,m
   const tabs:Tab[] = [...(Platform.OS==="web"?["Search" as const]:[]),"Recent",...(saved?["Saved foods" as const]:[])];
   const totals=detail?portionTotals(detail.nutrients,amount):null;
   const rows=tab==="Recent"?uniqueRecent(recent):uniqueRecent(saved??[]);
+  const resultRows=results.map(row=>{
+    const summary=searchSummary(row.summary);
+    const name=[row.brand,row.description].filter(Boolean).join(" ");
+    const context=summary?`${summary.serving} · ${fmt.format(summary.calories)} kcal`:"";
+    return {row,name,context};
+  });
+  const titleKey=(value:string)=>value.trim().replace(/\s+/g," ").toLowerCase();
   const input=[css.input,{borderColor:colors.border,color:colors.text,backgroundColor:colors.surface}];
 
   return <Modal visible animationType="none" onRequestClose={backOrClose}>
@@ -173,12 +180,20 @@ export function FoodPicker({busy,disabled=false,destination,recent,saved,error,m
               style={input} maxLength={80} editable={!blocked} returnKeyType="search" onSubmitEditing={search}/>
             {key(pending?"Searching…":"Search foods",search,true,blocked||pending||quickId!==undefined)}
             <Text style={{color:colors.muted}}>USDA packaged foods. If you can’t find a match, use manual entry.</Text>
-            {results.map(row=>{const summary=searchSummary(row.summary); return <View key={row.fdcId} style={[css.result,css.searchResult,{borderColor:colors.border,backgroundColor:colors.surfaceMuted}]}>
+            {resultRows.map(({row,name,context},index)=>{
+              const matches=resultRows.filter(item=>titleKey(item.name)===titleKey(name));
+              const ambiguous=matches.length>1;
+              const uniqueContext=context&&matches.filter(item=>titleKey(item.context)===titleKey(context)).length===1;
+              const hint=ambiguous?[
+                context?`listed ${context}`:"",
+                !uniqueContext?`result ${index+1}`:""
+              ].filter(Boolean).join(", "):"";
+              return <View key={row.fdcId} style={[css.result,css.searchResult,{borderColor:colors.border,backgroundColor:colors.surfaceMuted}]}>
               <Pressable accessibilityRole="button" disabled={blocked||pending||quickId!==undefined} onPress={()=>selectLabel(row)} style={css.resultDetail}>
                 <Text style={css.title}>{row.description}</Text>
-                <Text style={{color:colors.muted}}>{[row.brand||"Brand not listed",summary?`${summary.serving} · ${fmt.format(summary.calories)} kcal` : "Serving details on selection"].join(" · ")}</Text>
+                <Text style={{color:colors.muted}}>{[row.brand||"Brand not listed",context||"Serving details on selection"].join(" · ")}</Text>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Quick add one serving of ${[row.brand,row.description].filter(Boolean).join(" ")}`}
+              <Pressable accessibilityRole="button" accessibilityLabel={`Quick add one serving of ${name}${hint?`, ${hint}`:""}`}
                 accessibilityState={{disabled:blocked||pending||quickId!==undefined,busy:quickId===row.fdcId}}
                 disabled={blocked||pending||quickId!==undefined} onPress={()=>void quickAdd(row)}
                 style={[css.quick,{borderColor:colors.border,backgroundColor:colors.surface}]}>
