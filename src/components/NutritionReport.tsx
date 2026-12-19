@@ -3,7 +3,7 @@ import { createElement, useMemo, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, type DimensionValue } from "react-native";
 import type { Nutrient } from "@/lib/guest-food";
 import { localDay } from "@/lib/guest-workout";
-import { buildNutritionReport, isReportDay, moveReportDay, reportMetrics } from "@/lib/nutrition-report";
+import { buildNutritionReport, FIRST_REPORT_DAY, isReportDay, moveReportDay, reportChartPeriods, reportMetrics, REPORT_PERIODS, type NutritionReportDays } from "@/lib/nutrition-report";
 import { workoutTableColors, type GuestColors } from "@/theme/guest-theme";
 
 type Rows = Parameters<typeof buildNutritionReport>[0];
@@ -17,26 +17,27 @@ export function NutritionReport({ rows, colors, initialDay, unavailable }: {
   rows: Rows | undefined; colors: GuestColors; initialDay?: string; unavailable?: boolean;
 }) {
   const today = localDay();
-  const [selectedDay, setSelectedDay] = useState(() => isReportDay(initialDay) && initialDay <= today ? initialDay : "");
-  const [days, setDays] = useState<1 | 7>(7);
+  const [selectedDay, setSelectedDay] = useState(() => isReportDay(initialDay) && initialDay >= FIRST_REPORT_DAY && initialDay <= today ? initialDay : "");
+  const [days, setDays] = useState<NutritionReportDays>(7);
   const [metric, setMetric] = useState<Nutrient>("calories");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [rowLimit, setRowLimit] = useState(5);
-  const ending = selectedDay || today;
+  const ending = selectedDay && selectedDay <= today ? selectedDay : today;
   const report = useMemo(() => buildNutritionReport(rows ?? [], ending, days, metric), [rows, ending, days, metric]);
   const { label, unit } = reportMetrics.find((v) => v.key === metric) ?? reportMetrics[0];
   const styles = makeStyles(colors);
-  const peak = Math.max(1, ...report.days.map((day) => day.amount ?? 0));
+  const chart = useMemo(() => reportChartPeriods(report.days, days > 7 ? 7 : 1), [report.days, days]);
+  const peak = Math.max(1, ...chart.map(period => period.amount ?? 0));
 
   function resetDetails() { setExpanded(null); setRowLimit(5); }
   function chooseDay(value: string) {
-    if (!isReportDay(value) || value > today || value < "1900-01-01") return;
+    if (!isReportDay(value) || value > today || value < FIRST_REPORT_DAY) return;
     setSelectedDay(value === today ? "" : value); resetDetails();
   }
   function changePeriod(offset: number) {
     const next = moveReportDay(ending, offset * days);
     if (offset > 0 && next > today) chooseDay(today);
-    else chooseDay(next);
+    else chooseDay(next < FIRST_REPORT_DAY ? FIRST_REPORT_DAY : next);
   }
   function choice(name: string, onPress: () => void, chosen?: boolean, disabled = false) {
     return <Pressable key={name} accessibilityRole="button" accessibilityLabel={name}
@@ -49,21 +50,20 @@ export function NutritionReport({ rows, colors, initialDay, unavailable }: {
     <Text accessibilityRole="header" style={styles.title}>Nutrition report</Text>
     <Text style={styles.muted}>Choose a nutrient to see how much you logged and which foods contributed most.</Text>
     <View style={styles.controls} accessibilityLabel="Nutrition report period">
-      {choice("Day",()=>{setDays(1);resetDetails();},days === 1)}
-      {choice("7 days",()=>{setDays(7);resetDetails();},days === 7)}
+      {REPORT_PERIODS.map(period => choice(period.label,()=>{setDays(period.days);resetDetails();},days === period.days))}
     </View>
     <View style={styles.controls} accessibilityLabel="Nutrition report metric">
       {reportMetrics.map((m) => choice(m.label,()=>{setMetric(m.key);resetDetails();},m.key === metric))}
     </View>
     <View style={styles.controls}>
-      {choice("Previous period",()=>changePeriod(-1),undefined,ending <= moveReportDay("1900-01-01", days-1))}
+      {choice("Previous period",()=>changePeriod(-1),undefined,report.days[0].date <= FIRST_REPORT_DAY)}
       {choice("Next period",()=>changePeriod(1),undefined,ending === today)}
       {ending !== today ? choice("Return to today",()=>chooseDay(today)) : null}
     </View>
     {Platform.OS === "web" ? <View style={styles.controls}>
       {createElement("label",{ htmlFor:"nutrition-report-date",style:{fontWeight:700,color:colors.text}}, "Period ending")}
       {createElement("input",{
-        id:"nutrition-report-date",type:"date",min:"1900-01-01",max:today,value:ending,
+        id:"nutrition-report-date",type:"date",min:FIRST_REPORT_DAY,max:today,value:ending,
         onChange:(event: {currentTarget:{value:string}})=>chooseDay(event.currentTarget.value),
         style:{minHeight:42,boxSizing:"border-box",borderRadius:10,border:"1px solid "+colors.border,padding:"6px 10px",background:colors.surface,color:colors.text,colorScheme:colors.background === "#090F1D" ? "dark" : "light"}
       })}
@@ -73,14 +73,19 @@ export function NutritionReport({ rows, colors, initialDay, unavailable }: {
       rows === undefined ? <Text style={styles.muted}>Loading nutrition report…</Text> : <>
       <Text style={styles.value}>{report.total === null ? "No " + label.toLowerCase() + " amounts logged in this period" : "Logged total: " + number.format(report.total) + " " + unit}</Text>
       <Text style={styles.muted}>Logged amounts only. A day with no entries isn’t a zero-intake day.</Text>
-      {days === 7 && report.hasEntries ? <View accessibilityLabel={label + " by date"}>
-        {report.days.map((day) => <View key={day.date} style={styles.chartRow}>
+      {days > 1 ? <Text style={styles.muted}>
+        Recorded amounts for {label}: {report.daysWithAmounts} of {report.days.length} days.
+      </Text> : null}
+      {days > 1 && report.hasEntries ? <View accessibilityLabel={label + " by date"}>
+        {days > 7 ? <Text style={styles.muted}>Chart shows recorded totals in groups of up to 7 days.</Text> : null}
+        {chart.map(period => <View key={period.start} style={styles.chartRow}>
           <View style={styles.chartLabel}>
-            <Text style={styles.body}>{formatted(day.date)}</Text>
-            <Text style={styles.muted}>{day.amount === null ? (day.meals ? "Amount unavailable" : "Not logged") : number.format(day.amount) + " " + unit}</Text>
+            <Text style={styles.body}>{formatted(period.start)}{period.end === period.start ? "" : " – " + formatted(period.end)}</Text>
+            <Text style={styles.muted}>{period.amount === null ? (period.withEntries ? "Amount unavailable" : "Not logged") : number.format(period.amount) + " " + unit}</Text>
           </View>
-          {day.amount !== null ? <View style={styles.track} accessible={false}>
-            <View style={[styles.bar,{width:(100 * (day.amount / peak) + "%") as DimensionValue}]} />
+          {days > 7 && period.amount !== null ? <Text style={styles.muted}>{period.withAmounts} of {period.length} days recorded</Text> : null}
+          {period.amount !== null ? <View style={styles.track} accessible={false}>
+            <View style={[styles.bar,{width:(100 * (period.amount / peak) + "%") as DimensionValue}]} />
           </View> : null}
         </View>)}
       </View> : null}

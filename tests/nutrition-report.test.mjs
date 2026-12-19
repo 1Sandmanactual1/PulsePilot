@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { accountReportRows, buildNutritionReport, guestReportRows, isReportDay, moveReportDay } from "../src/lib/nutrition-report.ts";
+import { accountReportRows, buildNutritionReport, guestReportRows, isReportDay, moveReportDay, reportChartPeriods } from "../src/lib/nutrition-report.ts";
 
 const clear = {calories:0,protein:0,carbohydrates:0,fat:0};
 const row = (id,name,date,values) => ({...clear,...values,id,name,date});
@@ -51,4 +51,32 @@ test("date validity and shifting are date-only across leap and clock-change boun
   assert.equal(isReportDay("2024-2-9"),false);
   assert.equal(moveReportDay("2024-03-01",-1),"2024-02-29");
   assert.equal(moveReportDay("2026-11-01",1),"2026-11-02");
+});
+
+test("30/90-day reports include their boundary dates but not future or earlier logs",()=>{
+  const rows=guestReportRows([
+    row("old","Too old","2026-09-20",{calories:888}),
+    row("quarter","Quarter edge","2026-09-21",{calories:15}),
+    row("month","Month edge","2026-11-20",{calories:30}),
+    row("zero","Measured zero","2026-12-13",{calories:0}),
+    row("last","Ending day","2026-12-19",{calories:10}),
+    row("future","Future","2026-12-20",{calories:999})
+  ]);
+  const results=[1,7,30,90].map(days=>buildNutritionReport(rows,"2026-12-19",days,"calories"));
+  assert.deepEqual(results.map(r=>r.total),[10,10,40,55]);
+  const report=results[3];
+  assert.equal(report.daysWithAmounts,4);
+  assert.equal(report.daysWithEntries,4);
+  assert.equal(report.days.length,90);
+  assert.equal(report.days.at(-1).date,"2026-12-19");
+  const buckets=reportChartPeriods(report.days,7);
+  assert.equal(buckets.length,13);
+  assert.equal(buckets[0].length,6);
+  assert.equal(buckets.at(-1).end,"2026-12-19");
+  assert.equal(buckets.some(bucket=>bucket.amount===null),true);
+  assert.equal(buckets.reduce((sum, bucket)=>sum+(bucket.amount??0),0),55);
+  const earliest=buildNutritionReport([], "1900-01-01",90,"calories");
+  assert.deepEqual(earliest.days.map(d=>d.date),["1900-01-01"]);
+  assert.equal(earliest.total,null);
+  assert.deepEqual(reportChartPeriods(earliest.days,7),[{start:"1900-01-01",end:"1900-01-01",length:1,amount:null,withAmounts:0,withEntries:0}]);
 });
