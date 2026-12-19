@@ -178,7 +178,7 @@ function GuestFoodLog() {
       id: old?.id ?? (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`),
       name: label, date: entryDate, ...(meal ? { meal } : {}), ...values, ...(picked?.portion ? { portion: picked.portion } : {})
     };
-    void save((current) => {
+    return save((current) => {
       if (old && !current.entries.some((item) => item.id === old.id && JSON.stringify(item) === JSON.stringify(old))) return null;
       const otherRows = foodForDay(current.entries.filter((item) => item.id !== old?.id), entryDate).rows;
       if (hasImportedMealTotal(otherRows, meal))

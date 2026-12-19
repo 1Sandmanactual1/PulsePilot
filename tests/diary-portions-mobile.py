@@ -67,7 +67,7 @@ with sync_playwright() as pw:
             expect(btn("Previous day")).to_be_disabled()
             p.get_by_label("Search food name, brand, or barcode",exact=True).fill("synthetic yogurt")
             btn("Search foods").click()
-            p.get_by_role("button",name=re.compile("Synthetic Yogurt")).click()
+            p.get_by_role("button",name=re.compile("^Synthetic Yogurt")).click()
             p.get_by_label("Number of portions",exact=True).fill("1.5")
             btn("Add food to diary").click()
             expect(btn("Edit portion: "+food)).to_be_visible()

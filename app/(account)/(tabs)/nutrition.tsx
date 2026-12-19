@@ -1006,7 +1006,7 @@ export default function NutritionScreen() {
         saved={savedFoods.map(toPickerFood)} error={foodNotice}
         manual={renderFoodForm(true)} onManual={lockDraft}
         onClose={() => { clearFood(); setFoodNotice(""); }}
-        onSave={(name,fields,portion) => void handleAddFood({name,fields,portion})}/> : null}
+        onSave={(name,fields,portion) => handleAddFood({name,fields,portion})}/> : null}
     </ScreenContainer>
   );
 }

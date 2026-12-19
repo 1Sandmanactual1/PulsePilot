@@ -19,7 +19,7 @@ type Props = {
   manual: ReactNode;
   onManual: () => void;
   onClose: () => void;
-  onSave: (name: string, amounts: FoodStrings, portion: FoodPortion) => void;
+  onSave: (name: string, amounts: FoodStrings, portion: FoodPortion) => void | Promise<void>;
 };
 
 const fmt = new Intl.NumberFormat(undefined, {maximumFractionDigits: 3});
@@ -49,17 +49,28 @@ export function FoodPicker({busy,disabled=false,destination,recent,saved,error,m
   const [notice,setNotice]=useState("");
   const [isManual,setIsManual]=useState(false);
   const request = useRef<AbortController | null>(null);
+  const quickOperation = useRef<AbortController | null>(null);
+  const [quickId,setQuickId]=useState<number>();
+  const blockedRef=useRef(false);
   const scroll = useRef<ScrollView>(null);
   const blocked=busy||disabled;
-  useEffect(()=>()=>request.current?.abort(),[]);
+  blockedRef.current=blocked;
+  useEffect(()=>()=>{request.current?.abort();quickOperation.current?.abort();quickOperation.current=null;},[]);
+  function cancelQuick() {
+    quickOperation.current?.abort();quickOperation.current=null;setQuickId(undefined);
+  }
+  function close() {
+    if(busy)return;
+    abort();cancelQuick();onClose();
+  }
   function abort() {request.current?.abort();request.current=null;setPending(false);}
   function backOrClose() {
     if(busy)return;
     if(detail){setDetail(undefined);setNotice("");return;}
-    onClose();
+    close();
   }
   function chooseTab(next:Tab) {
-    abort();setTab(next);setNotice("");setDetail(undefined);
+    abort();cancelQuick();setTab(next);setNotice("");setDetail(undefined);
   }
   async function run(work: (signal: AbortSignal) => Promise<unknown>, apply:(value:unknown)=>void) {
     abort();setPending(true);setNotice("");
@@ -69,7 +80,7 @@ export function FoodPicker({busy,disabled=false,destination,recent,saved,error,m
     finally { if(request.current===active){request.current=null;setPending(false);} }
   }
   function search() {
-    if(blocked||pending)return;
+    if(blocked||pending||request.current||quickOperation.current)return;
     const term=query.trim();
     if(term.length<3){setNotice("Enter at least three characters or a full barcode.");return;}
     setResults([]);
@@ -84,14 +95,37 @@ export function FoodPicker({busy,disabled=false,destination,recent,saved,error,m
     setAmount("1");setDetail(value);setNotice("");scroll.current?.scrollTo({y:0,animated:false});
   }
   function selectLabel(row:LabelProduct) {
-    if(blocked||pending)return;
+    if(blocked||pending||request.current||quickOperation.current)return;
     void run(signal=>lookup({action:"label",fdcId:row.fdcId},signal), p=>{
       if(!p||typeof p!=="object"||!("label" in p)||!isFoodLabel(p.label)||p.label.fdcId!==row.fdcId)throw Error();
       select(fromLabel(p.label));
     });
   }
+  async function quickAdd(row:LabelProduct) {
+    if(blockedRef.current||request.current||quickOperation.current)return;
+    const active=new AbortController();
+    quickOperation.current=active;setQuickId(row.fdcId);setNotice("");
+    try {
+      const payload=await lookup({action:"label",fdcId:row.fdcId},active.signal);
+      if(quickOperation.current!==active||blockedRef.current)return;
+      if(!payload||typeof payload!=="object"||!("label" in payload)||!isFoodLabel(payload.label)||
+          payload.label.fdcId!==row.fdcId)throw Error();
+      const serving=fromLabel(payload.label);
+      const label=serving.label.trim().slice(0,160);
+      const fields=portionTotals(serving.nutrients,"1");
+      if(!label||!fields||!serving.nutrients) {
+        setNotice("A complete serving is not available for this food. Open its details or enter it manually.");
+        return;
+      }
+      await onSave(serving.name,fields,{label,amount:1,perPortion:serving.nutrients});
+    } catch(e) {
+      if(quickOperation.current===active)setNotice(errorMessage(e));
+    } finally {
+      if(quickOperation.current===active){quickOperation.current=null;setQuickId(undefined);}
+    }
+  }
   function enterManually() {
-    abort(); setDetail(undefined); setNotice(""); onManual(); setIsManual(true);
+    abort(); cancelQuick(); setDetail(undefined); setNotice(""); onManual(); setIsManual(true);
   }
   const key=(label:string,action:()=>void, selected=false, inactive=false)=>
     <Pressable accessibilityRole="button" accessibilityState={{disabled:inactive,selected}}
@@ -112,7 +146,7 @@ export function FoodPicker({busy,disabled=false,destination,recent,saved,error,m
     <SafeAreaView style={{flex:1,backgroundColor:colors.surface}}>
       <ScrollView ref={scroll} contentContainerStyle={css.wrap} keyboardShouldPersistTaps="handled">
         <View style={css.row}>
-          {detail?key("Back to food results",backOrClose,false,busy):key("Cancel food entry",onClose,false,busy)}
+          {detail?key("Back to food results",backOrClose,false,busy):key("Cancel food entry",close,false,busy)}
         </View>
         <Text accessibilityRole="header" style={css.heading}>{isManual?"Enter food manually":detail?"Serving details":"Find a food"}</Text>
         <Text style={{color:colors.muted}}>{destination}</Text>
@@ -130,17 +164,27 @@ export function FoodPicker({busy,disabled=false,destination,recent,saved,error,m
             {key(busy?"Adding…":"Add food to diary",()=>{if(totals&&detail.nutrients&&!blocked)onSave(detail.name,totals,{ label:detail.label.trim().slice(0,160), amount:Number(amount), perPortion:detail.nutrients });},true,!totals||blocked)}
           </>:<Text>This label does not provide all four usable serving values. Check the package and enter it manually.</Text>}
           {key("Enter manually",enterManually,false,busy)}
-          {key("Cancel food entry",onClose,false,busy)}
+          {key("Cancel food entry",close,false,busy)}
         </>:<>
           <View style={css.row}>{tabs.map(v=><View key={v}>{key(v,()=>chooseTab(v),v===tab,blocked)}</View>)}</View>
           {tab==="Search"?<>
             <TextInput accessibilityLabel="Search food name, brand, or barcode" placeholder="Food, brand, or barcode"
-              placeholderTextColor={colors.muted} value={query} onChangeText={value=>{abort();setResults([]);setNotice("");setQuery(value);}}
+              placeholderTextColor={colors.muted} value={query} onChangeText={value=>{abort();cancelQuick();setResults([]);setNotice("");setQuery(value);}}
               style={input} maxLength={80} editable={!blocked} returnKeyType="search" onSubmitEditing={search}/>
-            {key(pending?"Searching…":"Search foods",search,true,blocked||pending)}
+            {key(pending?"Searching…":"Search foods",search,true,blocked||pending||quickId!==undefined)}
             <Text style={{color:colors.muted}}>USDA packaged foods. If you can’t find a match, use manual entry.</Text>
-            {results.map(row=>{const summary=searchSummary(row.summary); return item(String(row.fdcId),row.description,
-              [row.brand||"Brand not listed",summary?`${summary.serving} · ${fmt.format(summary.calories)} kcal` : "Serving details on selection"].join(" · "),()=>selectLabel(row));})}
+            {results.map(row=>{const summary=searchSummary(row.summary); return <View key={row.fdcId} style={[css.result,css.searchResult,{borderColor:colors.border,backgroundColor:colors.surfaceMuted}]}>
+              <Pressable accessibilityRole="button" disabled={blocked||pending||quickId!==undefined} onPress={()=>selectLabel(row)} style={css.resultDetail}>
+                <Text style={css.title}>{row.description}</Text>
+                <Text style={{color:colors.muted}}>{[row.brand||"Brand not listed",summary?`${summary.serving} · ${fmt.format(summary.calories)} kcal` : "Serving details on selection"].join(" · ")}</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Quick add one serving of ${[row.brand,row.description].filter(Boolean).join(" ")}`}
+                accessibilityState={{disabled:blocked||pending||quickId!==undefined,busy:quickId===row.fdcId}}
+                disabled={blocked||pending||quickId!==undefined} onPress={()=>void quickAdd(row)}
+                style={[css.quick,{borderColor:colors.border,backgroundColor:colors.surface}]}>
+                <Text style={css.title}>{quickId===row.fdcId?"…":"+"}</Text>
+              </Pressable>
+            </View>;})}
           </>:<>
             {!rows.length?<Text style={{color:colors.muted}}>{tab==="Recent"?"No individual foods have been logged yet.":"No saved foods yet."}</Text>:null}
             {rows.map(row=>item(row.id,row.name,`${fmt.format(row.amounts.calories)} kcal per ${tab==="Recent"?"previously logged portion":"saved portion"}`,
@@ -162,5 +206,8 @@ const css=StyleSheet.create({
   button:{borderWidth:1,minHeight:44,paddingVertical:10,paddingHorizontal:12,borderRadius:8,justifyContent:"center"},
   input:{minHeight:46,borderWidth:1,borderRadius:8,padding:11,fontSize:16,width:"100%"},
   result:{gap:4,minHeight:52,borderWidth:1,borderRadius:8,padding:12},
+  searchResult:{flexDirection:"row",alignItems:"center",gap:8},
+  resultDetail:{flex:1,minWidth:0,minHeight:44,justifyContent:"center",gap:4},
+  quick:{minWidth:44,minHeight:44,alignItems:"center",justifyContent:"center",borderWidth:1,borderRadius:8},
   heading:{fontSize:25,fontWeight:"800"},title:{fontSize:16,fontWeight:"700"}
 });
