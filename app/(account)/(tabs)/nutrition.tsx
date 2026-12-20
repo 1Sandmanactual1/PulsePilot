@@ -1,3 +1,5 @@
+import { CopyDiaryMeal } from "@/components/CopyDiaryMeal";
+import { accountCopyRow, isCopyMealError, type CopyMealReview, type CopyMealSlot } from "@/lib/copy-diary-meal";
 import { FitSwipeDay } from "@/components/FitTrainingShell";
 import { validWorkoutDate } from "@/lib/account-training-days";
 import { workoutTableColors } from "@/theme/guest-theme";
@@ -91,6 +93,7 @@ export default function NutritionScreen() {
     setGoal,
     updateGoalSettings,
     addFoodLogEntry,
+    copyFoodLogMeal,
     editFoodLogPortion,
     removeFoodLogEntry,
     saveCurrentFoodAsFavorite,
@@ -110,6 +113,8 @@ export default function NutritionScreen() {
   const [today, setToday] = useState(localDay);
   const [selectedDay, setSelectedDay] = useState(() => isDiaryDay(day, localDay()) ? day : "");
   const [draftDay, setDraftDay] = useState("");
+  const [copyTarget,setCopyTarget]=useState<CopyMealSlot>();
+  const copyLive=useRef<CopyMealSlot|undefined>(undefined);
   const [editingPortion, setEditingPortion] = useState<NutritionFoodEntry>();
   const [manualFoodDraft,setManualFoodDraft]=useState(false);
   const [saving, setSaving] = useState(false);
@@ -119,11 +124,12 @@ export default function NutritionScreen() {
   const [lookupKey, setLookupKey] = useState(0);
   const pendingWrite = useRef(false);
   const date = draftDay || selectedDay || today;
-  const dateLocked = Boolean(draftDay || editingPortion) || saving;
+  const dateLocked = Boolean(draftDay || editingPortion || copyTarget) || saving;
   const future = date > today;
   const mealOnlyRef=useRef(false);
   mealOnlyRef.current=!!draftDay&&!manualFoodDraft;
   useFocusEffect(useCallback(()=>()=> {
+    copyLive.current=undefined;setCopyTarget(undefined);
     if(pendingWrite.current)return;
     setEditingPortion(undefined);
     if(!mealOnlyRef.current)return;
@@ -194,6 +200,21 @@ export default function NutritionScreen() {
     setShowFoodForm(true);
   }
 
+  function openMealCopy(meal:FoodForm["meal"]) {
+    if(dateLocked||loading||showFoodForm||pendingWrite.current||copyLive.current)return;
+    const target={date,meal};copyLive.current=target;setCopyTarget(target);setFoodNotice("");
+  }
+
+  function closeMealCopy() {copyLive.current=undefined;setCopyTarget(undefined);setFoodNotice("");}
+
+  async function copyMeal(review:CopyMealReview,operation:string) {
+    const target=copyLive.current;
+    if(!target||review.target!==target)return false;
+    const saved=await writeDiary(()=>copyFoodLogMeal(review,operation,()=>copyLive.current===target));
+    if(saved&&copyLive.current===target) {closeMealCopy();setFoodNotice("Meal copied to this date.");}
+    return saved;
+  }
+
   function clearFood() {
     setShowFoodForm(false);
     setLogAnchor(undefined);
@@ -214,7 +235,7 @@ export default function NutritionScreen() {
       return true;
     } catch (error) {
       if (error instanceof Error && (error.message.startsWith("That meal already has an imported total.") ||
-          error.message === "That entry changed elsewhere. Reopen it before editing.")) {
+          error.message === "That entry changed elsewhere. Reopen it before editing." || isCopyMealError(error))) {
         setFoodNotice(error.message);
         return false;
       }
@@ -536,7 +557,7 @@ export default function NutritionScreen() {
         </>}
       </DefinedPanel>
 
-      {!showFoodForm && foodNotice ? <Text accessibilityLiveRegion="polite" style={styles.body}>{foodNotice}</Text> : null}
+      {!showFoodForm && !copyTarget && foodNotice ? <Text accessibilityLiveRegion="polite" style={styles.body}>{foodNotice}</Text> : null}
       {showFoodForm && !logAnchor ? <DefinedPanel>{renderFoodForm()}</DefinedPanel> : null}
 
       {diaryMeals.map(({value, label}) => {
@@ -551,6 +572,11 @@ export default function NutritionScreen() {
               style={[styles.smallAction, (dateLocked || loading) && styles.disabled]}>
               <Text style={styles.smallActionText}>Log food</Text>
             </Pressable>}
+            <Pressable accessibilityRole="button" accessibilityLabel={`Copy from another day for ${mealName}`}
+              disabled={dateLocked||loading||showFoodForm} onPress={()=>openMealCopy(value)}
+              style={[styles.smallAction,(dateLocked||loading||showFoodForm)&&styles.disabled]}>
+              <Text style={styles.smallActionText}>Copy from</Text>
+            </Pressable>
           </View>
           {rows.map(renderFoodRow)}
         </DefinedPanel>;
@@ -998,6 +1024,8 @@ export default function NutritionScreen() {
       </> : null}
       </>}
       </FitSwipeDay>
+      {copyTarget?<CopyDiaryMeal target={copyTarget} today={today} rows={foodLog.map(accountCopyRow)}
+        busy={saving} error={foodNotice} onReview={()=>setFoodNotice("")} onClose={closeMealCopy} onConfirm={copyMeal}/>:null}
       {showFoodForm && logAnchor && draftDay ? <FoodPicker key={draftDay + ":" + logAnchor + ":" + lookupKey}
         busy={saving} disabled={loading} destination={`Logging to ${mealLabel(logAnchor)} on ${labelGuestDay(draftDay)}`}
         throughDay={draftDay}

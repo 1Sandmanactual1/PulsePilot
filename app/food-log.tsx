@@ -1,3 +1,5 @@
+import { CopyDiaryMeal } from "@/components/CopyDiaryMeal";
+import { confirmMealCopy, copyErrors, copiedGuestFood, guestCopyRow, isCopyMealError, type CopyMealReview, type CopyMealSlot } from "@/lib/copy-diary-meal";
 import { FitSwipeDay } from "@/components/FitTrainingShell";
 import { validWorkoutDate } from "@/lib/account-training-days";
 import { workoutTableColors } from "@/theme/guest-theme";
@@ -43,6 +45,8 @@ function GuestFoodLog() {
   const [selectedDay, setSelectedDay] = useState<string | null>(() => guestDayParameter(requestedDay));
   const [draftDay, setDraftDay] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
+  const [copyTarget,setCopyTarget]=useState<CopyMealSlot>();
+  const copyLive=useRef<CopyMealSlot|undefined>(undefined);
   const [editingPortion, setEditingPortion] = useState<FoodEntry>();
   const [removeId, setRemoveId] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -56,7 +60,7 @@ function GuestFoodLog() {
   const [notice, setNotice] = useState("");
   const savingRef = useRef(false);
   const date = draftDay ?? selectedDay ?? today;
-  const locked = saving || draftDay !== null || editingTargets || Boolean(editingPortion);
+  const locked = Boolean(copyTarget) || saving || draftDay !== null || editingTargets || Boolean(editingPortion);
   const future = date > today;
   useFocusEffect(useCallback(() => {
     if (!visit || handledVisit.current === visit || locked || savingRef.current) return;
@@ -90,7 +94,7 @@ function GuestFoodLog() {
     void appStorage.getItem(GUEST_FOOD_KEY).then(readGuestFood).then((value) => {
       if (active && !savingRef.current) { setDiary(value); setFailedRead(false); }
     }).catch(() => { if (active) { setDiary(null); setFailedRead(true); } });
-    return () => { active = false; if (!savingRef.current) setEditingPortion(undefined); };
+    return () => { active = false; copyLive.current=undefined;setCopyTarget(undefined);if (!savingRef.current) setEditingPortion(undefined); };
   }, []));
 
   useEffect(() => {
@@ -140,27 +144,51 @@ function GuestFoodLog() {
   }
 
   async function save(update: (current: GuestFood) => GuestFood | null, done: () => void) {
-    if (!diary || savingRef.current) return;
+    if (!diary || savingRef.current) return false;
     savingRef.current = true;
     setSaving(true);
     try {
       async function apply() {
         const current = readGuestFood(await appStorage.getItem(GUEST_FOOD_KEY));
         const next = update(current);
-        if (!next) { setDiary(current); setNotice("That entry changed elsewhere. Reopen it before editing."); return; }
+        if (!next) { setDiary(current); setNotice("That entry changed elsewhere. Reopen it before editing."); return false; }
         await appStorage.setItem(GUEST_FOOD_KEY, JSON.stringify(next));
         done();
         setDiary(next);
+        return true;
       }
-      if (typeof navigator !== "undefined" && navigator.locks) await navigator.locks.request(GUEST_FOOD_KEY, apply);
-      else await apply();
+      if (typeof navigator !== "undefined" && navigator.locks) return await navigator.locks.request(GUEST_FOOD_KEY, apply);
+      return await apply();
     } catch (error) {
-      setNotice(error instanceof Error && error.message.startsWith("That meal already has an imported total.") ? error.message
+      setNotice(error instanceof Error && (error.message.startsWith("That meal already has an imported total.") || isCopyMealError(error)) ? error.message
         : "Couldn’t save on this device. Your saved log and current inputs are unchanged.");
+      return false;
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
+  }
+
+  function openMealCopy(meal:DiaryMeal) {
+    if(locked||showFoodForm||savingRef.current||copyLive.current)return;
+    const target={date,meal};copyLive.current=target;setCopyTarget(target);setNotice("");
+  }
+
+  function closeMealCopy() {copyLive.current=undefined;setCopyTarget(undefined);setNotice("");}
+
+  function copyMeal(review:CopyMealReview,operation:string) {
+    const target=copyLive.current;
+    if(!target||review.target!==target)return Promise.resolve(false);
+    if(Platform.OS==="web"&&(typeof navigator==="undefined"||!navigator.locks)) {setNotice(copyErrors.lock);return Promise.resolve(false);}
+    return save(current=>{
+      if(copyLive.current!==target)throw Error(copyErrors.session);
+      try {
+        const additions=confirmMealCopy(current.entries.map(guestCopyRow),review,localDay(),operation).map(copiedGuestFood);
+        return {...current,entries:[...additions,...current.entries]};
+      } catch(error) {if(isCopyMealError(error))setDiary(current);throw error;}
+    },()=>{
+      if(copyLive.current===target) {closeMealCopy();setNotice("Meal copied to this date.");}
+    });
   }
 
   function saveFood(picked?: {name: string; fields: FoodStrings; portion?: FoodPortion}) {
@@ -311,7 +339,7 @@ function GuestFoodLog() {
     {failedRead ? <Text accessibilityRole="alert">Food log could not be read. Nothing was changed. Reload to try again.</Text> : null}
     {!diary && !failedRead ? <Text>Loading the food log…</Text> : null}
     {diary && day ? <>
-      {!showFoodForm && notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
+      {!showFoodForm && !copyTarget && notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
       {!editingTargets && showFoodForm && !logAnchor ? <Card>{renderFoodForm()}</Card> : null}
       <Card>
         <View style={styles.sectionBar}>
@@ -335,6 +363,8 @@ function GuestFoodLog() {
             <Text accessibilityRole="header" style={styles.heading}>{mealName}</Text>
             {composing ? null : <Action label="Log food" accessibilityLabel={`Log food for ${mealName}`}
               disabled={locked} onPress={() => openMealLog(value)} />}
+            <Action label="Copy from" accessibilityLabel={`Copy from another day for ${mealName}`}
+              disabled={locked||showFoodForm} onPress={()=>openMealCopy(value)}/>
           </View>
           {composing && editId ? renderFoodForm() : null}
           {rows.map(renderFoodRow)}
@@ -357,6 +387,8 @@ function GuestFoodLog() {
     </> : null}
     </>}
     </FitSwipeDay>
+    {copyTarget&&diary?<CopyDiaryMeal target={copyTarget} today={today} rows={diary.entries.map(guestCopyRow)}
+      busy={saving} error={notice} onReview={()=>setNotice("")} onClose={closeMealCopy} onConfirm={copyMeal}/>:null}
     {showFoodForm && !editId && logAnchor && draftDay && diary ? <FoodPicker key={draftDay + ":" + logAnchor}
       busy={saving} destination={`Logging to ${mealLabel(logAnchor)} on ${labelGuestDay(draftDay)}`}
       throughDay={draftDay}
@@ -364,7 +396,7 @@ function GuestFoodLog() {
         amounts:{calories:row.calories,protein:row.protein,carbohydrates:row.carbohydrates,fat:row.fat}}))}
       error={notice} manual={renderFoodForm(true)} onManual={() => setNotice("")}
       onClose={() => { clearFood(); setShowFoodForm(false); setNotice(""); }}
-      onSave={(name,fields,portion) => saveFood({name,fields,portion})}/> : null}
+      onSave={(name,fields,portion) => saveFood({name,fields,portion})?.then(()=>undefined)}/> : null}
   </GuestFrame>;
 }
 

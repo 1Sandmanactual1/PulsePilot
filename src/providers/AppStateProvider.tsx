@@ -1,4 +1,6 @@
+import { accountCopyRow, confirmMealCopy, copiedAccountFood, copyErrors, isCopyMealError, type CopyMealReview } from "@/lib/copy-diary-meal";
 import { portionTotals, readFoodPortion } from "../lib/branded-food-label";
+import { Platform } from "react-native";
 import { movePlannedWorkout } from "@/lib/coach";
 import { PropsWithChildren, createContext, useContext, useEffect, useRef, useState } from "react";
 
@@ -105,6 +107,7 @@ type AppStateContextValue = {
   reorderWorkoutExercise: (dayId: string, exerciseId: string, direction: "up" | "down") => Promise<void>;
   refreshFoodLog: () => Promise<void>;
   addFoodLogEntry: (entry: Omit<NutritionFoodEntry, "id">) => Promise<void>;
+  copyFoodLogMeal: (review: CopyMealReview, operation:string, stillCurrent:()=>boolean) => Promise<void>;
   editFoodLogPortion: (expected: NutritionFoodEntry, amount: string) => Promise<void>;
   removeFoodLogEntry: (entryId: string) => Promise<void>;
   saveCurrentFoodAsFavorite: (entryId: string) => Promise<void>;
@@ -650,7 +653,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     }));
   }
 
-  function writeFoodLog(change: (latest: NutritionFoodEntry[]) => NutritionFoodEntry[]) {
+  function writeFoodLog(change: (latest: NutritionFoodEntry[]) => NutritionFoodEntry[], guard?:()=>boolean) {
     if (!ownerId || loading) return Promise.reject(new Error("Nutrition diary unavailable"));
     const key = ownerAppStateKey(ownerId, FOOD_LOG_KEY);
     async function apply() {
@@ -658,8 +661,10 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       const latest: unknown = raw === null ? [] : JSON.parse(raw);
       if (!Array.isArray(latest) || latest.some((row) => !row || typeof row.id !== "string"))
         throw new Error("Could not read existing food entries");
+      if(guard&&!guard())throw Error(copyErrors.session);
       const next = change(latest);
       await appStorage.setItem(key, JSON.stringify(next));
+      if(guard&&!guard())return;
       setFoodLog(next);
       setNutrition((current) => buildNutritionFromFoodLog(accountFoodsForDay(next, localDiaryDay(new Date())), {
         ...current, caloriesConsumed: 0, proteinGrams: 0, carbsGrams: 0, fatGrams: 0
@@ -692,6 +697,19 @@ export function AppStateProvider({ children }: PropsWithChildren) {
 
   async function addFoodLogEntry(entry: Omit<NutritionFoodEntry, "id">) {
     await addFoodLogEntries([entry]);
+  }
+
+  async function copyFoodLogMeal(review:CopyMealReview,operation:string,stillCurrent:()=>boolean) {
+    if(Platform.OS==="web"&&(typeof navigator==="undefined"||!navigator.locks))throw Error(copyErrors.lock);
+    const guard=()=>currentMealOwner()&&stillCurrent();
+    try {
+      await writeFoodLog(latest=>[
+        ...confirmMealCopy(latest.map(accountCopyRow),review,localDiaryDay(new Date()),operation).map(copiedAccountFood),...latest
+      ],guard);
+    } catch(error) {
+      if(guard()&&isCopyMealError(error))await refreshFoodLog().catch(()=>{});
+      throw error;
+    }
   }
 
   async function editFoodLogPortion(expected: NutritionFoodEntry, amount: string) {
@@ -943,6 +961,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       reorderWorkoutExercise,
         refreshFoodLog,
         addFoodLogEntry,
+        copyFoodLogMeal,
         editFoodLogPortion,
         removeFoodLogEntry,
         saveCurrentFoodAsFavorite,
