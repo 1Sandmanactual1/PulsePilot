@@ -5,10 +5,11 @@ import type { NutritionFoodEntry } from "../types/domain";
 import type { FoodEntry } from "./guest-food";
 
 export type CopyMealSlot={date:string;meal:DiaryMeal};
+export type CopyMealAnchor={direction:"from"|"to";slot:CopyMealSlot};
 export type CopyMealRow={id:string;name:string;date?:string;meal?:DiaryMeal;amounts:FoodNumbers;portion?:FoodPortion};
 export type CopyMealReview={source:CopyMealSlot;target:CopyMealSlot;entries:CopyMealRow[];targetEntries:CopyMealRow[]};
 export const copyErrors={
-  date:"Choose a different source date on or before today.",
+  date:"Source and destination must be different dates on or before today.",
   source:"This source meal has an imported total, not verified individual foods.",
   target:"The destination has an imported meal total. Remove it before copying individual foods.",
   empty:"No individual foods are logged for that source date and meal.",
@@ -22,6 +23,22 @@ export function isCopyMealError(error:unknown):error is Error {
 }
 const forSlot=(rows:readonly CopyMealRow[],slot:CopyMealSlot)=>rows.filter(row=>row.date===slot.date&&row.meal===slot.meal);
 
+function individualCopyRowsValid(entries:readonly CopyMealRow[]) {
+  return entries.every(row=>row.id&&typeof row.name==="string"&&row.name.trim()&&
+    [row.amounts.calories,row.amounts.protein,row.amounts.carbohydrates,row.amounts.fat].every(
+      value=>Number.isFinite(value)&&value>=0&&value<=1_000_000)&&
+    (row.portion===undefined||readFoodPortion(row.portion,row.amounts)))&&
+    new Set(entries.map(row=>row.id)).size===entries.length;
+}
+
+export function canCopyMealTo(entries:readonly CopyMealRow[]) {
+  return entries.length>0&&!entries.some(row=>row.id.startsWith("meal-total:"))&&individualCopyRowsValid(entries);
+}
+
+export function reviewMatchesMealAnchor(review:CopyMealReview,anchor:CopyMealAnchor) {
+  return (anchor.direction==="from"?review.target:review.source)===anchor.slot;
+}
+
 export function reviewMealCopy(rows:readonly CopyMealRow[],source:CopyMealSlot,target:CopyMealSlot,today:string):CopyMealReview {
   if(!isDiaryDay(source.date,today)||!isDiaryDay(target.date,today)||source.date===target.date||
     !isDiaryMeal(source.meal)||!isDiaryMeal(target.meal))throw Error(copyErrors.date);
@@ -29,11 +46,7 @@ export function reviewMealCopy(rows:readonly CopyMealRow[],source:CopyMealSlot,t
   if(entries.some(row=>row.id.startsWith("meal-total:")))throw Error(copyErrors.source);
   if(targetEntries.some(row=>row.id.startsWith("meal-total:")))throw Error(copyErrors.target);
   if(!entries.length)throw Error(copyErrors.empty);
-  if(entries.some(row=>!row.id||typeof row.name!=="string"||!row.name.trim()||
-    [row.amounts.calories,row.amounts.protein,row.amounts.carbohydrates,row.amounts.fat].some(
-      value=>!Number.isFinite(value)||value<0||value>1_000_000)||
-    (row.portion!==undefined&&!readFoodPortion(row.portion,row.amounts)))||
-    new Set(entries.map(row=>row.id)).size!==entries.length)throw Error(copyErrors.invalid);
+  if(!individualCopyRowsValid(entries))throw Error(copyErrors.invalid);
   return {source,target,entries,targetEntries};
 }
 

@@ -2,27 +2,32 @@ import { useRef, useState } from "react";
 import { Modal, Pressable, SafeAreaView, ScrollView, TextInput, View } from "react-native";
 import { useGuestAppearance } from "./GuestAppearance";
 import { GuestText as Text } from "./GuestFrame";
-import { diaryMeals, isDiaryDay, mealLabel } from "../lib/diary-meals";
-import { isCopyMealError, reviewMealCopy, type CopyMealReview, type CopyMealRow, type CopyMealSlot } from "../lib/copy-diary-meal";
+import { diaryMeals, isDiaryDay, mealLabel, type DiaryMeal } from "../lib/diary-meals";
+import { isCopyMealError, reviewMealCopy, type CopyMealReview, type CopyMealRow, type CopyMealAnchor } from "../lib/copy-diary-meal";
 import { labelGuestDay } from "../lib/guest-workout";
 
-export function CopyDiaryMeal({target,today,rows,busy,error,onReview,onClose,onConfirm}:{
-  target:CopyMealSlot;today:string;rows:CopyMealRow[];busy:boolean;error:string;
+export function CopyDiaryMeal({anchor,today,rows,busy,error,onReview,onClose,onConfirm}:{
+  anchor:CopyMealAnchor;today:string;rows:CopyMealRow[];busy:boolean;error:string;
   onReview:()=>void;onClose:()=>void;onConfirm:(review:CopyMealReview,operation:string)=>Promise<boolean>;
 }) {
   const {colors}=useGuestAppearance();
-  const [sourceDate,setSourceDate]=useState("");
-  const [sourceMeal,setSourceMeal]=useState(target.meal);
+  const from=anchor.direction==="from";
+  const fixed=anchor.slot;
+  const dateLabel=from?"Source date":"Destination date";
+  const [chosenDate,setChosenDate]=useState("");
+  const [chosenMeal,setChosenMeal]=useState<DiaryMeal|undefined>(from?fixed.meal:undefined);
   const [review,setReview]=useState<CopyMealReview>();
   const [notice,setNotice]=useState("");
   const committing=useRef(false);
-  const ready=isDiaryDay(sourceDate,today)&&sourceDate!==target.date;
-  const dates=[...new Set(rows.flatMap(row=>row.date!==target.date&&isDiaryDay(row.date,today)&&
+  const ready=Boolean(chosenMeal)&&isDiaryDay(chosenDate,today)&&chosenDate!==fixed.date;
+  const dates=[...new Set(rows.flatMap(row=>row.date!==fixed.date&&isDiaryDay(row.date,today)&&
     !row.id.startsWith("meal-total:")&&row.meal?[row.date]:[]))].sort().reverse().slice(0,5);
   function close(){if(!busy&&!committing.current)onClose();}
   function preview() {
     onReview();setNotice("");setReview(undefined);
-    try {setReview(reviewMealCopy(rows,{date:sourceDate,meal:sourceMeal},target,today));}
+    if(!ready||!chosenMeal)return;
+    const chosen={date:chosenDate,meal:chosenMeal};
+    try {setReview(reviewMealCopy(rows,from?chosen:fixed,from?fixed:chosen,today));}
     catch(error) {setNotice(isCopyMealError(error)?error.message:"Could not preview this meal.");}
   }
   async function confirm() {
@@ -43,23 +48,24 @@ export function CopyDiaryMeal({target,today,rows,busy,error,onReview,onClose,onC
     <SafeAreaView style={{flex:1,backgroundColor:colors.surface}}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{gap:12,padding:16,width:"100%",maxWidth:600,alignSelf:"center"}}>
         {button("Cancel meal copy",close)}
-        <Text accessibilityRole="header" style={{fontSize:25,fontWeight:"800"}}>Copy meal from</Text>
-        <Text>Copy into {mealLabel(target.meal)} on {labelGuestDay(target.date)}. Existing entries stay in place.</Text>
-        <Text>Source date (YYYY-MM-DD)</Text>
-        <TextInput accessibilityLabel="Source date" value={sourceDate} onChangeText={value=>{setSourceDate(value);setReview(undefined);setNotice("");}}
+        <Text accessibilityRole="header" style={{fontSize:25,fontWeight:"800"}}>{from?"Copy meal from":"Copy meal to"}</Text>
+        <Text>{from?"Copy into":"Copy from"} {mealLabel(fixed.meal)} on {labelGuestDay(fixed.date)}. Existing entries stay in place.</Text>
+        <Text>{dateLabel} (YYYY-MM-DD)</Text>
+        <TextInput accessibilityLabel={dateLabel} value={chosenDate} onChangeText={value=>{setChosenDate(value);setReview(undefined);setNotice("");}}
           editable={!busy} maxLength={10} placeholder="YYYY-MM-DD" placeholderTextColor={colors.muted}
           style={{minHeight:44,borderWidth:1,borderColor:colors.border,borderRadius:8,paddingHorizontal:10,color:colors.text}}/>
         <View style={{flexDirection:"row",flexWrap:"wrap",gap:8}}>
-          {dates.map(date=>button(date,()=>{setSourceDate(date);setReview(undefined);setNotice("");},busy,sourceDate===date))}
+          {dates.map(date=>button(date,()=>{setChosenDate(date);setReview(undefined);setNotice("");},busy,chosenDate===date))}
         </View>
-        <Text>Source meal</Text>
+        <Text>{from?"Source meal":"Destination meal"}</Text>
         <View style={{flexDirection:"row",flexWrap:"wrap",gap:8}}>
-          {diaryMeals.map(({value,label})=>button("From "+label,()=>{setSourceMeal(value);setReview(undefined);setNotice("");},busy,sourceMeal===value))}
+          {diaryMeals.map(({value,label})=>button((from?"From ":"To ")+label,()=>{setChosenMeal(value);setReview(undefined);setNotice("");},busy,chosenMeal===value))}
         </View>
         {button("Preview meal",preview,busy||!ready)}
         {notice||error?<Text accessibilityRole="alert" accessibilityLiveRegion="polite">{notice||error}</Text>:null}
         {review?<View style={{gap:8}}>
           <Text accessibilityRole="header" style={{fontSize:19,fontWeight:"800"}}>{review.entries.length} {review.entries.length===1?"food":"foods"} to copy</Text>
+          {!from?<Text>Copy into {mealLabel(review.target.meal)} on {labelGuestDay(review.target.date)}.</Text>:null}
           {review.entries.map(row=><Text key={row.id}>{row.name} · {row.amounts.calories} kcal
             {row.portion?` · ${row.portion.amount} × ${row.portion.label}`:" · Serving size not recorded"}</Text>)}
           {button(busy?"Copying meal…":"Copy this meal",()=>void confirm())}

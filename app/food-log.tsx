@@ -1,5 +1,5 @@
 import { CopyDiaryMeal } from "@/components/CopyDiaryMeal";
-import { confirmMealCopy, copyErrors, copiedGuestFood, guestCopyRow, isCopyMealError, type CopyMealReview, type CopyMealSlot } from "@/lib/copy-diary-meal";
+import { confirmMealCopy, copyErrors, copiedGuestFood, guestCopyRow, isCopyMealError, type CopyMealReview, type CopyMealAnchor, canCopyMealTo, reviewMatchesMealAnchor } from "@/lib/copy-diary-meal";
 import { FitSwipeDay } from "@/components/FitTrainingShell";
 import { validWorkoutDate } from "@/lib/account-training-days";
 import { workoutTableColors } from "@/theme/guest-theme";
@@ -45,8 +45,8 @@ function GuestFoodLog() {
   const [selectedDay, setSelectedDay] = useState<string | null>(() => guestDayParameter(requestedDay));
   const [draftDay, setDraftDay] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
-  const [copyTarget,setCopyTarget]=useState<CopyMealSlot>();
-  const copyLive=useRef<CopyMealSlot|undefined>(undefined);
+  const [copyAnchor,setCopyAnchor]=useState<CopyMealAnchor>();
+  const copyLive=useRef<CopyMealAnchor|undefined>(undefined);
   const [editingPortion, setEditingPortion] = useState<FoodEntry>();
   const [removeId, setRemoveId] = useState<string | null>(null);
   const [name, setName] = useState("");
@@ -60,7 +60,7 @@ function GuestFoodLog() {
   const [notice, setNotice] = useState("");
   const savingRef = useRef(false);
   const date = draftDay ?? selectedDay ?? today;
-  const locked = Boolean(copyTarget) || saving || draftDay !== null || editingTargets || Boolean(editingPortion);
+  const locked = Boolean(copyAnchor) || saving || draftDay !== null || editingTargets || Boolean(editingPortion);
   const future = date > today;
   useFocusEffect(useCallback(() => {
     if (!visit || handledVisit.current === visit || locked || savingRef.current) return;
@@ -94,7 +94,7 @@ function GuestFoodLog() {
     void appStorage.getItem(GUEST_FOOD_KEY).then(readGuestFood).then((value) => {
       if (active && !savingRef.current) { setDiary(value); setFailedRead(false); }
     }).catch(() => { if (active) { setDiary(null); setFailedRead(true); } });
-    return () => { active = false; copyLive.current=undefined;setCopyTarget(undefined);if (!savingRef.current) setEditingPortion(undefined); };
+    return () => { active = false; copyLive.current=undefined;setCopyAnchor(undefined);if (!savingRef.current) setEditingPortion(undefined); };
   }, []));
 
   useEffect(() => {
@@ -169,25 +169,25 @@ function GuestFoodLog() {
     }
   }
 
-  function openMealCopy(meal:DiaryMeal) {
+  function openMealCopy(meal:DiaryMeal,direction:CopyMealAnchor["direction"]="from") {
     if(locked||showFoodForm||savingRef.current||copyLive.current)return;
-    const target={date,meal};copyLive.current=target;setCopyTarget(target);setNotice("");
+    const anchor={direction,slot:{date,meal}};copyLive.current=anchor;setCopyAnchor(anchor);setNotice("");
   }
 
-  function closeMealCopy() {copyLive.current=undefined;setCopyTarget(undefined);setNotice("");}
+  function closeMealCopy() {copyLive.current=undefined;setCopyAnchor(undefined);setNotice("");}
 
   function copyMeal(review:CopyMealReview,operation:string) {
-    const target=copyLive.current;
-    if(!target||review.target!==target)return Promise.resolve(false);
+    const anchor=copyLive.current;
+    if(!anchor||!reviewMatchesMealAnchor(review,anchor))return Promise.resolve(false);
     if(Platform.OS==="web"&&(typeof navigator==="undefined"||!navigator.locks)) {setNotice(copyErrors.lock);return Promise.resolve(false);}
     return save(current=>{
-      if(copyLive.current!==target)throw Error(copyErrors.session);
+      if(copyLive.current!==anchor)throw Error(copyErrors.session);
       try {
         const additions=confirmMealCopy(current.entries.map(guestCopyRow),review,localDay(),operation).map(copiedGuestFood);
         return {...current,entries:[...additions,...current.entries]};
       } catch(error) {if(isCopyMealError(error))setDiary(current);throw error;}
     },()=>{
-      if(copyLive.current===target) {closeMealCopy();setNotice("Meal copied to this date.");}
+      if(copyLive.current===anchor) {closeMealCopy();setNotice(anchor.direction==="from"?"Meal copied to this date.":`Meal copied to ${mealLabel(review.target.meal)} on ${labelGuestDay(review.target.date)}.`);}
     });
   }
 
@@ -339,7 +339,7 @@ function GuestFoodLog() {
     {failedRead ? <Text accessibilityRole="alert">Food log could not be read. Nothing was changed. Reload to try again.</Text> : null}
     {!diary && !failedRead ? <Text>Loading the food log…</Text> : null}
     {diary && day ? <>
-      {!showFoodForm && !copyTarget && notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
+      {!showFoodForm && !copyAnchor && notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
       {!editingTargets && showFoodForm && !logAnchor ? <Card>{renderFoodForm()}</Card> : null}
       <Card>
         <View style={styles.sectionBar}>
@@ -365,6 +365,8 @@ function GuestFoodLog() {
               disabled={locked} onPress={() => openMealLog(value)} />}
             <Action label="Copy from" accessibilityLabel={`Copy from another day for ${mealName}`}
               disabled={locked||showFoodForm} onPress={()=>openMealCopy(value)}/>
+            {canCopyMealTo(rows.map(guestCopyRow))?<Action label="Copy to" accessibilityLabel={`Copy ${mealName} to another day`}
+              disabled={locked||showFoodForm} onPress={()=>openMealCopy(value,"to")}/>:null}
           </View>
           {composing && editId ? renderFoodForm() : null}
           {rows.map(renderFoodRow)}
@@ -387,7 +389,7 @@ function GuestFoodLog() {
     </> : null}
     </>}
     </FitSwipeDay>
-    {copyTarget&&diary?<CopyDiaryMeal target={copyTarget} today={today} rows={diary.entries.map(guestCopyRow)}
+    {copyAnchor&&diary?<CopyDiaryMeal anchor={copyAnchor} today={today} rows={diary.entries.map(guestCopyRow)}
       busy={saving} error={notice} onReview={()=>setNotice("")} onClose={closeMealCopy} onConfirm={copyMeal}/>:null}
     {showFoodForm && !editId && logAnchor && draftDay && diary ? <FoodPicker key={draftDay + ":" + logAnchor}
       busy={saving} destination={`Logging to ${mealLabel(logAnchor)} on ${labelGuestDay(draftDay)}`}
