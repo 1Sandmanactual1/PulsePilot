@@ -1,3 +1,4 @@
+import { fitSelectableMax } from "@/lib/fit-select-max";
 import {FitSetCalculator} from "@/components/FitSetCalculator";
 import {FitOneRepEstimate} from "@/components/FitOneRepEstimate";
 import {FitPlateLoad,supportsPlateLoad} from "@/components/FitPlateLoad";
@@ -254,6 +255,9 @@ function GuestScreen() {
   }))),...Object.entries(training.copied??{}).flatMap(([day,entries])=>Object.values(entries).flatMap(e=>(e.timed??[]).map(set=>({
     date:day,name:e.name,category:e.category,completed:set.complete,seconds:set.seconds,meters:set.meters,detail:set.note,historySetId:set.id,historySetKind:"timed" as const
   })))),...extraRows],[rows,extraRows,timedHistory,training.copied,byId]);
+  const maxStrength=!!selected&&selected.category!=="Cardio"&&!currentTimedMode&&!timedExerciseMode(selected.id,selected.movementPattern);
+  const selectableMaxes=useMemo(()=>selected&&maxStrength&&readStatus==="ready"
+    ?fitSelectableMax(browseRows,selected,date<today?date:today):[],[selected,maxStrength,readStatus,browseRows,date,today]);
   const search = query.trim().toLowerCase();
   useEffect(()=>setLimit(40),[query,category]);
   const results = useMemo(() => !search && !category ? featured : catalog.filter((entry) => (!category || (category===FAVORITES_CATEGORY?favorites.ids.has(entry.id)&&isFavoriteEligible(entry):entry.category===category)) &&
@@ -850,7 +854,7 @@ function GuestScreen() {
           setReviewExercise({key:exerciseKey(selected?.name??importedName(exerciseId)??exerciseId),tab});setMode("calendar");
         }}/>
           {!currentTimedMode&&selected?<FitOneRepEstimate key={"1rm:"+date+exerciseId}/>:null}
-          {!currentTimedMode&&selected?<FitSetCalculator key={"setcalc:"+date+exerciseId}/>:null}
+          {maxStrength?<FitSetCalculator key={"setcalc:"+date+exerciseId} records={selectableMaxes}/>:null}
           {!currentTimedMode&&supportsPlateLoad(selected?.id)?<FitPlateLoad key={date+exerciseId}/>:null}
           {currentTimedMode&&currentTimedKey&&selected?timedReady?<FitTimedTrack key={currentTimedKey} current={[...(training.copied?.[date]?.[selected.id]?.timed??[]),...(timedHistory[currentTimedKey]??[])]}
             previous={previousTimedSet(timedHistory,date,selected.name,currentTimedMode)} mode={currentTimedMode} unit={MANUAL_TIMED_DISTANCE_UNIT}

@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useGuestAppearance } from "@/components/GuestAppearance";
 
+import type { FitSelectableMax } from "@/lib/fit-select-max";
+
 type Unit = "lb"|"kg";
 type Rounding = "none"|"2.5"|"5"|"10"|"custom";
 const SCALE = 100000000;
@@ -16,16 +18,21 @@ function formatScaled(n:number) {
   return String(Math.floor(n/SCALE))+(fraction?"."+fraction:"");
 }
 
-export function FitSetCalculator() {
+export function FitSetCalculator({records=[]}:{records?:readonly FitSelectableMax[]}) {
   const {colors}=useGuestAppearance();
   const [open,setOpen]=useState(false);
+  const [selecting,setSelecting]=useState(false);
   const [unit,setUnit]=useState<Unit|null>(null);
   const [base,setBase]=useState("");
   const [percent,setPercent]=useState("");
   const [round,setRound]=useState<Rounding>("none");
   const [custom,setCustom]=useState("");
   const reset=()=>{setBase("");setPercent("");setRound("none");setCustom("");};
-  const close=()=>{reset();setUnit(null);setOpen(false);};
+  const close=()=>{setSelecting(false);reset();setUnit(null);setOpen(false);};
+  const chooseMax=(record:FitSelectableMax)=>{
+    if (unit!==record.unit) {setRound("none");setCustom("");}
+    setUnit(record.unit);setBase(String(record.weight));setSelecting(false);
+  };
   const b=milli(base,100000),p=milli(percent,1000);
   const exact=b!==null&&p!==null?b*p:null;
   const step=round==="none"?null:milli(round==="custom"?custom:round,100000);
@@ -45,11 +52,21 @@ export function FitSetCalculator() {
       style={{minHeight:44,borderWidth:1,borderColor:colors.border,paddingHorizontal:10,color:colors.text}}/></View>;
   return <>
     {button("Set Calculator",()=>{reset();setUnit(null);setOpen(true);})}
-    <Modal visible={open} transparent animationType="none" onRequestClose={close}>
+    <Modal visible={open} transparent animationType="none" onRequestClose={selecting?()=>setSelecting(false):close}>
       <View style={{flex:1,backgroundColor:"rgba(0,0,0,.55)",alignItems:"center",justifyContent:"center",padding:12}}>
         <View accessibilityViewIsModal style={{width:"100%",maxWidth:420,maxHeight:"90%",backgroundColor:colors.card,borderRadius:12}}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:14,gap:10}}>
             <Text accessibilityRole="header" style={{color:colors.text,fontSize:20}}>Set Calculator</Text>
+            {selecting?<View style={{gap:8}}>
+              {button("Back to Set Calculator",()=>setSelecting(false))}
+              <Text accessibilityRole="header" style={{color:colors.text}}>Select Max</Text>
+              <Text style={{color:colors.text}}>Completed records for this exercise through the workout date.</Text>
+              {!records.length?<Text style={{color:colors.text}}>No completed rep maxes available. Enter a base weight manually.</Text>:null}
+              {records.map(record=><View key={record.unit+":"+record.reps}>{button(
+                `${record.reps}RM: ${record.weight} ${record.unit} · ${record.date}`,()=>chooseMax(record))}</View>)}
+              {button("Cancel Select Max",()=>setSelecting(false))}
+            </View>:<>
+            {button("Select Max",()=>setSelecting(true))}
             <Text style={{color:colors.text}}>Calculate a percentage of a base weight. Nothing is added to your workout.</Text>
             <View style={{flexDirection:"row",gap:8}}>
               {(["lb","kg"] as const).map(u=><View key={u}>{button(u,()=>{if(u!==unit){reset();setUnit(u);}},u===unit)}</View>)}
@@ -75,6 +92,7 @@ export function FitSetCalculator() {
               </Text>:null}
             </>}
             {button("Close Set Calculator",close)}
+            </>}
           </ScrollView>
         </View>
       </View>

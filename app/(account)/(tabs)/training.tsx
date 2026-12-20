@@ -1,3 +1,4 @@
+import { fitSelectableMax } from "@/lib/fit-select-max";
 import {FitSetCalculator} from "@/components/FitSetCalculator";
 import {FitOneRepEstimate} from "@/components/FitOneRepEstimate";
 import {FitPlateLoad,supportsPlateLoad} from "@/components/FitPlateLoad";
@@ -439,6 +440,23 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
       seconds:row.seconds,meters:row.meters??undefined,source:row.source,detail:row.timeBasis
     }))];
   },[allExercises,activities.rows,fitNotesSummary,importedStrength,journal,nativeRows,trackSets,timedHistory]);
+
+  const maxStrength=showOneRepEstimate&&selectedExercise?.category!=="Cardio"&&selectedExerciseDefinition?.category!=="Cardio";
+  const selectableMaxes=useMemo(()=>{
+    if (!selectedExercise?.exerciseId||!maxStrength||!diaryReady||!manualSetsReady) return [];
+    const identity={id:selectedExercise.exerciseId,name:selectedExercise.exerciseName};
+    // The older account set ledger is keyed by date/name, not by exercise ID.
+    // A single exact, non-timed journal match must prove identity on both dates.
+    const proven=(date:string)=>{
+      const matches=(journal[date]??[]).filter(entry=>exerciseKey(entry.exerciseName)===exerciseKey(identity.name));
+      return matches.length===1&&matches[0].exerciseName===identity.name&&matches[0].exerciseId===identity.id&&
+        !matches[0].timedMode&&matches[0].category!=="Cardio"?matches[0]:undefined;
+    };
+    if(proven(selectedDateIso)?.id!==selectedExercise.id) return [];
+    const today=localDay();
+    return fitSelectableMax(browseRows.filter(row=>row.name===identity.name&&proven(row.date)),
+      identity,selectedDateIso<today?selectedDateIso:today);
+  },[selectedExercise,maxStrength,diaryReady,manualSetsReady,journal,selectedDateIso,browseRows]);
 
   const categoryExercises = useMemo(() => {
     const query = librarySearch.trim().toLowerCase();
@@ -1181,7 +1199,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
           <ScrollView contentContainerStyle={styles.exerciseScrollContent} keyboardShouldPersistTaps="handled">
             <FitTrackTabs tab="Track" onPick={tab=>{if(tab!=="Track")openBrowser("exercise",{exercise:{key:exerciseKey(selectedExercise.exerciseName),tab}});}} disabled={manualSetBusy}/>
             {showOneRepEstimate?<FitOneRepEstimate key={"1rm:"+currentSessionKey}/>:null}
-            {showOneRepEstimate?<FitSetCalculator key={"setcalc:"+currentSessionKey}/>:null}
+            {maxStrength?<FitSetCalculator key={"setcalc:"+currentSessionKey} records={selectableMaxes}/>:null}
             {!currentTimedMode&&supportsPlateLoad(selectedExercise.exerciseId)?<FitPlateLoad key={currentSessionKey}/>:null}
             {currentTimedMode?timedReady?<FitTimedTrack key={currentSessionKey} current={currentTimedSets}
               previous={previousTimedSet(timedHistory,selectedDateIso,selectedExercise.exerciseName,currentTimedMode)}
@@ -1264,7 +1282,7 @@ function TrainingWorkspace({ ownerId, restTimerOwnerId }: { ownerId: string; res
             <View style={styles.toolsBlock}>
               <Text style={styles.cardTitle}>Workout Tools</Text>
               {showOneRepEstimate?<FitOneRepEstimate key={"1rm:"+currentSessionKey}/>:null}
-              {showOneRepEstimate?<FitSetCalculator key={"setcalc:"+currentSessionKey}/>:null}
+              {maxStrength?<FitSetCalculator key={"setcalc:"+currentSessionKey} records={selectableMaxes}/>:null}
               {!currentTimedMode&&supportsPlateLoad(selectedExercise.exerciseId)?<FitPlateLoad key={currentSessionKey}/>:null}
             </View>
           </View>
