@@ -1,3 +1,4 @@
+import { parseFoodFields, type FoodStrings } from "@/lib/guest-food";
 import { accountCopyRow, confirmMealCopy, copiedAccountFood, copyErrors, isCopyMealError, type CopyMealReview } from "@/lib/copy-diary-meal";
 import { portionTotals, readFoodPortion } from "../lib/branded-food-label";
 import { Platform } from "react-native";
@@ -108,6 +109,7 @@ type AppStateContextValue = {
   refreshFoodLog: () => Promise<void>;
   addFoodLogEntry: (entry: Omit<NutritionFoodEntry, "id">) => Promise<void>;
   copyFoodLogMeal: (review: CopyMealReview, operation:string, stillCurrent:()=>boolean) => Promise<void>;
+  editFoodLogTotals: (expected:NutritionFoodEntry, values:FoodStrings, isCurrent:()=>boolean)=>Promise<void>;
   editFoodLogPortion: (expected: NutritionFoodEntry, amount: string) => Promise<void>;
   removeFoodLogEntry: (entryId: string) => Promise<void>;
   saveCurrentFoodAsFavorite: (entryId: string) => Promise<void>;
@@ -712,6 +714,29 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     }
   }
 
+  async function editFoodLogTotals(expected:NutritionFoodEntry, values:FoodStrings, isCurrent:()=>boolean) {
+    if(Platform.OS==="web"&&(typeof navigator==="undefined"||!navigator.locks))
+      throw Error("This browser cannot safely edit a food entry. Nothing was changed.");
+    const parsed=parseFoodFields(values);
+    if(!parsed)throw Error("Invalid food totals");
+    const guard=()=>currentMealOwner()&&isCurrent();
+    try {await writeFoodLog(latest=>{
+      const sameId=latest.filter(entry=>entry.id===expected.id);
+      const row=sameId[0];
+      if(sameId.length!==1||!row||JSON.stringify(row)!==JSON.stringify(expected)||!row.id||
+          row.id.startsWith("meal-total:")||row.portion!==undefined||!isDiaryDay(row.recordedOn,localDiaryDay(new Date()))||!isDiaryMeal(row.meal))
+        throw Error("That entry changed elsewhere. Reopen it before editing.");
+      if(hasImportedMealTotal(accountFoodsForDay(latest,row.recordedOn),row.meal))
+        throw Error("That meal already has an imported total. Remove the total before replacing it with individual foods.");
+      return latest.map(entry=>entry.id===row.id?{...row,calories:parsed.calories,proteinGrams:parsed.protein,
+        carbsGrams:parsed.carbohydrates,fatGrams:parsed.fat}:entry);
+    },guard);} catch(error) {
+      if(guard()&&error instanceof Error&&(error.message==="That entry changed elsewhere. Reopen it before editing."||
+          error.message.startsWith("That meal already has an imported total.")))await refreshFoodLog().catch(()=>{});
+      throw error;
+    }
+  }
+
   async function editFoodLogPortion(expected: NutritionFoodEntry, amount: string) {
     try { await writeFoodLog(latest => {
       const row = latest.find(entry => entry.id === expected.id);
@@ -962,6 +987,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         refreshFoodLog,
         addFoodLogEntry,
         copyFoodLogMeal,
+        editFoodLogTotals,
         editFoodLogPortion,
         removeFoodLogEntry,
         saveCurrentFoodAsFavorite,

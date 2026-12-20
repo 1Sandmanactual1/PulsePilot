@@ -1,3 +1,5 @@
+import { DiaryTotalsEditor } from "@/components/DiaryTotalsEditor";
+import { hasImportedMealTotal } from "@/lib/meal-history-import";
 import { CopyDiaryMeal } from "@/components/CopyDiaryMeal";
 import { accountCopyRow, isCopyMealError, type CopyMealReview, type CopyMealSlot } from "@/lib/copy-diary-meal";
 import { FitSwipeDay } from "@/components/FitTrainingShell";
@@ -14,7 +16,7 @@ import { BrandedFoodLookup } from "@/components/BrandedFoodLookup";
 import { DefinedPanel } from "@/components/DefinedPanel";
 import { ScreenContainer } from "@/components/ScreenContainer";
 import { SectionHeader } from "@/components/SectionHeader";
-import { accountFoodsForDay, diaryMeals, firstDiaryDay, isDiaryDay, mealLabel } from "@/lib/diary-meals";
+import { accountFoodsForDay, diaryMeals, firstDiaryDay, isDiaryDay, isDiaryMeal, mealLabel } from "@/lib/diary-meals";
 import { labelGuestDay, localDay, stepGuestDay } from "@/lib/guest-workout";
 import { parseFoodFields, type FoodStrings } from "@/lib/guest-food";
 import { getFatLossGoalDetails, getGoalLabel, getNutritionTargetsForGoal } from "@/lib/coaching";
@@ -95,6 +97,7 @@ export default function NutritionScreen() {
     addFoodLogEntry,
     copyFoodLogMeal,
     editFoodLogPortion,
+    editFoodLogTotals,
     removeFoodLogEntry,
     saveCurrentFoodAsFavorite,
     quickAddSavedFood,
@@ -115,6 +118,8 @@ export default function NutritionScreen() {
   const [draftDay, setDraftDay] = useState("");
   const [copyTarget,setCopyTarget]=useState<CopyMealSlot>();
   const copyLive=useRef<CopyMealSlot|undefined>(undefined);
+  const [editingTotals,setEditingTotals]=useState<NutritionFoodEntry>();
+  const totalsLive=useRef<NutritionFoodEntry|undefined>(undefined);
   const [editingPortion, setEditingPortion] = useState<NutritionFoodEntry>();
   const [manualFoodDraft,setManualFoodDraft]=useState(false);
   const [saving, setSaving] = useState(false);
@@ -124,12 +129,13 @@ export default function NutritionScreen() {
   const [lookupKey, setLookupKey] = useState(0);
   const pendingWrite = useRef(false);
   const date = draftDay || selectedDay || today;
-  const dateLocked = Boolean(draftDay || editingPortion || copyTarget) || saving;
+  const dateLocked = Boolean(draftDay || editingPortion || editingTotals || copyTarget) || saving;
   const future = date > today;
   const mealOnlyRef=useRef(false);
   mealOnlyRef.current=!!draftDay&&!manualFoodDraft;
   useFocusEffect(useCallback(()=>()=> {
     copyLive.current=undefined;setCopyTarget(undefined);
+    totalsLive.current=undefined;setEditingTotals(undefined);
     if(pendingWrite.current)return;
     setEditingPortion(undefined);
     if(!mealOnlyRef.current)return;
@@ -235,7 +241,7 @@ export default function NutritionScreen() {
       return true;
     } catch (error) {
       if (error instanceof Error && (error.message.startsWith("That meal already has an imported total.") ||
-          error.message === "That entry changed elsewhere. Reopen it before editing." || isCopyMealError(error))) {
+          error.message === "That entry changed elsewhere. Reopen it before editing." || error.message==="This browser cannot safely edit a food entry. Nothing was changed." || isCopyMealError(error))) {
         setFoodNotice(error.message);
         return false;
       }
@@ -390,9 +396,18 @@ export default function NutritionScreen() {
     }
   }, [editingPortion, dayFoods]);
 
+  useEffect(()=>{
+    if(editingTotals&&(!dayFoods.some(entry=>JSON.stringify(entry)===JSON.stringify(editingTotals))||
+        hasImportedMealTotal(dayFoods,editingTotals.meal))){
+      totalsLive.current=undefined;setEditingTotals(undefined);
+    }
+  },[editingTotals,dayFoods]);
+
   const unassignedRows = dayFoods.filter((entry) => !diaryMeals.some(({value}) => value === entry.meal));
   const renderFoodRow = (entry: typeof dayFoods[number]) => {
     const portion = entry.id.startsWith("meal-total:") ? undefined : readFoodPortion(entry.portion, toPickerFood(entry).amounts);
+    const legacyEditable=!!entry.id&&entry.portion===undefined&&!entry.id.startsWith("meal-total:")&&
+      isDiaryMeal(entry.meal)&&!hasImportedMealTotal(dayFoods,entry.meal);
     return <View key={entry.id}>
           <View style={styles.foodRow}>
             <View style={{ flex: 1 }}>
@@ -401,7 +416,12 @@ export default function NutritionScreen() {
                 style={{minHeight:44,justifyContent:"center"}}>
                 <Text style={styles.foodName}>{entry.name}</Text>
                 <Text style={styles.foodMeta}>{portion.amount} × {portion.label}</Text>
-              </Pressable> : <Text style={styles.foodName}>{entry.name}</Text>}
+              </Pressable> : legacyEditable?<Pressable accessibilityRole="button" accessibilityLabel={`Edit food totals: ${entry.name}`}
+                disabled={dateLocked||loading||showFoodForm}
+                onPress={()=>{if(totalsLive.current||pendingWrite.current)return;setFoodNotice("");totalsLive.current=entry;setEditingTotals(entry);}}
+                style={{minHeight:44,justifyContent:"center"}}>
+                <Text style={styles.foodName}>{entry.name}</Text>
+              </Pressable>:<Text style={styles.foodName}>{entry.name}</Text>}
               <Text style={styles.foodMeta}>
                 {entry.meal} · {entry.calories} cal · P {entry.proteinGrams} / C {entry.carbsGrams} / F {entry.fatGrams}
               </Text>
@@ -415,6 +435,17 @@ export default function NutritionScreen() {
               </Pressable>
             </View>
           </View>
+          {legacyEditable&&editingTotals?.id===entry.id
+            ? <DiaryTotalsEditor name={entry.name} destination={`${mealLabel(entry.meal)} on ${labelGuestDay(date)}`}
+                amounts={toPickerFood(editingTotals).amounts} busy={saving||loading}
+                onCancel={()=>{totalsLive.current=undefined;setEditingTotals(undefined);setFoodNotice("");}}
+                onSave={async values=>{
+                  const expected=totalsLive.current;
+                  if(!expected||expected!==editingTotals)return;
+                  if(await writeDiary(()=>editFoodLogTotals(expected,values,()=>totalsLive.current===expected),"Food totals updated.")){
+                    totalsLive.current=undefined;setEditingTotals(undefined);
+                  }
+                }}/> :null}
           {portion && editingPortion?.id === entry.id
             ? <DiaryPortionEditor name={entry.name} portion={portion} busy={saving || loading}
                 onCancel={() => {setEditingPortion(undefined);setFoodNotice("");}}
