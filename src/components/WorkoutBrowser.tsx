@@ -1,3 +1,4 @@
+import {verifiedRepGraphDays} from "@/lib/fit-exact-rep-graph";
 import {FitCalendarExerciseFilter,exactExerciseFilterCoverage} from "@/components/FitCalendarExerciseFilter";
 import {calendarExerciseChoices,calendarExactExerciseDays,type CalendarExerciseFilter} from "@/lib/fit-calendar-exercise-filter";
 import {useExerciseWeightIncrement} from "@/lib/fit-weight-increment";
@@ -284,6 +285,8 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
     fitRepMaxHistory(exerciseDays(splitManualHistory(rows,repProof).verified,route.key),route.reps,route.unit,route.after,route.through):[],
     [route,repProof,rows]);
   const series=route.page==="exercise"?exerciseDays(separated?.verified??days,route.key):[];
+  const exactThrough=initialDate<today?initialDate:today;
+  const exactGraphSeries=proof&&separated?verifiedRepGraphDays(exerciseDays(separated.verified,exerciseKey(proof.name)),proof,exactThrough):[];
   const showingOther=!!separated&&route.page==="exercise"&&route.tab==="History"&&reviewSameName;
   const historySeries=showingOther&&proof?exerciseDays(separated!.other,exerciseKey(proof.name)):series;
   // This presentation context belongs to the editable manual Track entry, not the
@@ -643,12 +646,12 @@ export function WorkoutBrowser({rows,initialDate,onClose,onEditDay,onCopySource,
         </>:null}
         {scopedGraph&&!flatExercise?<Button label="Exercise Notes" action={()=>setExerciseNotes(scopedGraph)}/>:null}
         {noteKey&&scopedGraph&&exerciseNotes===scopedGraph&&graphState?<FitDefaultGraphNotes key={scopedGraph} noteKey={noteKey} scope={goalScope} exerciseName={title} weightIncrement={weightIncrement} done={()=>setExerciseNotes(null)}
-           graph={{storageKey:scopedGraph,choices:availableFitGraphs(series),stored:graphState.mode,unreadable:!!graphState.error,onSaved:mode=>{
+           graph={{storageKey:scopedGraph,choices:availableFitGraphs(series,undefined,undefined,undefined,exactGraphSeries),stored:graphState.mode,unreadable:!!graphState.error,onSaved:mode=>{
            delete graphMemory.current[graphMemoryKey];
            setGraphStored({key:scopedGraph,mode});
           }}}/>:null}
         {route.tab==="Graph"&&(!scopedGraph||graphState)?<FitExerciseGraph key={graphMemoryKey+":"+(graphState?.mode??"automatic")} series={series} view={graphMemory.current[graphMemoryKey]}
-          distanceUnit={manualDistanceUnit} defaultMetric={graphState?.mode??undefined}
+          distanceUnit={manualDistanceUnit} exactSeries={exactGraphSeries} exactThrough={exactThrough} defaultMetric={graphState?.mode??undefined}
           remember={view=>{graphMemory.current[graphMemoryKey]=view;}} onViewDay={date=>push({page:"day",date})}/>:null}
         {route.tab==="Records"?<>
           <View style={s.row}><Button label="Actual" active={recordType==="actual"} action={()=>setRecordType("actual")}/><Button label="Estimated" active={recordType==="estimated"} action={()=>setRecordType("estimated")}/></View>
