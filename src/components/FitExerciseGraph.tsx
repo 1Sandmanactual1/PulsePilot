@@ -1,3 +1,4 @@
+import {fitRepMaxHistory} from "@/lib/fit-rep-max-history";
 import {exactRepGraphWeight} from "@/lib/fit-exact-rep-graph";
 import {graphModes as modes,type FitGraphMode as Mode} from "@/lib/fit-graph-default";
 import {useEffect,useMemo,useRef,useState} from "react";
@@ -19,7 +20,7 @@ const sum=(values:number[])=>values.length?values.reduce((a,b)=>a+b,0):null;
 const best=(values:number[],minimum=false)=>values.length?(minimum?Math.min(...values):Math.max(...values)):null;
 const has=(v:number|undefined):v is number=>v!==undefined&&Number.isFinite(v)&&v>=0;
 
-function measurement(rows:BrowseSet[],mode:Mode,unit:"lb"|"kg",repCount:number,distanceUnit?:DistanceUnit){
+function measurement(rows:BrowseSet[],mode:Mode,unit:"lb"|"kg",distanceUnit?:DistanceUnit){
  const distanceFactor=metersPerDistanceUnit(distanceUnit??"km");
  const data=rows.filter(r=>!r.summaryOnly&&r.completed!==false);
  const weight=(r:BrowseSet)=>!has(r.weight)||!r.unit?null:r.unit===unit?r.weight:unit==="kg"?r.weight*.45359237:r.weight/.45359237;
@@ -29,8 +30,7 @@ function measurement(rows:BrowseSet[],mode:Mode,unit:"lb"|"kg",repCount:number,d
  case "weight":return best(data.flatMap(r=>{const w=weight(r);return w===null?[]:[w];}));
  case "maxVolume":return best(strength.map(x=>x.w*x.reps));
  case "volume":return sum(strength.map(x=>x.w*x.reps));
- case "weightForReps":return null; // separately filtered, no conversion
- case "records":return best(strength.filter(x=>x.reps===repCount).map(x=>x.w));
+ case "weightForReps":case "records":return null; // separately verified, no conversion
  case "maxReps":return best(data.flatMap(r=>has(r.reps)?[r.reps]:[]));
  case "reps":return sum(data.flatMap(r=>has(r.reps)?[r.reps]:[]));
  case "maxDistance":case "distance":{
@@ -47,10 +47,9 @@ function suffix(mode:Mode,unit:"lb"|"kg",distanceUnit:DistanceUnit="km"){
  return mode==="volume"||mode==="maxVolume"?unit+" × reps":weighted.has(mode)?unit:
   mode==="reps"||mode==="maxReps"?"reps":mode==="maxDistance"||mode==="distance"?distanceUnit:mode==="speed"?distanceUnit==="mi"?"mph":"km/h":mode==="pace"?"min/"+distanceUnit:"min";
 }
-export function availableFitGraphs(series:Day[],unit:"lb"|"kg"="lb",repCount=1,distanceUnit?:DistanceUnit,exactSeries:Day[]=[]){
- return (Object.keys(modes) as Mode[]).filter(mode=>mode==="weightForReps"?exactSeries.length>0:series.some(d=>
-  mode==="records"?d.exercise.items.some(r=>!r.summaryOnly&&r.completed!==false&&has(r.weight)&&r.unit&&has(r.reps)&&r.reps>=1):
-   measurement(d.exercise.items,mode,unit,repCount,distanceUnit)!==null));
+export function availableFitGraphs(series:Day[],unit:"lb"|"kg"="lb",_repCount=1,distanceUnit?:DistanceUnit,exactSeries:Day[]=[]){
+ return (Object.keys(modes) as Mode[]).filter(mode=>mode==="weightForReps"||mode==="records"?exactSeries.length>0:
+   series.some(d=>measurement(d.exercise.items,mode,unit,distanceUnit)!==null));
 }
 const X0=51,X1=341,Y0=18,Y1=208;
 
@@ -86,19 +85,25 @@ export function FitExerciseGraph({series,exactSeries,exactThrough,onViewDay,view
  const choices=useMemo(()=>availableFitGraphs(series,unit,repCount,distanceUnit,exactSeries),[series,unit,repCount,distanceUnit,exactSeries]);
  const current=choices.includes(metric)?metric:choices[0]??"weight";
  const exact=current==="weightForReps";
- const newest=exact?exactThrough:series[0]?.date;
+ const records=current==="records";
+ const verified=exact||records;
+ const newest=verified?exactThrough:series[0]?.date;
  const from=custom?.from??(range&&newest?firstDateForMonths(newest,range):"");
  const to=custom?.to??newest??"";
  const points=useMemo(()=>{
-   const raw=(exact?exactSeries:series).slice().reverse().flatMap(d=>{
-     const value=exact?exactRepGraphWeight(d.exercise.items,unit,exactReps):measurement(d.exercise.items,current,unit,repCount,distanceUnit);
+   if(records) {
+     // Find actual improvements before applying the visible start date. A
+     // lower/tied lift in a later filter must never acquire the old PR's date.
+     const through=to<exactThrough?to:exactThrough;
+     return fitRepMaxHistory(exactSeries,repCount,unit,"",through)
+       .filter(p=>p.date>=from).map(p=>({day:p.date,value:p.weight}));
+   }
+   return (exact?exactSeries:series).slice().reverse().flatMap(d=>{
+     if(d.date<from||d.date>to)return [];
+     const value=exact?exactRepGraphWeight(d.exercise.items,unit,exactReps):measurement(d.exercise.items,current,unit,distanceUnit);
      return value===null?[]:[{day:d.date,value}];
    });
-   const view=raw.filter(p=>p.day>=from&&p.day<=to);
-   if(current!=="records")return view;
-   let record=-Infinity;
-   return raw.flatMap(p=>{record=Math.max(record,p.value);return p.day>=from&&p.day<=to?[{...p,value:record}]:[];});
- },[series,exactSeries,exact,exactReps,current,unit,repCount,from,to,distanceUnit]);
+ },[series,exactSeries,exact,records,exactThrough,exactReps,current,unit,repCount,from,to,distanceUnit]);
  const active=points.find(p=>p.day===picked)??points.at(-1);
  const pos=active?points.indexOf(active):-1;
  const minimum=points.reduce((a,p)=>Math.min(a,p.value),Infinity);
@@ -151,13 +156,14 @@ export function FitExerciseGraph({series,exactSeries,exactThrough,onViewDay,view
    </Pressable>)}
   </View>
   {custom?<Text style={{color:colors.muted}}>{labelGuestDay(custom.from)} to {labelGuestDay(custom.to)}</Text>:null}
-  {weighted.has(current)?<View style={st.controls}>{(["lb","kg"] as const).map(u=><Pressable key={u} accessibilityRole="button" accessibilityLabel={u} accessibilityState={{selected:u===unit}} onPress={()=>{setUnit(u);if(exact)setPicked(null);}} style={st.dots}><Text style={{color:u===unit?colors.action:colors.muted}}>{u}</Text></Pressable>)}
+  {weighted.has(current)?<View style={st.controls}>{(["lb","kg"] as const).map(u=><Pressable key={u} accessibilityRole="button" accessibilityLabel={u} accessibilityState={{selected:u===unit}} onPress={()=>{setUnit(u);if(verified)setPicked(null);}} style={st.dots}><Text style={{color:u===unit?colors.action:colors.muted}}>{u}</Text></Pressable>)}
     {exact||current==="records"?<Pressable accessibilityRole="button" accessibilityLabel={exact?
       (exactReps===null?"Select reps":`Select reps: ${exactReps}`):undefined}
       onPress={()=>{setRepDraft(exact?exactReps===null?"":String(exactReps):String(repCount));setNote("");setPanel("reps");}} style={{minHeight:44,justifyContent:"center"}}>
       <Text style={{color:colors.action}}>{exact?(exactReps===null?"Select reps":`${exactReps} reps`):`${repCount} ${repCount===1?"rep":"reps"}`}</Text></Pressable>:null}
   </View>:null}
   {exact?<Text style={{color:colors.muted}}>Completed sets with exactly the selected reps and the selected logged unit, through the workout date.</Text>:null}
+  {records?<Text style={{color:colors.muted}}>New personal records for the selected reps and logged unit, through the workout date.</Text>:null}
   {points.length?<View accessibilityLabel={`${modes[current]} chart`}>
    <Svg width="100%" height={248} viewBox="0 0 360 248">
     {[0,1,2,3,4].map(i=>{const y=Y0+(Y1-Y0)*i/4;return <SvgText key={i} x={X0-4} y={y+4} textAnchor="end" fill={colors.muted} fontSize={10}>{n.format(high-(high-low)*i/4)}</SvgText>;})}
@@ -169,7 +175,7 @@ export function FitExerciseGraph({series,exactSeries,exactThrough,onViewDay,view
     <SvgText x={X0} y={Y1+17} fill={colors.muted} fontSize={10}>{short.format(oldest)}</SvgText>
     {latest!==oldest?<SvgText x={X1} y={Y1+17} textAnchor="end" fill={colors.muted} fontSize={10}>{short.format(latest)}</SvgText>:null}
    </Svg>
-  </View>:<Text accessibilityRole="alert" style={{color:colors.muted}}>{exact&&exactReps===null?"Select a rep count to see recorded weights.":"No measured values for this range. Missing data is not zero."}</Text>}
+  </View>:<Text accessibilityRole="alert" style={{color:colors.muted}}>{exact&&exactReps===null?"Select a rep count to see recorded weights.":records?"No new personal records in this range.":"No measured values for this range. Missing data is not zero."}</Text>}
   {active?<View style={st.controls}>
    <Pressable accessibilityRole="button" accessibilityLabel="Older point" disabled={pos<=0} onPress={()=>setPicked(points[pos-1].day)} style={st.dots}><Ionicons name="chevron-back" size={20} color={pos<=0?colors.muted:colors.action}/></Pressable>
    <Pressable accessibilityRole="button" accessibilityLabel="View source workout" onPress={()=>onViewDay(active.day)} style={{flex:1}}><Text style={{color:colors.text,textAlign:"center"}}>{labelGuestDay(active.day)} · {n.format(active.value)} {suffix(current,unit,distanceUnit)}</Text></Pressable>
@@ -191,13 +197,13 @@ export function FitExerciseGraph({series,exactSeries,exactThrough,onViewDay,view
       <Text style={[st.label,{color:colors.text,padding:12}]}>Custom Date</Text>
       <TextInput accessibilityLabel="Start date" placeholder="YYYY-MM-DD" value={draft.from} onChangeText={from=>setDraft({...draft,from})} style={[st.input,{color:colors.text,borderColor:colors.border}]}/>
       <TextInput accessibilityLabel="End date" placeholder="YYYY-MM-DD" value={draft.to} onChangeText={to=>setDraft({...draft,to})} style={[st.input,{color:colors.text,borderColor:colors.border}]}/>
-      <FitListRow name="Apply dates" onPress={()=>{if(!civilDate(draft.from)||!civilDate(draft.to)||draft.from>draft.to||(exact&&draft.to>exactThrough)){setNote(exact?"Enter valid dates in order, through the workout date.":"Enter valid dates in YYYY-MM-DD order.");return;}setCustom(draft);setPicked(null);setNote("");setPanel(null);}}/>
+      <FitListRow name="Apply dates" onPress={()=>{if(!civilDate(draft.from)||!civilDate(draft.to)||draft.from>draft.to||(verified&&draft.to>exactThrough)){setNote(verified?"Enter valid dates in order, through the workout date.":"Enter valid dates in YYYY-MM-DD order.");return;}setCustom(draft);setPicked(null);setNote("");setPanel(null);}}/>
       <FitListRow name="Cancel" onPress={()=>setPanel(null)}/>
      </>:null}
      {panel==="reps"?<>
       <TextInput accessibilityLabel="Rep count" keyboardType="number-pad" value={repDraft} onChangeText={setRepDraft} style={[st.input,{color:colors.text,borderColor:colors.border}]}/>
-      <FitListRow name="Apply reps" onPress={()=>{const r=Number(repDraft);if((exact&&!/^\d{1,3}$/.test(repDraft.trim()))||!Number.isInteger(r)||r<1||r>999){setNote("Enter a rep count from 1 to 999.");return;}if(exact)setExactReps(r);else setRepCount(r);setPicked(null);setNote("");setPanel(null);}}/>
-      {exact?<FitListRow name="Cancel" onPress={()=>{setNote("");setPanel(null);}}/>:null}
+      <FitListRow name="Apply reps" onPress={()=>{const r=Number(repDraft);if((verified&&!/^\d{1,3}$/.test(repDraft.trim()))||!Number.isInteger(r)||r<1||r>999){setNote("Enter a rep count from 1 to 999.");return;}if(exact)setExactReps(r);else setRepCount(r);setPicked(null);setNote("");setPanel(null);}}/>
+      {verified?<FitListRow name="Cancel" onPress={()=>{setNote("");setPanel(null);}}/>:null}
      </>:null}
      {note?<Text accessibilityLiveRegion="polite" style={[st.text,{color:colors.text,padding:10}]}>{note}</Text>:null}
     </View>

@@ -1,4 +1,4 @@
-export const graphModes={estimate:"Estimated 1RM",weight:"Max Weight",maxReps:"Max Reps",maxVolume:"Max Volume",weightForReps:"Weight and Reps",volume:"Workout Volume",reps:"Workout Reps",records:"Personal Records",maxDistance:"Max Distance",maxTime:"Max Time",speed:"Max Speed",pace:"Max Pace",distance:"Total Distance",time:"Total Time"} as const;
+export const graphModes={estimate:"Estimated 1RM",weight:"Max Weight",maxReps:"Max Reps",maxVolume:"Max Volume",weightForReps:"Weight and Reps",volume:"Workout Volume",reps:"Workout Reps",records:"Rep Maxes",maxDistance:"Max Distance",maxTime:"Max Time",speed:"Max Speed",pace:"Max Pace",distance:"Total Distance",time:"Total Time"} as const;
 export type FitGraphMode=keyof typeof graphModes;
 
 const accountScope=(scope:string)=>/^account:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(scope);
