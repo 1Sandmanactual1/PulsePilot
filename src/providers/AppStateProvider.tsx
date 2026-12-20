@@ -809,15 +809,21 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       return;
     }
 
-    await addFoodLogEntries(meal.items.map((item) => ({
-      name: item.name,
-      meal: destination?.meal ?? meal.meal,
-      recordedOn: destination?.recordedOn,
-      calories: item.calories,
-      proteinGrams: item.proteinGrams,
-      carbsGrams: item.carbsGrams,
-      fatGrams: item.fatGrams
-    })));
+    await addFoodLogEntries(meal.items.map((item) => {
+      const portion = readFoodPortion(item.portion, {
+        calories: item.calories, protein: item.proteinGrams, carbohydrates: item.carbsGrams, fat: item.fatGrams
+      });
+      return {
+        name: item.name,
+        meal: destination?.meal ?? meal.meal,
+        recordedOn: destination?.recordedOn,
+        calories: item.calories,
+        proteinGrams: item.proteinGrams,
+        carbsGrams: item.carbsGrams,
+        fatGrams: item.fatGrams,
+        ...(portion ? {portion} : {})
+      };
+    }));
   }
 
   async function saveMealFromCurrentFoods(name: string, meal: NutritionFoodEntry["meal"], recordedOn = localDiaryDay(new Date())) {
