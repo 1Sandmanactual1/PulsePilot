@@ -359,8 +359,9 @@ function GuestFoodLog() {
     </FitSwipeDay>
     {showFoodForm && !editId && logAnchor && draftDay && diary ? <FoodPicker key={draftDay + ":" + logAnchor}
       busy={saving} destination={`Logging to ${mealLabel(logAnchor)} on ${labelGuestDay(draftDay)}`}
-      recent={diary.entries.filter(row => !row.id.startsWith("meal-total:") && row.date <= today)
-        .slice().sort((a,b)=>b.date.localeCompare(a.date)).slice(0,120).map(row=>({id:row.id,name:row.name,amounts:{calories:row.calories,protein:row.protein,carbohydrates:row.carbohydrates,fat:row.fat}}))}
+      throughDay={draftDay}
+      recent={diary.entries.map(row=>({id:row.id,name:row.name,date:row.date,portion:row.portion,
+        amounts:{calories:row.calories,protein:row.protein,carbohydrates:row.carbohydrates,fat:row.fat}}))}
       error={notice} manual={renderFoodForm(true)} onManual={() => setNotice("")}
       onClose={() => { clearFood(); setShowFoodForm(false); setNotice(""); }}
       onSave={(name,fields,portion) => saveFood({name,fields,portion})}/> : null}

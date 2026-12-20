@@ -1000,9 +1000,8 @@ export default function NutritionScreen() {
       </FitSwipeDay>
       {showFoodForm && logAnchor && draftDay ? <FoodPicker key={draftDay + ":" + logAnchor + ":" + lookupKey}
         busy={saving} disabled={loading} destination={`Logging to ${mealLabel(logAnchor)} on ${labelGuestDay(draftDay)}`}
-        recent={foodLog.filter(row => !row.id.startsWith("meal-total:") && isDiaryDay(row.recordedOn, today))
-          .slice().sort((a,b)=>(b.recordedOn ?? "").localeCompare(a.recordedOn ?? "")).slice(0,120)
-          .map(toPickerFood)}
+        throughDay={draftDay}
+        recent={foodLog.map(row=>({...toPickerFood(row),date:row.recordedOn,portion:row.portion}))}
         saved={savedFoods.map(toPickerFood)} error={foodNotice}
         manual={renderFoodForm(true)} onManual={lockDraft}
         onClose={() => { clearFood(); setFoodNotice(""); }}

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { errorMessage, lookup } from "./BrandedFoodLookup";
 import { useGuestAppearance } from "./GuestAppearance";
 import { GuestText as Text } from "./GuestFrame";
 import { isFoodLabel, isProduct, portionTotals, searchSummary, type BrandedFoodLabel, type FoodPortion, type LabelProduct } from "../lib/branded-food-label";
 import { type FoodNumbers, type FoodStrings } from "../lib/guest-food";
+
+import { foodHistoryOrders, previousPortionLabel, sortedFoodHistory, type FoodHistoryOrder, type RecentPickerFood } from "../lib/food-picker-history";
 
 export type PickerFood = { id: string; name: string; amounts: FoodNumbers };
 type Serving = { label: string; name: string; detail: string; nutrients: FoodNumbers | null };
@@ -13,7 +15,8 @@ type Props = {
   busy: boolean;
   disabled?: boolean;
   destination: string;
-  recent: PickerFood[];
+  recent: RecentPickerFood[];
+  throughDay: string;
   saved?: PickerFood[];
   error: string;
   manual: ReactNode;
@@ -38,9 +41,10 @@ function fromLabel(row: BrandedFoodLabel): Serving {
     label: row.serving, detail: "USDA FoodData Central · packaged-food label", nutrients: row.nutrients };
 }
 
-export function FoodPicker({busy,disabled=false,destination,recent,saved,error,manual,onManual,onClose,onSave}:Props) {
+export function FoodPicker({busy,disabled=false,destination,recent,throughDay,saved,error,manual,onManual,onClose,onSave}:Props) {
   const {colors} = useGuestAppearance();
   const [tab,setTab]=useState<Tab>(Platform.OS==="web" ? "Search" : "Recent");
+  const [historyOrder,setHistoryOrder]=useState<FoodHistoryOrder>("Most Recent");
   const [query,setQuery]=useState("");
   const [results,setResults]=useState<LabelProduct[]>([]);
   const [detail,setDetail]=useState<Serving>();
@@ -91,8 +95,8 @@ export function FoodPicker({busy,disabled=false,destination,recent,saved,error,m
       if(!rows.length)setNotice("No matching packaged foods. Try a different name, or enter your food manually.");
     });
   }
-  function select(value:Serving) {
-    setAmount("1");setDetail(value);setNotice("");scroll.current?.scrollTo({y:0,animated:false});
+  function select(value:Serving, initialAmount="1") {
+    setAmount(initialAmount);setDetail(value);setNotice("");scroll.current?.scrollTo({y:0,animated:false});
   }
   function selectLabel(row:LabelProduct) {
     if(blocked||pending||request.current||quickOperation.current)return;
@@ -127,9 +131,9 @@ export function FoodPicker({busy,disabled=false,destination,recent,saved,error,m
   function enterManually() {
     abort(); cancelQuick(); setDetail(undefined); setNotice(""); onManual(); setIsManual(true);
   }
-  const key=(label:string,action:()=>void, selected=false, inactive=false)=>
+  const key=(label:string,action:()=>void, selected=false, inactive=false, toggle=false)=>
     <Pressable accessibilityRole="button" accessibilityState={{disabled:inactive,selected}}
-      disabled={inactive} onPress={action} style={[css.button,{backgroundColor:selected?colors.text:colors.surfaceMuted,borderColor:colors.border,opacity:inactive ? 0.5 : 1}]}>
+      aria-pressed={toggle?selected:undefined} disabled={inactive} onPress={action} style={[css.button,{backgroundColor:selected?colors.text:colors.surfaceMuted,borderColor:colors.border,opacity:inactive ? 0.5 : 1}]}>
       <Text style={{color:selected?colors.surface:colors.text,fontWeight:"700"}}>{label}</Text>
     </Pressable>;
   const item=(id:string,name:string,meta:string,action:()=>void)=>
@@ -139,7 +143,8 @@ export function FoodPicker({busy,disabled=false,destination,recent,saved,error,m
     </Pressable>;
   const tabs:Tab[] = [...(Platform.OS==="web"?["Search" as const]:[]),"Recent",...(saved?["Saved foods" as const]:[])];
   const totals=detail?portionTotals(detail.nutrients,amount):null;
-  const rows=tab==="Recent"?uniqueRecent(recent):uniqueRecent(saved??[]);
+  const history=useMemo(()=>tab==="Recent"?sortedFoodHistory(recent,throughDay,historyOrder):[],[tab,recent,throughDay,historyOrder]);
+  const savedRows=tab==="Saved foods"?uniqueRecent(saved??[]):[];
   const resultRows=results.map(row=>{
     const summary=searchSummary(row.summary);
     const name=[row.brand,row.description].filter(Boolean).join(" ");
@@ -200,11 +205,23 @@ export function FoodPicker({busy,disabled=false,destination,recent,saved,error,m
                 <Text style={css.title}>{quickId===row.fdcId?"…":"+"}</Text>
               </Pressable>
             </View>;})}
+          </>:tab==="Recent"?<>
+            <Text accessibilityRole="header" style={css.title}>Food history</Text>
+            <Text style={{color:colors.muted}}>Showing up to 16 food and portion matches from the 120 most recent individual entries logged on or before this date on this device.</Text>
+            <View style={css.row}>{foodHistoryOrders.map(order=><View key={order}>
+              {key(order,()=>setHistoryOrder(order),historyOrder===order,blocked,true)}
+            </View>)}</View>
+            {!history.length?<Text style={{color:colors.muted}}>No individual foods logged on or before this date.</Text>:null}
+            {history.map(({row,portion})=>item(row.id,row.name,portion
+              ?`${fmt.format(portion.amount)} × ${portion.label} · ${fmt.format(row.amounts.calories)} kcal logged`
+              :`${fmt.format(row.amounts.calories)} kcal per previously logged portion`,
+              ()=>select({name:row.name,label:portion?.label??previousPortionLabel,
+                detail:portion&&portion.label!==previousPortionLabel?"From your own food diary · last logged amount":"From your own food diary · serving size not recorded",
+                nutrients:portion?.perPortion??row.amounts},portion?String(portion.amount):"1")))}
           </>:<>
-            {!rows.length?<Text style={{color:colors.muted}}>{tab==="Recent"?"No individual foods have been logged yet.":"No saved foods yet."}</Text>:null}
-            {rows.map(row=>item(row.id,row.name,`${fmt.format(row.amounts.calories)} kcal per ${tab==="Recent"?"previously logged portion":"saved portion"}`,
-              ()=>select({name:row.name,label:tab==="Recent"?"previously logged portion":"saved portion",
-                detail:tab==="Recent"?"From your own food diary":"From your saved foods",nutrients:row.amounts})))}
+            {!savedRows.length?<Text style={{color:colors.muted}}>No saved foods yet.</Text>:null}
+            {savedRows.map(row=>item(row.id,row.name,`${fmt.format(row.amounts.calories)} kcal per saved portion`,
+              ()=>select({name:row.name,label:"saved portion",detail:"From your saved foods",nutrients:row.amounts})))}
           </>}
           {key("Enter manually",enterManually,false,busy)}
         </>}
