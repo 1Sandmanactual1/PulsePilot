@@ -1,3 +1,4 @@
+import { reviewableSavedMeal, savedMealChanged, savedMealEntries, savedMealUnsafeBrowser } from "@/lib/reviewed-saved-meal";
 import { parseFoodFields, type FoodStrings } from "@/lib/guest-food";
 import { accountCopyRow, confirmMealCopy, copiedAccountFood, copyErrors, isCopyMealError, type CopyMealReview } from "@/lib/copy-diary-meal";
 import { portionTotals, readFoodPortion } from "../lib/branded-food-label";
@@ -114,6 +115,7 @@ type AppStateContextValue = {
   removeFoodLogEntry: (entryId: string) => Promise<void>;
   saveCurrentFoodAsFavorite: (entryId: string) => Promise<void>;
   quickAddSavedFood: (foodId: string, destination?: DiaryDestination) => Promise<void>;
+  logReviewedSavedMeal: (expected:SavedMealTemplate,destination:Required<DiaryDestination>,isCurrent:()=>boolean)=>Promise<void>;
   quickAddSavedMeal: (mealId: string, destination?: DiaryDestination) => Promise<void>;
   saveMealFromCurrentFoods: (name: string, meal: NutritionFoodEntry["meal"], recordedOn?: string) => Promise<void>;
   updateSavedMeal: (mealId: string, name: string) => Promise<void>;
@@ -655,7 +657,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     }));
   }
 
-  function writeFoodLog(change: (latest: NutritionFoodEntry[]) => NutritionFoodEntry[], guard?:()=>boolean) {
+  function writeFoodLog(change: (latest: NutritionFoodEntry[]) => NutritionFoodEntry[], guard?:()=>boolean, beforeWrite?:()=>Promise<void>) {
     if (!ownerId || loading) return Promise.reject(new Error("Nutrition diary unavailable"));
     const key = ownerAppStateKey(ownerId, FOOD_LOG_KEY);
     async function apply() {
@@ -663,6 +665,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       const latest: unknown = raw === null ? [] : JSON.parse(raw);
       if (!Array.isArray(latest) || latest.some((row) => !row || typeof row.id !== "string"))
         throw new Error("Could not read existing food entries");
+      if(beforeWrite)await beforeWrite();
       if(guard&&!guard())throw Error(copyErrors.session);
       const next = change(latest);
       await appStorage.setItem(key, JSON.stringify(next));
@@ -680,7 +683,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     return result;
   }
 
-  async function addFoodLogEntries(entries: Omit<NutritionFoodEntry, "id">[]) {
+  async function addFoodLogEntries(entries: Omit<NutritionFoodEntry, "id">[], guard?:()=>boolean, beforeWrite?:()=>Promise<void>) {
     if (!entries.length) return;
     const today = localDiaryDay(new Date());
     const added = entries.map((entry) => {
@@ -694,7 +697,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       if (added.some((entry) => hasImportedMealTotal(accountFoodsForDay(latest, entry.recordedOn), entry.meal)))
         throw new Error("That meal already has an imported total. Remove the total before replacing it with individual foods.");
       return [...added, ...latest];
-    });
+    },guard,beforeWrite);
   }
 
   async function addFoodLogEntry(entry: Omit<NutritionFoodEntry, "id">) {
@@ -809,21 +812,25 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       return;
     }
 
-    await addFoodLogEntries(meal.items.map((item) => {
-      const portion = readFoodPortion(item.portion, {
-        calories: item.calories, protein: item.proteinGrams, carbohydrates: item.carbsGrams, fat: item.fatGrams
-      });
-      return {
-        name: item.name,
-        meal: destination?.meal ?? meal.meal,
-        recordedOn: destination?.recordedOn,
-        calories: item.calories,
-        proteinGrams: item.proteinGrams,
-        carbsGrams: item.carbsGrams,
-        fatGrams: item.fatGrams,
-        ...(portion ? {portion} : {})
-      };
-    }));
+    await addFoodLogEntries(savedMealEntries(meal,destination));
+  }
+
+  async function logReviewedSavedMeal(expected:SavedMealTemplate,destination:Required<DiaryDestination>,stillCurrent:()=>boolean) {
+    if(Platform.OS==="web"&&(typeof navigator==="undefined"||!navigator.locks))throw Error(savedMealUnsafeBrowser);
+    if(!reviewableSavedMeal(expected))throw Error(savedMealChanged);
+    const guard=()=>currentMealOwner()&&stillCurrent();
+    await addFoodLogEntries(savedMealEntries(expected,destination),guard,async()=>{
+      if(!guard())throw Error(copyErrors.session);
+      const actual=await getJson<SavedMealTemplate[]>(SAVED_MEALS_KEY,[]);
+      const matches=Array.isArray(actual)?actual.filter(meal=>meal?.id===expected.id):[];
+      if(matches.length!==1||!reviewableSavedMeal(matches[0])||JSON.stringify(matches[0])!==JSON.stringify(expected)){
+        // Refresh the visible list, without writing or dropping older templates
+        // just because this stricter picker cannot log them.
+        if(guard()&&Array.isArray(actual)&&actual.every(meal=>meal&&typeof meal.id==="string"&&
+            typeof meal.name==="string"&&Array.isArray(meal.items)))setSavedMeals(actual);
+        throw Error(savedMealChanged);
+      }
+    });
   }
 
   async function saveMealFromCurrentFoods(name: string, meal: NutritionFoodEntry["meal"], recordedOn = localDiaryDay(new Date())) {
@@ -999,6 +1006,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         saveCurrentFoodAsFavorite,
         quickAddSavedFood,
         quickAddSavedMeal,
+        logReviewedSavedMeal,
         saveMealFromCurrentFoods,
         updateSavedMeal,
         removeSavedMeal,

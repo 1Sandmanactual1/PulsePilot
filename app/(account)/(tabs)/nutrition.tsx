@@ -1,3 +1,4 @@
+import { savedMealChanged, savedMealUnsafeBrowser } from "@/lib/reviewed-saved-meal";
 import { DiaryTotalsEditor } from "@/components/DiaryTotalsEditor";
 import { hasImportedMealTotal } from "@/lib/meal-history-import";
 import { CopyDiaryMeal } from "@/components/CopyDiaryMeal";
@@ -102,6 +103,7 @@ export default function NutritionScreen() {
     saveCurrentFoodAsFavorite,
     quickAddSavedFood,
     quickAddSavedMeal,
+    logReviewedSavedMeal,
     saveMealFromCurrentFoods,
     updateSavedMeal,
     removeSavedMeal,
@@ -118,6 +120,7 @@ export default function NutritionScreen() {
   const [draftDay, setDraftDay] = useState("");
   const [copyAnchor,setCopyAnchor]=useState<CopyMealAnchor>();
   const copyLive=useRef<CopyMealAnchor|undefined>(undefined);
+  const pickerLive=useRef<{recordedOn:string;meal:FoodForm["meal"]}|undefined>(undefined);
   const [editingTotals,setEditingTotals]=useState<NutritionFoodEntry>();
   const totalsLive=useRef<NutritionFoodEntry|undefined>(undefined);
   const [editingPortion, setEditingPortion] = useState<NutritionFoodEntry>();
@@ -135,6 +138,7 @@ export default function NutritionScreen() {
   mealOnlyRef.current=!!draftDay&&!manualFoodDraft;
   useFocusEffect(useCallback(()=>()=> {
     copyLive.current=undefined;setCopyAnchor(undefined);
+    pickerLive.current=undefined;
     totalsLive.current=undefined;setEditingTotals(undefined);
     if(pendingWrite.current)return;
     setEditingPortion(undefined);
@@ -199,6 +203,7 @@ export default function NutritionScreen() {
 
   function openMealLog(meal: FoodForm["meal"]) {
     if (dateLocked || loading || pendingWrite.current) return;
+    pickerLive.current={recordedOn:date,meal};
     setLogAnchor(meal);
     chooseDraftMeal(meal);
     setFoodNotice("");
@@ -222,6 +227,7 @@ export default function NutritionScreen() {
   }
 
   function clearFood() {
+    pickerLive.current=undefined;
     setShowFoodForm(false);
     setLogAnchor(undefined);
     setForm(emptyForm);
@@ -241,7 +247,7 @@ export default function NutritionScreen() {
       return true;
     } catch (error) {
       if (error instanceof Error && (error.message.startsWith("That meal already has an imported total.") ||
-          error.message === "That entry changed elsewhere. Reopen it before editing." || error.message==="This browser cannot safely edit a food entry. Nothing was changed." || isCopyMealError(error))) {
+          error.message === "That entry changed elsewhere. Reopen it before editing." || error.message==="This browser cannot safely edit a food entry. Nothing was changed." || error.message===savedMealChanged || error.message===savedMealUnsafeBrowser || isCopyMealError(error))) {
         setFoodNotice(error.message);
         return false;
       }
@@ -1066,7 +1072,16 @@ export default function NutritionScreen() {
         busy={saving} disabled={loading} destination={`Logging to ${mealLabel(logAnchor)} on ${labelGuestDay(draftDay)}`}
         throughDay={draftDay}
         recent={foodLog.map(row=>({...toPickerFood(row),date:row.recordedOn,portion:row.portion}))}
-        saved={savedFoods.map(toPickerFood)} error={foodNotice}
+        saved={savedFoods.map(toPickerFood)} savedMeals={savedMeals} error={foodNotice}
+        onReviewMeal={()=>setFoodNotice("")}
+        onSaveMeal={async reviewed=>{
+          const session=pickerLive.current;
+          if(!session||session.recordedOn!==draftDay||session.meal!==logAnchor||form.meal!==logAnchor)return false;
+          const ok=await writeDiary(()=>logReviewedSavedMeal(reviewed,session,()=>pickerLive.current===session),
+            `Saved to ${mealLabel(session.meal)} on ${labelGuestDay(session.recordedOn)}.`);
+          if(ok&&pickerLive.current===session)clearFood();
+          return ok;
+        }}
         manual={renderFoodForm(true)} onManual={lockDraft}
         onClose={() => { clearFood(); setFoodNotice(""); }}
         onSave={(name,fields,portion) => handleAddFood({name,fields,portion})}/> : null}

@@ -1,16 +1,18 @@
+import type { SavedMealTemplate } from "../types/domain";
+import { reviewableSavedMeal, savedMealAmounts } from "../lib/reviewed-saved-meal";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { errorMessage, lookup } from "./BrandedFoodLookup";
 import { useGuestAppearance } from "./GuestAppearance";
 import { GuestText as Text } from "./GuestFrame";
-import { isFoodLabel, isProduct, portionTotals, searchSummary, type BrandedFoodLabel, type FoodPortion, type LabelProduct } from "../lib/branded-food-label";
+import { isFoodLabel, isProduct, portionTotals, readFoodPortion, searchSummary, type BrandedFoodLabel, type FoodPortion, type LabelProduct } from "../lib/branded-food-label";
 import { type FoodNumbers, type FoodStrings } from "../lib/guest-food";
 
 import { foodHistoryOrders, previousPortionLabel, sortedFoodHistory, type FoodHistoryOrder, type RecentPickerFood } from "../lib/food-picker-history";
 
 export type PickerFood = { id: string; name: string; amounts: FoodNumbers };
 type Serving = { label: string; name: string; detail: string; nutrients: FoodNumbers | null };
-type Tab = "Search" | "Recent" | "Saved foods";
+type Tab = "Search" | "Recent" | "Saved foods" | "My Meals";
 type Props = {
   busy: boolean;
   disabled?: boolean;
@@ -18,6 +20,9 @@ type Props = {
   recent: RecentPickerFood[];
   throughDay: string;
   saved?: PickerFood[];
+  savedMeals?: SavedMealTemplate[];
+  onReviewMeal?:()=>void;
+  onSaveMeal?:(meal:SavedMealTemplate)=>Promise<boolean>;
   error: string;
   manual: ReactNode;
   onManual: () => void;
@@ -41,13 +46,15 @@ function fromLabel(row: BrandedFoodLabel): Serving {
     label: row.serving, detail: "USDA FoodData Central · packaged-food label", nutrients: row.nutrients };
 }
 
-export function FoodPicker({busy,disabled=false,destination,recent,throughDay,saved,error,manual,onManual,onClose,onSave}:Props) {
+export function FoodPicker({busy,disabled=false,destination,recent,throughDay,saved,savedMeals,onReviewMeal,onSaveMeal,error,manual,onManual,onClose,onSave}:Props) {
   const {colors} = useGuestAppearance();
   const [tab,setTab]=useState<Tab>(Platform.OS==="web" ? "Search" : "Recent");
   const [historyOrder,setHistoryOrder]=useState<FoodHistoryOrder>("Most Recent");
   const [query,setQuery]=useState("");
   const [results,setResults]=useState<LabelProduct[]>([]);
   const [detail,setDetail]=useState<Serving>();
+  const [reviewMeal,setReviewMeal]=useState<SavedMealTemplate>();
+  const loggingMeal=useRef(false);
   const [amount,setAmount]=useState("1");
   const [pending,setPending]=useState(false);
   const [notice,setNotice]=useState("");
@@ -64,17 +71,18 @@ export function FoodPicker({busy,disabled=false,destination,recent,throughDay,sa
     quickOperation.current?.abort();quickOperation.current=null;setQuickId(undefined);
   }
   function close() {
-    if(busy)return;
+    if(busy||loggingMeal.current)return;
     abort();cancelQuick();onClose();
   }
   function abort() {request.current?.abort();request.current=null;setPending(false);}
   function backOrClose() {
-    if(busy)return;
+    if(busy||loggingMeal.current)return;
+    if(reviewMeal){setReviewMeal(undefined);onReviewMeal?.();return;}
     if(detail){setDetail(undefined);setNotice("");return;}
     close();
   }
   function chooseTab(next:Tab) {
-    abort();cancelQuick();setTab(next);setNotice("");setDetail(undefined);
+    abort();cancelQuick();setTab(next);setNotice("");setDetail(undefined);setReviewMeal(undefined);
   }
   async function run(work: (signal: AbortSignal) => Promise<unknown>, apply:(value:unknown)=>void) {
     abort();setPending(true);setNotice("");
@@ -141,10 +149,17 @@ export function FoodPicker({busy,disabled=false,destination,recent,throughDay,sa
       onPress={action} style={[css.result,{borderColor:colors.border,backgroundColor:colors.surfaceMuted}]}>
       <Text style={css.title}>{name}</Text>{meta?<Text style={{color:colors.muted}}>{meta}</Text>:null}
     </Pressable>;
-  const tabs:Tab[] = [...(Platform.OS==="web"?["Search" as const]:[]),"Recent",...(saved?["Saved foods" as const]:[])];
+  const tabs:Tab[] = [...(Platform.OS==="web"?["Search" as const]:[]),"Recent",...(saved?["Saved foods" as const]:[]),...(savedMeals&&onSaveMeal?["My Meals" as const]:[])];
   const totals=detail?portionTotals(detail.nutrients,amount):null;
   const history=useMemo(()=>tab==="Recent"?sortedFoodHistory(recent,throughDay,historyOrder):[],[tab,recent,throughDay,historyOrder]);
   const savedRows=tab==="Saved foods"?uniqueRecent(saved??[]):[];
+  const meals=tab==="My Meals"&&Array.isArray(savedMeals)?savedMeals.filter(reviewableSavedMeal):[];
+  async function logMeal() {
+    if(!reviewMeal||!onSaveMeal||blockedRef.current||loggingMeal.current)return;
+    loggingMeal.current=true;
+    try {if(!await onSaveMeal(reviewMeal))setReviewMeal(undefined);}
+    finally {loggingMeal.current=false;}
+  }
   const resultRows=results.map(row=>{
     const summary=searchSummary(row.summary);
     const name=[row.brand,row.description].filter(Boolean).join(" ");
@@ -158,11 +173,20 @@ export function FoodPicker({busy,disabled=false,destination,recent,throughDay,sa
     <SafeAreaView style={{flex:1,backgroundColor:colors.surface}}>
       <ScrollView ref={scroll} contentContainerStyle={css.wrap} keyboardShouldPersistTaps="handled">
         <View style={css.row}>
-          {detail?key("Back to food results",backOrClose,false,busy):key("Cancel food entry",close,false,busy)}
+          {detail||reviewMeal?key(reviewMeal?"Back to My Meals":"Back to food results",backOrClose,false,busy):key("Cancel food entry",close,false,busy)}
         </View>
-        <Text accessibilityRole="header" style={css.heading}>{isManual?"Enter food manually":detail?"Serving details":"Find a food"}</Text>
+        <Text accessibilityRole="header" style={css.heading}>{isManual?"Enter food manually":detail?"Serving details":reviewMeal?"Review saved meal":"Find a food"}</Text>
         <Text style={{color:colors.muted}}>{destination}</Text>
-        {isManual ? manual : detail ? <>
+        {isManual ? manual : reviewMeal ? <>
+          <Text accessibilityRole="header" style={css.title}>{reviewMeal.name}</Text>
+          {reviewMeal.items.map(row=>{
+            const portion=readFoodPortion(row.portion,savedMealAmounts(row));
+            return <Text key={row.id}>{row.name} · {fmt.format(row.calories)} kcal
+              {portion?` · ${portion.amount} × ${portion.label}`:" · Serving size not recorded"}</Text>;
+          })}
+          {key(busy?"Logging meal…":"Log saved meal",()=>void logMeal(),true,blocked)}
+          {key("Cancel food entry",close,false,busy)}
+        </>:detail ? <>
           <Text accessibilityRole="header" style={css.title}>{detail.name}</Text>
           <Text style={{color:colors.muted}}>{detail.detail}</Text>
           {detail.nutrients ? <>
@@ -218,6 +242,12 @@ export function FoodPicker({busy,disabled=false,destination,recent,throughDay,sa
               ()=>select({name:row.name,label:portion?.label??previousPortionLabel,
                 detail:portion&&portion.label!==previousPortionLabel?"From your own food diary · last logged amount":"From your own food diary · serving size not recorded",
                 nutrients:portion?.perPortion??row.amounts},portion?String(portion.amount):"1")))}
+          </>:tab==="My Meals"?<>
+            <Text accessibilityRole="header" style={css.title}>Your saved meals</Text>
+            {!meals.length?<Text style={{color:colors.muted}}>No saved meals available.</Text>:null}
+            {meals.map(meal=>item(meal.id,meal.name,`${meal.items.length} ${meal.items.length===1?"food":"foods"}`,()=>{
+              onReviewMeal?.();setReviewMeal(meal);scroll.current?.scrollTo({y:0,animated:false});
+            }))}
           </>:<>
             {!savedRows.length?<Text style={{color:colors.muted}}>No saved foods yet.</Text>:null}
             {savedRows.map(row=>item(row.id,row.name,`${fmt.format(row.amounts.calories)} kcal per saved portion`,
